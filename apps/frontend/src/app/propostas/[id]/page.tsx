@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import PasswordGate from "@/components/password-gate";
 import AdminShell from "../../contas-receber/admin-shell";
 import RecursosBootstrap from "../../contas-receber/_shared/recursos-bootstrap";
 import type {
@@ -395,10 +394,7 @@ export default function PropostaPage() {
   const id = params?.id ?? "";
 
   return (
-    <PasswordGate
-      title="Proposta"
-      description="Esta área exibe propostas comerciais com custo e margem. Digite a senha de configurações para continuar."
-    >
+    <>
       <RecursosBootstrap />
       <AdminShell
         activeHref="/propostas"
@@ -413,6 +409,6 @@ export default function PropostaPage() {
       >
         {id ? <DetalheProposta key={id} id={id} /> : null}
       </AdminShell>
-    </PasswordGate>
+    </>
   );
 }
