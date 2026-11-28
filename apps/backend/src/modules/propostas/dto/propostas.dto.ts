@@ -1,7 +1,10 @@
 import { Transform, Type } from "class-transformer";
 import { PropostaStatus } from "@prisma/client";
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
   Equals,
+  IsArray,
   IsEnum,
   IsIn,
   IsInt,
@@ -95,6 +98,35 @@ export class AddItemPropostaDto {
   @Min(0.001)
   @Max(10000)
   quantidade!: number;
+}
+
+/**
+ * Um item da colagem em lote (Fase 56, "Colar lista"): sempre avulso, sem custo e sem preco. Nenhum campo de preco
+ * ou custo e aceito (T-55-20, T-56-19): o custo vem depois, linha a linha.
+ */
+export class ItemLoteDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  nome!: string;
+
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0.001)
+  @Max(10000)
+  quantidade!: number;
+
+  /** Padrao "UN" quando vazio ou ausente. */
+  @IsOptional() @IsString() @MaxLength(10) unidade?: string;
+}
+
+/** Criar varios itens avulsos de uma vez (ate 200, em transacao unica; T-56-23, T-56-24). */
+export class AddItensLoteDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => ItemLoteDto)
+  itens!: ItemLoteDto[];
 }
 
 /** Atualizacao parcial do cabecalho (rascunho): mesmos campos da criacao; null limpa o campo. */

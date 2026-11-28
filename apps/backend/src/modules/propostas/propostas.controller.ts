@@ -28,6 +28,7 @@ import { AdminOnly } from "../security/admin.decorator";
 import { THROTTLE_SENSITIVE } from "../security/throttle.config";
 import {
   AddItemPropostaDto,
+  AddItensLoteDto,
   AplicarMargemDto,
   AtualizarStatusPropostaDto,
   CreatePropostaDto,
@@ -174,6 +175,16 @@ export class PropostasController {
     @Body() dto: AddItemPropostaDto,
   ): Promise<PropostaDetalhe> {
     return this.propostasService.adicionarItem(id, dto);
+  }
+
+  @Post(":id/itens/lote")
+  @Throttle({ default: THROTTLE_SENSITIVE })
+  @ApiOperation({ summary: "Adicionar varios itens avulsos de uma vez (colar lista), em transacao unica" })
+  async adicionarItensEmLote(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Body() dto: AddItensLoteDto,
+  ): Promise<PropostaDetalhe> {
+    return this.propostasService.adicionarItensEmLote(id, dto);
   }
 
   @Patch(":id/itens/:itemId")

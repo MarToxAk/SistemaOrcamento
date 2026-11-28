@@ -15,6 +15,7 @@ import { refDoOrcamento } from "../integrations/athos/athos-orcamento-idempotenc
 import { PrismaService } from "../database/prisma.service";
 import {
   AddItemPropostaDto,
+  AddItensLoteDto,
   AplicarMargemDto,
   CreatePropostaDto,
   GerarPropostaDto,
@@ -657,6 +658,77 @@ export class PropostasService {
           custoUnitario: milliParaTexto(custoMilli),
         },
       }),
+      this.prisma.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
+    ]);
+
+    return this.obter(id);
+  }
+
+  /**
+   * "Colar lista" (Fase 56): cria varios itens AVULSOS de uma vez, na ordem recebida, sem custo e sem preco, em
+   * UMA transacao. Todos os dados sao montados e validados em memoria antes de qualquer escrita: item invalido ou
+   * estouro do limite de itens da proposta responde 422 e nada e gravado (T-56-24). Nunca chama o Athos.
+   */
+  async adicionarItensEmLote(id: string, dto: AddItensLoteDto): Promise<PropostaDetalhe> {
+    const proposta = await this.carregarEditavel(id);
+    const recebidos = dto.itens ?? [];
+    if (recebidos.length === 0) {
+      throw new PropostaError("VALOR_INVALIDO", "Informe ao menos um item na colagem.", 422);
+    }
+    if (proposta.itens.length + recebidos.length > MAX_LINHAS_PROPOSTA) {
+      throw new PropostaError(
+        "LIMITE_ITENS",
+        `A proposta aceita no maximo ${MAX_LINHAS_PROPOSTA} itens: ela ja tem ${proposta.itens.length} e a colagem traz ${recebidos.length}.`,
+        422,
+      );
+    }
+
+    const sequenciaBase = proposta.itens.reduce((max, i) => Math.max(max, i.sequencia), 0);
+    const dados: Prisma.PropostaItemUncheckedCreateInput[] = [];
+    const novosParaTotal: Array<{ quantidade: unknown; precoUnitario: unknown }> = [];
+    recebidos.forEach((item, indice) => {
+      const posicao = indice + 1;
+      const nome = (item.nome ?? "").trim();
+      if (nome === "") {
+        throw new PropostaError("NOME_OBRIGATORIO", `Informe o nome do item na posicao ${posicao} da colagem.`, 422);
+      }
+      const unidade = (item.unidade ?? "").trim().toUpperCase() || "UN";
+      if (unidade.length > 10) {
+        throw new PropostaError("VALOR_INVALIDO", `Unidade longa demais na posicao ${posicao} da colagem (maximo 10 caracteres).`, 422);
+      }
+      let qMilli: bigint;
+      try {
+        qMilli = paraMilli(item.quantidade);
+        // Valida a faixa da quantidade (0,001 a 10000) pelo calculo tolerante.
+        calcularLinhasPropostaTolerante([{ qMilli, precoCentavos: 0n }]);
+      } catch (err) {
+        if (err instanceof CalcPropostaError || err instanceof CalcOrcamentoError) {
+          throw new PropostaError("VALOR_INVALIDO", `Item ${posicao} da colagem: ${err.message}`, 422);
+        }
+        throw err;
+      }
+      dados.push({
+        propostaId: id,
+        sequencia: sequenciaBase + posicao,
+        idproduto: null,
+        nomeAthos: null,
+        nome: nome.slice(0, 200),
+        descricaoCurta: null,
+        unidade,
+        permiteFracionar: true,
+        quantidade: milliParaTexto(qMilli),
+        precoBase: "0.000",
+        precoUnitario: "0.00",
+        totalLinha: "0.00",
+        custoUnitario: "0.000",
+      });
+      novosParaTotal.push({ quantidade: milliParaTexto(qMilli), precoUnitario: "0.00" });
+    });
+
+    const total = this.totalCentavos([...proposta.itens, ...novosParaTotal]);
+
+    await this.prisma.$transaction([
+      ...dados.map((data) => this.prisma.propostaItem.create({ data })),
       this.prisma.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
     ]);
 

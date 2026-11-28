@@ -1167,3 +1167,162 @@ describe("PropostasController (HTTP): acesso (Fase 56)", () => {
     expect((await chamar("POST", "/propostas/templates/preview", { source: "<html></html>" }, errada)).status).toBe(401);
   });
 });
+
+describe("PropostasController (HTTP): colar lista (Fase 56, plano 56-07)", () => {
+  let app: INestApplication;
+  let base = "";
+  const envAnterior: Record<string, string | undefined> = {};
+  const prisma = criarPrismaPropostaFake();
+  const obterProdutoProposta = jest.fn();
+  const buscarProdutosProposta = jest.fn();
+
+  async function chamar(
+    metodo: string,
+    caminho: string,
+    corpo?: unknown,
+    chaves: { interna?: string | null; admin?: string | null } = { interna: CHAVE_INTERNA, admin: null },
+  ) {
+    const h: Record<string, string> = { "content-type": "application/json" };
+    if (chaves.interna) h["x-internal-api-key"] = chaves.interna;
+    if (chaves.admin) h["x-admin-api-key"] = chaves.admin;
+    const res = await fetch(`${base}/api${caminho}`, {
+      method: metodo,
+      headers: h,
+      body: corpo === undefined ? undefined : JSON.stringify(corpo),
+    });
+    let json: any = {};
+    try {
+      json = await res.json();
+    } catch {
+      json = {};
+    }
+    return { status: res.status, json };
+  }
+
+  async function novoRascunho(): Promise<string> {
+    const r = await chamar("POST", "/propostas", {});
+    expect(r.status).toBe(201);
+    return r.json.id as string;
+  }
+
+  /** Quantos itens a proposta tem de fato no armazenamento do fake (prova de que nada foi gravado). */
+  const itensGravados = (id: string) => prisma._itens.filter((i) => i.propostaId === id).length;
+
+  beforeAll(async () => {
+    for (const k of ["INTERNAL_API_KEY", "ADMIN_API_KEY"]) envAnterior[k] = process.env[k];
+    process.env.INTERNAL_API_KEY = CHAVE_INTERNA;
+    process.env.ADMIN_API_KEY = CHAVE_ADMIN;
+    const modulo = await Test.createTestingModule({
+      controllers: [PropostasController],
+      providers: [
+        PropostasService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: AthosOrcamentoService, useValue: { obterProdutoProposta, buscarProdutosProposta } },
+        { provide: AthosService, useValue: { buscarClienteParaProposta: jest.fn() } },
+        { provide: PropostasPdfService, useValue: { capturarSnapshot: jest.fn(), gerarOficial: jest.fn() } },
+        { provide: PdfTemplatesService, useValue: {} },
+        { provide: ConfigService, useValue: { get: (k: string) => process.env[k] } },
+        { provide: APP_GUARD, useClass: InternalAuthGuard },
+      ],
+    }).compile();
+    app = modulo.createNestApplication();
+    app.setGlobalPrefix("api");
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }));
+    await app.listen(0, "127.0.0.1");
+    base = (await app.getUrl()).replace("[::1]", "127.0.0.1");
+  });
+
+  afterAll(async () => {
+    if (app) await app.close();
+    for (const [k, v] of Object.entries(envAnterior)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  beforeEach(() => {
+    obterProdutoProposta.mockReset();
+    buscarProdutosProposta.mockReset();
+  });
+
+  describe("POST :id/itens/lote", () => {
+    it("3 itens respondem 201 com o detalhe: 3 avulsos em ordem, total 0.00, sem chamar o Athos", async () => {
+      const id = await novoRascunho();
+      const r = await chamar("POST", `/propostas/${id}/itens/lote`, {
+        itens: [
+          { nome: "Tatame 1m x 1m 20cm", quantidade: 48, unidade: "m2" },
+          { nome: "Bola", quantidade: 10 },
+          { nome: "Peteca", quantidade: 2.5 },
+        ],
+      });
+      expect(r.status).toBe(201);
+      expect(r.json.itens.map((i: any) => i.nome)).toEqual(["Tatame 1m x 1m 20cm", "Bola", "Peteca"]);
+      expect(r.json.itens.map((i: any) => i.sequencia)).toEqual([1, 2, 3]);
+      expect(r.json.itens.map((i: any) => i.unidade)).toEqual(["M2", "UN", "UN"]);
+      expect(r.json.itens.every((i: any) => i.avulso === true && i.semPreco === true && i.idproduto === null)).toBe(true);
+      expect(r.json.total).toBe("0.00");
+      expect(obterProdutoProposta).not.toHaveBeenCalled();
+      expect(itensGravados(id)).toBe(3);
+    });
+
+    it("corpo vazio, itens vazio e 201 itens respondem 400 sem gravar", async () => {
+      const id = await novoRascunho();
+      expect((await chamar("POST", `/propostas/${id}/itens/lote`, {})).status).toBe(400);
+      expect((await chamar("POST", `/propostas/${id}/itens/lote`, { itens: [] })).status).toBe(400);
+      const demais = Array.from({ length: 201 }, (_, i) => ({ nome: `Item ${i + 1}`, quantidade: 1 }));
+      expect((await chamar("POST", `/propostas/${id}/itens/lote`, { itens: demais })).status).toBe(400);
+      expect(itensGravados(id)).toBe(0);
+    });
+
+    it("200 itens entram (201) e um lote que passaria de 200 responde 422 LIMITE_ITENS sem gravar", async () => {
+      const id = await novoRascunho();
+      const cheio = Array.from({ length: 200 }, (_, i) => ({ nome: `Item ${i + 1}`, quantidade: 1 }));
+      const ok = await chamar("POST", `/propostas/${id}/itens/lote`, { itens: cheio });
+      expect(ok.status).toBe(201);
+      expect(ok.json.itens).toHaveLength(200);
+
+      const estoura = await chamar("POST", `/propostas/${id}/itens/lote`, { itens: [{ nome: "Mais um", quantidade: 1 }] });
+      expect(estoura.status).toBe(422);
+      expect(estoura.json.codigo).toBe("LIMITE_ITENS");
+      expect(itensGravados(id)).toBe(200);
+    });
+
+    it("campo de preco, custo ou idproduto dentro do item e recusado com 400 (whitelist) e nada e gravado", async () => {
+      const id = await novoRascunho();
+      for (const extra of [{ precoUnitario: 9.9 }, { custoUnitario: 1 }, { idproduto: 60 }]) {
+        const r = await chamar("POST", `/propostas/${id}/itens/lote`, {
+          itens: [{ nome: "Caneta", quantidade: 1 }, { nome: "Lapis", quantidade: 1, ...extra }],
+        });
+        expect(r.status).toBe(400);
+      }
+      expect(itensGravados(id)).toBe(0);
+    });
+
+    it("item invalido (nome vazio) responde 400 e nenhum outro item do lote e gravado", async () => {
+      const id = await novoRascunho();
+      const r = await chamar("POST", `/propostas/${id}/itens/lote`, {
+        itens: [{ nome: "Caneta", quantidade: 1 }, { nome: "", quantidade: 1 }],
+      });
+      expect(r.status).toBe(400);
+      expect(itensGravados(id)).toBe(0);
+    });
+
+    it("nome so com espacos responde 422 NOME_OBRIGATORIO (servico) e nada e gravado", async () => {
+      const id = await novoRascunho();
+      const r = await chamar("POST", `/propostas/${id}/itens/lote`, {
+        itens: [{ nome: "Caneta", quantidade: 1 }, { nome: "   ", quantidade: 1 }],
+      });
+      expect(r.status).toBe(422);
+      expect(r.json.codigo).toBe("NOME_OBRIGATORIO");
+      expect(itensGravados(id)).toBe(0);
+    });
+
+    it("id que nao e UUID responde 400; sem a chave interna 401", async () => {
+      expect((await chamar("POST", "/propostas/abc/itens/lote", { itens: [{ nome: "A", quantidade: 1 }] })).status).toBe(400);
+      const id = await novoRascunho();
+      const semChave = await chamar("POST", `/propostas/${id}/itens/lote`, { itens: [{ nome: "A", quantidade: 1 }] }, { interna: null, admin: CHAVE_ADMIN });
+      expect(semChave.status).toBe(401);
+      expect(itensGravados(id)).toBe(0);
+    });
+  });
+});
