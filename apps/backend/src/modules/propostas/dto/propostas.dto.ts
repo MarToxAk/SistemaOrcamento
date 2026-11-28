@@ -129,6 +129,13 @@ export class AddItensLoteDto {
   itens!: ItemLoteDto[];
 }
 
+/** Texto colado para a previa da colagem (Fase 56). Vazio e aceito (devolve lista vazia); ate 20000 caracteres (T-56-23). */
+export class AnalisarListaDto {
+  @IsString()
+  @MaxLength(20000)
+  texto!: string;
+}
+
 /** Atualizacao parcial do cabecalho (rascunho): mesmos campos da criacao; null limpa o campo. */
 export class UpdatePropostaDto extends CreatePropostaDto {}
 

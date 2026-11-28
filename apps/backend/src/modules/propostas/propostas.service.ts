@@ -16,6 +16,7 @@ import { PrismaService } from "../database/prisma.service";
 import {
   AddItemPropostaDto,
   AddItensLoteDto,
+  AnalisarListaDto,
   AplicarMargemDto,
   CreatePropostaDto,
   GerarPropostaDto,
@@ -25,6 +26,7 @@ import {
   UpdatePropostaDto,
 } from "./dto/propostas.dto";
 import { PropostaError } from "./propostas.errors";
+import { AnaliseLista, analisarListaProposta } from "./propostas-lista.util";
 import { formatarNumeroProposta, numeroExibicaoProposta, parseNumeroProposta } from "./propostas-numero.util";
 import { PropostasPdfService } from "./propostas-pdf.service";
 import type { PdfSnapshotProposta, PropostaParaPdf } from "./propostas-pdf.util";
@@ -733,6 +735,22 @@ export class PropostasService {
     ]);
 
     return this.obter(id);
+  }
+
+  /**
+   * Previa da colagem (Fase 56): so interpreta o texto com o parser puro e devolve linhas, validas, invalidas e
+   * ignoradas. NUNCA grava nem consulta nada (nem o banco, nem o Athos); o limite de linhas protege a tela.
+   */
+  analisarLista(dto: AnalisarListaDto): AnaliseLista {
+    const analise = analisarListaProposta(dto.texto ?? "");
+    if (analise.linhas.length > MAX_LINHAS_PROPOSTA) {
+      throw new PropostaError(
+        "LIMITE_ITENS",
+        `A colagem aceita no maximo ${MAX_LINHAS_PROPOSTA} linhas; recebidas ${analise.linhas.length}.`,
+        422,
+      );
+    }
+    return analise;
   }
 
   /** Item da proposta em RASCUNHO; item de outra proposta (ou inexistente) responde 404. */

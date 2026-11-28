@@ -214,3 +214,83 @@ describe("PropostasService - adicionarItensEmLote (Fase 56)", () => {
     expect(ctx.athos.buscarClienteDetalhe).not.toHaveBeenCalled();
   });
 });
+
+describe("PropostasService - analisarLista (Fase 56)", () => {
+  const PEDIDO = [
+    "ITEM\tMATERIAL\tUNIDADE\tQUANTIDADE",
+    "1\tBola de borracha\tUN\t12",
+    "2\tTatame 1m x 1m 20cm\tUN\t48",
+    "3\tPiao de madeira\tUN\t1.000",
+    "4\tMassa de modelar\tCX\t2,5",
+  ].join("\n");
+
+  it("devolve a previa do pedido real: validas, invalidas (milhar ambiguo) e o cabecalho ignorado", () => {
+    const ctx = criarContexto();
+    const analise = ctx.service.analisarLista({ texto: PEDIDO });
+    expect(analise.linhas).toHaveLength(5);
+    expect(analise.validas).toBe(3);
+    expect(analise.invalidas).toBe(1);
+    expect(analise.ignoradas).toBe(1);
+    expect(analise.linhas[0].ignorada).toBe(true);
+    expect(analise.linhas[3].erro).toContain("milhar");
+    expect(analise.linhas[4]).toMatchObject({ nome: "Massa de modelar", quantidade: "2.5", unidade: "CX" });
+  });
+
+  it("texto vazio devolve lista vazia, sem erro", () => {
+    const ctx = criarContexto();
+    expect(ctx.service.analisarLista({ texto: "" })).toEqual({ linhas: [], validas: 0, invalidas: 0, ignoradas: 0 });
+  });
+
+  it("201 linhas nao vazias respondem 422 LIMITE_ITENS; 200 passam", () => {
+    const ctx = criarContexto();
+    const texto = (n: number) => Array.from({ length: n }, (_, i) => `Item ${i + 1}; 1`).join("\n");
+    expect(ctx.service.analisarLista({ texto: texto(200) }).validas).toBe(200);
+    try {
+      ctx.service.analisarLista({ texto: texto(201) });
+      throw new Error("esperava LIMITE_ITENS");
+    } catch (err: any) {
+      expect(err.codigo).toBe("LIMITE_ITENS");
+      expect(err.getStatus()).toBe(422);
+      expect(err.getResponse().mensagem).toContain("200 linhas");
+      expect(err.getResponse().mensagem).toContain("201");
+    }
+  });
+
+  it("nao persiste nada: sem transacao, sem consulta bruta, sem itens, sem Athos", async () => {
+    const ctx = criarContexto();
+    const criado = await ctx.service.criarRascunho({});
+    const antes = JSON.stringify([ctx.prisma._propostas, ctx.prisma._itens]);
+    ctx.transacao.mockClear();
+    ctx.consultaBruta.mockClear();
+
+    ctx.service.analisarLista({ texto: PEDIDO });
+
+    expect(JSON.stringify([ctx.prisma._propostas, ctx.prisma._itens])).toBe(antes);
+    expect(ctx.prisma._itens).toHaveLength(0);
+    expect(ctx.transacao).not.toHaveBeenCalled();
+    expect(ctx.consultaBruta).not.toHaveBeenCalled();
+    expect(ctx.athosOrcamento.obterProdutoProposta).not.toHaveBeenCalled();
+    expect(ctx.athosOrcamento.buscarProdutosProposta).not.toHaveBeenCalled();
+    expect(ctx.athos.buscarClienteParaProposta).not.toHaveBeenCalled();
+    expect(criado.id).toBeDefined();
+  });
+
+  it("round trip: as linhas validas da analise viram o corpo do lote e o lote cria exatamente essas linhas", async () => {
+    const ctx = criarContexto();
+    const criado = await ctx.service.criarRascunho({});
+    const analise = ctx.service.analisarLista({ texto: PEDIDO });
+    const validas = analise.linhas.filter((l) => !l.erro && !l.ignorada);
+    expect(validas).toHaveLength(analise.validas);
+
+    const itens = validas.map((l) => ({ nome: l.nome as string, quantidade: Number(l.quantidade), unidade: l.unidade }));
+    const det = await ctx.service.adicionarItensEmLote(criado.id, { itens });
+
+    expect(det.itens).toHaveLength(analise.validas);
+    expect(det.itens.map((i) => [i.nome, i.quantidade, i.unidade])).toEqual([
+      ["Bola de borracha", "12.000", "UN"],
+      ["Tatame 1m x 1m 20cm", "48.000", "UN"],
+      ["Massa de modelar", "2.500", "CX"],
+    ]);
+    expect(analisarListaProposta(PEDIDO).validas).toBe(det.itens.length);
+  });
+});

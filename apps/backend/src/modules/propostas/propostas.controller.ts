@@ -29,6 +29,7 @@ import { THROTTLE_SENSITIVE } from "../security/throttle.config";
 import {
   AddItemPropostaDto,
   AddItensLoteDto,
+  AnalisarListaDto,
   AplicarMargemDto,
   AtualizarStatusPropostaDto,
   CreatePropostaDto,
@@ -40,6 +41,7 @@ import {
   UpdatePropostaDto,
 } from "./dto/propostas.dto";
 import { OcultarSenhaBalcaoInterceptor } from "./propostas-acesso.interceptor";
+import type { AnaliseLista } from "./propostas-lista.util";
 import { PropostasPdfService } from "./propostas-pdf.service";
 import {
   AssinanteRecente,
@@ -107,6 +109,15 @@ export class PropostasController {
   @ApiOperation({ summary: "Cliente do Athos com razao social real e endereco por campo" })
   async buscarCliente(@Param("idcliente", ParseIntPipe) idcliente: number) {
     return this.propostasService.buscarCliente(idcliente);
+  }
+
+  /** Previa da colagem: so interpreta o texto, nunca grava (T-56-23). Estatica, antes de :id. */
+  @Post("lista/analisar")
+  @HttpCode(200)
+  @Throttle({ default: THROTTLE_SENSITIVE })
+  @ApiOperation({ summary: "Analisar o texto colado e devolver a previa dos itens (nao grava)" })
+  analisarLista(@Body() dto: AnalisarListaDto): AnaliseLista {
+    return this.propostasService.analisarLista(dto);
   }
 
   @Get()

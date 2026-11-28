@@ -1325,4 +1325,71 @@ describe("PropostasController (HTTP): colar lista (Fase 56, plano 56-07)", () =>
       expect(itensGravados(id)).toBe(0);
     });
   });
+
+  describe("POST lista/analisar", () => {
+    const PEDIDO = [
+      "ITEM\tMATERIAL\tUNIDADE\tQUANTIDADE",
+      "1\tBola de borracha\tUN\t12",
+      "2\tTatame 1m x 1m 20cm\tUN\t48",
+      "3\tPiao de madeira\tUN\t1.000",
+    ].join("\n");
+
+    it("responde 200 com a previa: validas, invalidas e o cabecalho ignorado; nao grava nada", async () => {
+      const total = prisma._itens.length;
+      const antes = prisma._propostas.length;
+      const r = await chamar("POST", "/propostas/lista/analisar", { texto: PEDIDO });
+      expect(r.status).toBe(200);
+      expect(r.json.linhas).toHaveLength(4);
+      expect(r.json).toMatchObject({ validas: 2, invalidas: 1, ignoradas: 1 });
+      expect(r.json.linhas[1]).toMatchObject({ nome: "Bola de borracha", quantidade: "12", unidade: "UN" });
+      expect(prisma._itens).toHaveLength(total);
+      expect(prisma._propostas).toHaveLength(antes);
+      expect(obterProdutoProposta).not.toHaveBeenCalled();
+    });
+
+    it("a rota estatica nao e capturada por :id: 200 e nao 400 de UUID invalido", async () => {
+      const r = await chamar("POST", "/propostas/lista/analisar", { texto: "Caneta; 3" });
+      expect(r.status).toBe(200);
+      expect(r.json.validas).toBe(1);
+    });
+
+    it("texto vazio responde 200 com lista vazia", async () => {
+      const r = await chamar("POST", "/propostas/lista/analisar", { texto: "" });
+      expect(r.status).toBe(200);
+      expect(r.json).toEqual({ linhas: [], validas: 0, invalidas: 0, ignoradas: 0 });
+    });
+
+    it("texto de 20001 caracteres responde 400 sem chamar o servico; 20000 passam", async () => {
+      const espia = jest.spyOn(PropostasService.prototype, "analisarLista");
+      try {
+        const demais = await chamar("POST", "/propostas/lista/analisar", { texto: "a".repeat(20001) });
+        expect(demais.status).toBe(400);
+        expect(espia).not.toHaveBeenCalled();
+        const limite = await chamar("POST", "/propostas/lista/analisar", { texto: "a".repeat(20000) });
+        expect(limite.status).toBe(200);
+        expect(espia).toHaveBeenCalledTimes(1);
+      } finally {
+        espia.mockRestore();
+      }
+    });
+
+    it("corpo sem texto, texto que nao e string e campo extra respondem 400", async () => {
+      expect((await chamar("POST", "/propostas/lista/analisar", {})).status).toBe(400);
+      expect((await chamar("POST", "/propostas/lista/analisar", { texto: 123 })).status).toBe(400);
+      expect((await chamar("POST", "/propostas/lista/analisar", { texto: "a", extra: true })).status).toBe(400);
+    });
+
+    it("201 linhas respondem 422 LIMITE_ITENS", async () => {
+      const texto = Array.from({ length: 201 }, (_, i) => `I${i}; 1`).join("\n");
+      expect(texto.length).toBeLessThanOrEqual(20000);
+      const r = await chamar("POST", "/propostas/lista/analisar", { texto });
+      expect(r.status).toBe(422);
+      expect(r.json.codigo).toBe("LIMITE_ITENS");
+    });
+
+    it("sem a chave interna 401; GET na mesma rota nao existe (404)", async () => {
+      expect((await chamar("POST", "/propostas/lista/analisar", { texto: "a; 1" }, { interna: null, admin: CHAVE_ADMIN })).status).toBe(401);
+      expect((await chamar("GET", "/propostas/lista/analisar")).status).toBe(404);
+    });
+  });
 });
