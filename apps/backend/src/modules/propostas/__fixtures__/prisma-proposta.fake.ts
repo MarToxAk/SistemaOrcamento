@@ -251,8 +251,8 @@ export function criarPrismaPropostaFake() {
      * `[data, data, id]`; procura a proposta pelo id com status RASCUNHO e, se nao achar, devolve lista vazia SEM
      * mexer no contador; se achar, incrementa a sequence, grava ENVIADA, numeroProposta, enviadaEm e atualizadoEm
      * e devolve `[{ numeroProposta }]` com o numero como BigInt (como o Postgres, para forcar `Number(...)`).
-     * Caso contrario emula SOMENTE a busca de cliente da listagem (`... ILIKE ${padrao}` sobre razaoSocial e
-     * nomeFantasia do clienteSnapshot): `Prisma.sql` expoe os parametros em `values`, e o primeiro e o padrao
+     * Caso contrario emula SOMENTE a busca de cliente da listagem (`... ILIKE ${padrao}` sobre clienteOverride.razaoSocial,
+     * clienteSnapshot.razaoSocial e clienteSnapshot.nomeFantasia): `Prisma.sql` expoe os parametros em `values`, e o primeiro e o padrao
      * `%texto%` com coringas escapados por barra invertida.
      */
     $queryRaw: async (sql: { strings?: readonly string[]; values: unknown[] }) => {
@@ -276,12 +276,17 @@ export function criarPrismaPropostaFake() {
       const padrao = String(sql.values[0] ?? "");
       const termo = padrao.replace(/^%|%$/g, "").replace(/\\(.)/g, "$1").toLowerCase();
       return propostas
-        .filter((p) =>
-          ["razaoSocial", "nomeFantasia"].some((campo) => {
-            const v = (p.clienteSnapshot as Reg | null)?.[campo];
+        .filter((p) => {
+          const campos: Array<[unknown, string]> = [
+            [p.clienteOverride, "razaoSocial"],
+            [p.clienteSnapshot, "razaoSocial"],
+            [p.clienteSnapshot, "nomeFantasia"],
+          ];
+          return campos.some(([json, campo]) => {
+            const v = (json as Reg | null)?.[campo];
             return typeof v === "string" && v.toLowerCase().includes(termo);
-          }),
-        )
+          });
+        })
         .map((p) => ({ id: p.id }));
     },
     /** Acesso direto ao armazenamento, para semear e inspecionar estado nos testes. */

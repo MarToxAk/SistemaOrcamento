@@ -141,7 +141,7 @@ export class ListarPropostasQueryDto {
   @IsEnum(PropostaStatus)
   status?: PropostaStatus;
 
-  /** Numero do orcamento (numerico) ou nome do cliente. */
+  /** Numero da proposta (P-0001), numero do orcamento do Athos ou nome do cliente. */
   @IsOptional()
   @IsString()
   @MaxLength(100)
