@@ -5,7 +5,13 @@ import { useParams } from "next/navigation";
 import PasswordGate from "@/components/password-gate";
 import AdminShell from "../../contas-receber/admin-shell";
 import RecursosBootstrap from "../../contas-receber/_shared/recursos-bootstrap";
-import type { Assinante, AssinanteProposta, CamposCabecalho, PropostaDetalhe } from "../_shared/tipos";
+import type {
+  Assinante,
+  AssinanteProposta,
+  CamposCabecalho,
+  ItemAvulsoEntrada,
+  PropostaDetalhe,
+} from "../_shared/tipos";
 import {
   classeStatus,
   formatarDinheiro,
@@ -14,6 +20,7 @@ import {
   rotuloStatus,
 } from "../_shared/formatadores";
 import BuscaProduto from "../_componentes/busca-produto";
+import ItemAvulsoForm from "../_componentes/item-avulso-form";
 import TabelaItens, { type IntencaoItem } from "../_componentes/tabela-itens";
 import ClientePainel from "../_componentes/cliente-painel";
 import OrgaoPainel from "../_componentes/orgao-painel";
@@ -164,6 +171,17 @@ function DetalheProposta({ id }: { id: string }) {
     [enviar],
   );
 
+  /** Item avulso: so nome, quantidade, unidade e custo; nunca preco (o servidor cria o item sem preco). */
+  const adicionarAvulso = useCallback(
+    (item: ItemAvulsoEntrada) => {
+      const corpo: Record<string, unknown> = { nome: item.nome, quantidade: item.quantidade };
+      if (item.unidade !== undefined && item.unidade !== "") corpo.unidade = item.unidade;
+      if (item.custoUnitario !== undefined) corpo.custoUnitario = item.custoUnitario;
+      return enviar("POST", "/itens", corpo, "Não foi possível adicionar o item.");
+    },
+    [enviar],
+  );
+
   const editarItem = useCallback(
     (itemId: string, intencao: IntencaoItem) =>
       enviar("PATCH", `/itens/${encodeURIComponent(itemId)}`, intencao, "Não foi possível salvar o item."),
@@ -253,8 +271,15 @@ function DetalheProposta({ id }: { id: string }) {
 
       {!desabilitado ? (
         <div className="pa-card mb-3">
+          <div className="pa-card-header">
+            <span className="fw-semibold">Adicionar item</span>
+          </div>
           <div className="pa-card-body">
+            <div className="fw-semibold small mb-2">Buscar produto do Athos</div>
             <BuscaProduto onAdicionar={adicionarItem} />
+            <hr className="my-3" />
+            <div className="fw-semibold small mb-2">Item avulso (sem cadastro no Athos)</div>
+            <ItemAvulsoForm onAdicionar={adicionarAvulso} />
           </div>
         </div>
       ) : null}

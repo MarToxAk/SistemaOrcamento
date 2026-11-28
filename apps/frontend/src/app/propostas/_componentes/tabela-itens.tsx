@@ -17,7 +17,7 @@ export interface IntencaoItem {
   quantidade?: number;
   nome?: string;
   descricaoCurta?: string | null;
-  ajuste?: { tipo: "NENHUM" | "PERCENTUAL" | "VALOR" | "MARGEM"; valor?: number };
+  ajuste?: { tipo: "NENHUM" | "VALOR" | "MARGEM"; valor?: number };
 }
 
 interface TabelaItensProps {
@@ -33,6 +33,11 @@ interface TabelaItensProps {
 }
 
 type TipoAjuste = TipoAjusteTela;
+
+/** Tipo de ajuste do seletor para o ajuste do servidor; PERCENTUAL (legado) nao e oferecido e volta a Nenhum. */
+function tipoDoSeletor(tipo: string | undefined): TipoAjuste {
+  return tipo === "VALOR" || tipo === "MARGEM" ? tipo : "NENHUM";
+}
 
 const PERCENTUAL_MIN = -99.999;
 const PERCENTUAL_MAX = 1000;
@@ -96,7 +101,7 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
   const [nome, setNome] = useState(item.nome);
   const [descricao, setDescricao] = useState(item.descricaoCurta ?? "");
   const [quantidade, setQuantidade] = useState(paraCampo(item.quantidade));
-  const [tipo, setTipo] = useState<TipoAjuste>(item.ajuste?.tipo ?? "NENHUM");
+  const [tipo, setTipo] = useState<TipoAjuste>(tipoDoSeletor(item.ajuste?.tipo));
   const [valorAjuste, setValorAjuste] = useState(
     paraCampo(item.ajuste?.valor, item.ajuste?.tipo === "VALOR" ? 2 : 0),
   );
@@ -108,7 +113,7 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
   useEffect(() => setDescricao(item.descricaoCurta ?? ""), [item.descricaoCurta]);
   useEffect(() => setQuantidade(paraCampo(item.quantidade)), [item.quantidade]);
   useEffect(() => {
-    setTipo(item.ajuste?.tipo ?? "NENHUM");
+    setTipo(tipoDoSeletor(item.ajuste?.tipo));
     setValorAjuste(paraCampo(item.ajuste?.valor, item.ajuste?.tipo === "VALOR" ? 2 : 0));
   }, [item.ajuste?.tipo, item.ajuste?.valor]);
 
@@ -168,12 +173,7 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
 
   function confirmarAjuste() {
     if (tipo === "NENHUM") return;
-    const lida =
-      tipo === "PERCENTUAL"
-        ? lerPercentual(valorAjuste)
-        : tipo === "MARGEM"
-          ? lerMargem(valorAjuste)
-          : lerPrecoFinal(valorAjuste);
+    const lida = tipo === "MARGEM" ? lerMargem(valorAjuste) : lerPrecoFinal(valorAjuste);
     if ("erro" in lida) {
       setErro(lida.erro);
       return;
@@ -193,7 +193,7 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
   }
 
   const ajusteInalterado =
-    tipo === (item.ajuste?.tipo ?? "NENHUM") &&
+    tipo === tipoDoSeletor(item.ajuste?.tipo) &&
     valorAjuste.trim() === paraCampo(item.ajuste?.valor, item.ajuste?.tipo === "VALOR" ? 2 : 0);
 
   return (
