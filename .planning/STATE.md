@@ -5,17 +5,17 @@ milestone_name: API de Produtos Compostos (Kits) no Athos
 current_phase: 55
 current_phase_name: Proposta comercial atacado e revenda para orgaos publicos
 status: executing
-stopped_at: "Phase 55: plano 55-19 retroativo registrado; aguardando deploy-ok do 55-11"
-last_updated: "2026-11-27T21:04:32.044Z"
+stopped_at: context exhaustion at 75% (2026-11-28)
+last_updated: "2026-11-28T14:17:49.530Z"
 last_activity: 2026-11-27
 last_activity_desc: Phase 55 execution started
-state_head: 11002192bd471cfc7aacb449a8782e3a727663cf
+state_head: 8802b4a82e31b7fd25ab7625780007dda42d8f5b
 progress:
-  total_phases: 17
+  total_phases: 18
   completed_phases: 4
-  total_plans: 97
+  total_plans: 94
   completed_plans: 93
-  percent: 24
+  percent: 22
 ---
 
 # STATE.md - Sistema de Orcamento BomCusto
@@ -33,7 +33,7 @@ Plan: 17 of 18
 Status: Ready to execute
 Last activity: 2026-11-27 — Phase 55 execution started
 
-Progress: [██░░░░░░░░] 24% (2/2 phases complete)
+Progress: [██░░░░░░░░] 22% (2/2 phases complete)
 
 ## Planning Gate Overrides
 
@@ -232,6 +232,7 @@ Current focus: v2.5 — API de Produtos Compostos (Kits) no Athos (Fases 39-40)
 | 260913-ivr | Microsite de sorteio ganhou validacao do cupom fiscal (COO) contra o Athos: novo endpoint GET /api/athos/venda/verificar-cupom no backend NestJS (autenticado por x-api-token + x-internal-api-key, valor minimo R$50 sempre no servidor, avaliacao em JS dos booleanos/valor nao confiaveis do Athos), consumido por promo/server/athos.js (fetch nativo, zero dependencia) com fail-closed simetrico (422 cupom_fiscal_invalido, 503 validacao_indisponivel, nunca grava linha parcial). Cadastro aceito agora dispara WhatsApp best-effort via Evolution API (promo/server/whatsapp.js) com texto do sorteio + link do Instagram, numero normalizado para 55+DDD+numero; falha no envio nunca desfaz o cadastro. Segredos (apikey, tokens, nome da instancia) apenas em deploy/promo.env, gate de forma-de-segredo (UUID/hex longo) no check.mjs. apps/frontend e deploy do app de orcamento sem diff (D-01/D-02 preservados). 285/285 testes backend + 67/67 testes promo verdes. Human-check contra Athos real e instancia WhatsApp real pendente de ambiente (sem Tailscale/VPS nesta maquina) | 2026-09-13 | 6852837, 4e16112, 4421d24 | [260913-ivr-adicionar-ao-microsite-de-sorteio-promo-](./quick/260913-ivr-adicionar-ao-microsite-de-sorteio-promo-/) |
 | 261122-rlb | Variar por IA (anti-spam) os textos da pesquisa: link, cupom e convite do Google | 2026-11-22 | 9be4ac8 | [261122-rlb-variar-por-ia-os-textos-da-pesquisa-fase](./quick/261122-rlb-variar-por-ia-os-textos-da-pesquisa-fase/) |
 | 261123-ot3 | Fechamento Chatwoot: webhook sem pesquisa e pesquisa só para pedido entregue/enviado | 2026-11-23 | c07eb74 | [261123-ot3-fechamento-chatwoot-webhook-sem-pesquisa](./quick/261123-ot3-fechamento-chatwoot-webhook-sem-pesquisa/) |
+| 261128-ffd | Custo da proposta = valorcustounitario do Athos e ajuste por Margem % sobre o custo (markup) | 2026-11-28 | quick/custo-e-margem-da-proposta | [261128-ffd](./quick/261128-ffd-custo-e-margem-da-proposta-custo-valorcu/) |
 
 ---
 
@@ -340,8 +341,8 @@ Motivo do deferimento: pertencem ao ciclo v2.2 (não ao v2.3 White-Label). São 
 
 ## Session
 
-**Last session:** 2026-11-27T21:04:30.654Z
-**Stopped at:** Phase 55: plano 55-19 retroativo registrado; aguardando deploy-ok do 55-11
+**Last session:** 2026-11-28T14:17:48.689Z
+**Stopped at:** context exhaustion at 75% (2026-11-28)
 **Resume file:** .planning/phases/55-proposta-comercial-atacado-e-revenda-para-orgaos-publicos/55-ROTEIRO-ATIVACAO.md
 
 ## Decisions
