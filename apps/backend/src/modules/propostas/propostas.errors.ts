@@ -15,7 +15,11 @@ export type PropostaCodigo =
   | "TRANSICAO_INVALIDA"
   | "LANCAMENTO_EM_ANDAMENTO"
   | "PDF_INDISPONIVEL"
-  | "VALOR_INVALIDO";
+  | "VALOR_INVALIDO"
+  | "PRECO_SEM_VALOR"
+  | "NOME_OBRIGATORIO"
+  | "LANCAR_INDISPONIVEL"
+  | "JA_LANCADA_NO_ATHOS";
 
 /** Erro legivel pelo frontend: corpo { statusCode, codigo, mensagem } (mesmo formato de OrcamentoAthosError). */
 export class PropostaError extends HttpException {
