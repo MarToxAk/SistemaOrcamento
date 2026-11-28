@@ -5,7 +5,15 @@ import { useParams } from "next/navigation";
 import PasswordGate from "@/components/password-gate";
 import AdminShell from "../../contas-receber/admin-shell";
 import RecursosBootstrap from "../../contas-receber/_shared/recursos-bootstrap";
-import type { Assinante, AssinanteProposta, CamposCabecalho, PropostaDetalhe } from "../_shared/tipos";
+import type {
+  Assinante,
+  AssinanteProposta,
+  CamposCabecalho,
+  ItemAvulsoEntrada,
+  PropostaComPulados,
+  PropostaDetalhe,
+  PuladoMargem,
+} from "../_shared/tipos";
 import {
   classeStatus,
   formatarDinheiro,
@@ -14,6 +22,7 @@ import {
   rotuloStatus,
 } from "../_shared/formatadores";
 import BuscaProduto from "../_componentes/busca-produto";
+import ItemAvulsoForm from "../_componentes/item-avulso-form";
 import TabelaItens, { type IntencaoItem } from "../_componentes/tabela-itens";
 import ClientePainel from "../_componentes/cliente-painel";
 import OrgaoPainel from "../_componentes/orgao-painel";
@@ -164,6 +173,17 @@ function DetalheProposta({ id }: { id: string }) {
     [enviar],
   );
 
+  /** Item avulso: so nome, quantidade, unidade e custo; nunca preco (o servidor cria o item sem preco). */
+  const adicionarAvulso = useCallback(
+    (item: ItemAvulsoEntrada) => {
+      const corpo: Record<string, unknown> = { nome: item.nome, quantidade: item.quantidade };
+      if (item.unidade !== undefined && item.unidade !== "") corpo.unidade = item.unidade;
+      if (item.custoUnitario !== undefined) corpo.custoUnitario = item.custoUnitario;
+      return enviar("POST", "/itens", corpo, "Não foi possível adicionar o item.");
+    },
+    [enviar],
+  );
+
   const editarItem = useCallback(
     (itemId: string, intencao: IntencaoItem) =>
       enviar("PATCH", `/itens/${encodeURIComponent(itemId)}`, intencao, "Não foi possível salvar o item."),
@@ -176,10 +196,30 @@ function DetalheProposta({ id }: { id: string }) {
     [enviar],
   );
 
-  const aplicarPercentual = useCallback(
-    (percentual: number) =>
-      enviar("POST", "/aplicar-percentual", { percentual }, "Não foi possível aplicar o percentual."),
-    [enviar],
+  /**
+   * Aplica a mesma margem sobre o custo de todos os itens. A resposta e o detalhe da proposta mais `pulados`
+   * (itens sem custo, que ficaram como estavam): le o corpo uma vez, usa o detalhe como novo estado da tela e
+   * devolve os pulados ao componente.
+   */
+  const aplicarMargem = useCallback(
+    async (margem: number): Promise<{ erro: string | null; pulados: PuladoMargem[] }> => {
+      const padrao = "Não foi possível aplicar a margem.";
+      try {
+        const res = await fetch(`/api/propostas/${encodeURIComponent(id)}/aplicar-margem`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ margem }),
+        });
+        const dados: unknown = await res.json().catch(() => null);
+        if (!res.ok) return { erro: mensagemDeErro(dados, padrao), pulados: [] };
+        const { pulados, ...detalhe } = dados as PropostaComPulados;
+        setProposta(detalhe as PropostaDetalhe);
+        return { erro: null, pulados: Array.isArray(pulados) ? pulados : [] };
+      } catch {
+        return { erro: padrao, pulados: [] };
+      }
+    },
+    [id],
   );
 
   if (carregando && !proposta) {
@@ -253,8 +293,15 @@ function DetalheProposta({ id }: { id: string }) {
 
       {!desabilitado ? (
         <div className="pa-card mb-3">
+          <div className="pa-card-header">
+            <span className="fw-semibold">Adicionar item</span>
+          </div>
           <div className="pa-card-body">
+            <div className="fw-semibold small mb-2">Buscar produto do Athos</div>
             <BuscaProduto onAdicionar={adicionarItem} />
+            <hr className="my-3" />
+            <div className="fw-semibold small mb-2">Item avulso (sem cadastro no Athos)</div>
+            <ItemAvulsoForm onAdicionar={adicionarAvulso} />
           </div>
         </div>
       ) : null}
@@ -271,7 +318,7 @@ function DetalheProposta({ id }: { id: string }) {
             desabilitado={desabilitado}
             onEditar={editarItem}
             onRemover={removerItem}
-            onAplicarPercentual={aplicarPercentual}
+            onAplicarMargem={aplicarMargem}
           />
         </div>
       </div>

@@ -1,23 +1,32 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { ItemProposta } from "../_shared/tipos";
+import type { ItemProposta, PuladoMargem } from "../_shared/tipos";
 import {
+  codigoItem,
+  ehItemAvulso,
   formatarDinheiro,
   formatarMargem,
   linhaEstado,
+  resumoPulados,
   rotuloAjuste,
   temCusto,
   tiposDeAjuste,
 } from "../_shared/formatadores";
 import type { TipoAjusteTela } from "../_shared/formatadores";
 
-/** Intencoes enviadas ao servidor ao editar um item. Nunca ha preco final: o servidor recalcula tudo (D-02). */
+/**
+ * Intencoes enviadas ao servidor ao editar um item. Nunca ha preco calculado no navegador: o servidor recalcula
+ * tudo (D-02). O ajuste PERCENTUAL nao existe mais no envio (Fase 56).
+ */
 export interface IntencaoItem {
   quantidade?: number;
   nome?: string;
   descricaoCurta?: string | null;
-  ajuste?: { tipo: "NENHUM" | "PERCENTUAL" | "VALOR" | "MARGEM"; valor?: number };
+  /** Custo unitario em reais; o servidor recalcula o preco quando o ajuste e margem. */
+  custoUnitario?: number;
+  unidade?: string | null;
+  ajuste?: { tipo: "NENHUM" | "VALOR" | "MARGEM"; valor?: number };
 }
 
 interface TabelaItensProps {
@@ -29,14 +38,20 @@ interface TabelaItensProps {
   /** Cada callback devolve a mensagem de erro, ou null quando o servidor aceitou. */
   onEditar: (itemId: string, intencao: IntencaoItem) => Promise<string | null>;
   onRemover: (itemId: string) => Promise<string | null>;
-  onAplicarPercentual: (percentual: number) => Promise<string | null>;
+  /** Aplica a mesma margem sobre o custo de todos os itens; devolve o erro (ou null) e os itens pulados. */
+  onAplicarMargem: (margem: number) => Promise<{ erro: string | null; pulados: PuladoMargem[] }>;
 }
 
 type TipoAjuste = TipoAjusteTela;
 
-const PERCENTUAL_MIN = -99.999;
-const PERCENTUAL_MAX = 1000;
+/** Tipo de ajuste do seletor para o ajuste do servidor; PERCENTUAL (legado) nao e oferecido e volta a Nenhum. */
+function tipoDoSeletor(tipo: string | undefined): TipoAjuste {
+  return tipo === "VALOR" || tipo === "MARGEM" ? tipo : "NENHUM";
+}
+
+const MARGEM_MIN = -99.999;
 const MARGEM_MAX = 100000;
+const CUSTO_MAX = 1000000;
 
 /** Texto do servidor ("2.000", "10.500") para o campo de edicao (virgula decimal, sem zeros finais). */
 function paraCampo(texto: string | undefined, minCasas = 0): string {
@@ -57,23 +72,23 @@ function lerQuantidade(texto: string, permiteFracionar: boolean): { valor: numbe
   return { valor };
 }
 
-function lerPercentual(texto: string): { valor: number } | { erro: string } {
-  const limpo = texto.trim().replace(",", ".");
-  if (!/^-?\d{1,4}(\.\d{1,3})?$/.test(limpo)) return { erro: "Percentual inválido (até 3 casas decimais)." };
-  const valor = Number(limpo);
-  if (valor < PERCENTUAL_MIN || valor > PERCENTUAL_MAX) {
-    return { erro: "O percentual deve ficar entre -99,999 e 1.000." };
-  }
-  return { valor };
-}
-
 function lerMargem(texto: string): { valor: number } | { erro: string } {
   const limpo = texto.trim().replace(",", ".");
   if (!/^-?\d{1,6}(\.\d{1,3})?$/.test(limpo)) return { erro: "Margem inválida (até 3 casas decimais)." };
   const valor = Number(limpo);
-  if (valor < PERCENTUAL_MIN || valor > MARGEM_MAX) {
+  if (valor < MARGEM_MIN || valor > MARGEM_MAX) {
     return { erro: "A margem deve ficar entre -99,999 e 100.000." };
   }
+  return { valor };
+}
+
+/** Custo unitario digitado: virgula ou ponto, ate 3 casas, nao negativo. Vazio vale zero (sem custo). */
+function lerCusto(texto: string): { valor: number } | { erro: string } {
+  const limpo = texto.trim().replace(",", ".");
+  if (limpo === "") return { valor: 0 };
+  if (!/^\d{1,7}(\.\d{1,3})?$/.test(limpo)) return { erro: "Custo inválido (até 3 casas decimais, sem sinal)." };
+  const valor = Number(limpo);
+  if (valor > CUSTO_MAX) return { erro: "O custo máximo é 1.000.000." };
   return { valor };
 }
 
@@ -96,7 +111,9 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
   const [nome, setNome] = useState(item.nome);
   const [descricao, setDescricao] = useState(item.descricaoCurta ?? "");
   const [quantidade, setQuantidade] = useState(paraCampo(item.quantidade));
-  const [tipo, setTipo] = useState<TipoAjuste>(item.ajuste?.tipo ?? "NENHUM");
+  const [unidade, setUnidade] = useState(item.unidade ?? "");
+  const [custo, setCusto] = useState(paraCampo(item.custoUnitario ?? undefined, 2));
+  const [tipo, setTipo] = useState<TipoAjuste>(tipoDoSeletor(item.ajuste?.tipo));
   const [valorAjuste, setValorAjuste] = useState(
     paraCampo(item.ajuste?.valor, item.ajuste?.tipo === "VALOR" ? 2 : 0),
   );
@@ -107,13 +124,19 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
   useEffect(() => setNome(item.nome), [item.nome]);
   useEffect(() => setDescricao(item.descricaoCurta ?? ""), [item.descricaoCurta]);
   useEffect(() => setQuantidade(paraCampo(item.quantidade)), [item.quantidade]);
+  useEffect(() => setUnidade(item.unidade ?? ""), [item.unidade]);
+  useEffect(() => setCusto(paraCampo(item.custoUnitario ?? undefined, 2)), [item.custoUnitario]);
   useEffect(() => {
-    setTipo(item.ajuste?.tipo ?? "NENHUM");
+    setTipo(tipoDoSeletor(item.ajuste?.tipo));
     setValorAjuste(paraCampo(item.ajuste?.valor, item.ajuste?.tipo === "VALOR" ? 2 : 0));
   }, [item.ajuste?.tipo, item.ajuste?.valor]);
 
   const estado = linhaEstado(item);
   const bloqueado = desabilitado || salvando;
+  const avulso = ehItemAvulso(item);
+  // Item legado com ajuste percentual: so rotulo de leitura; o seletor oferece apenas Nenhum, Preço final e Margem.
+  const legado = item.ajuste?.tipo === "PERCENTUAL";
+  const rotulo = `${item.sequencia}`;
 
   async function enviar(intencao: IntencaoItem): Promise<boolean> {
     setSalvando(true);
@@ -157,6 +180,26 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
     void enviar({ quantidade: lida.valor });
   }
 
+  function salvarUnidade() {
+    const nova = unidade.trim();
+    if (nova === (item.unidade ?? "")) return;
+    void enviar({ unidade: nova === "" ? null : nova });
+  }
+
+  function salvarCusto() {
+    const lido = lerCusto(custo);
+    if ("erro" in lido) {
+      setErro(lido.erro);
+      return;
+    }
+    if (lido.valor === Number(item.custoUnitario ?? 0)) {
+      setErro("");
+      setCusto(paraCampo(item.custoUnitario ?? undefined, 2));
+      return;
+    }
+    void enviar({ custoUnitario: lido.valor });
+  }
+
   function mudarTipo(novo: TipoAjuste) {
     setTipo(novo);
     setErro("");
@@ -168,12 +211,7 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
 
   function confirmarAjuste() {
     if (tipo === "NENHUM") return;
-    const lida =
-      tipo === "PERCENTUAL"
-        ? lerPercentual(valorAjuste)
-        : tipo === "MARGEM"
-          ? lerMargem(valorAjuste)
-          : lerPrecoFinal(valorAjuste);
+    const lida = tipo === "MARGEM" ? lerMargem(valorAjuste) : lerPrecoFinal(valorAjuste);
     if ("erro" in lida) {
       setErro(lida.erro);
       return;
@@ -193,28 +231,33 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
   }
 
   const ajusteInalterado =
-    tipo === (item.ajuste?.tipo ?? "NENHUM") &&
+    tipo === tipoDoSeletor(item.ajuste?.tipo) &&
     valorAjuste.trim() === paraCampo(item.ajuste?.valor, item.ajuste?.tipo === "VALOR" ? 2 : 0);
 
   return (
     <>
       <tr className={estado.classe}>
-        <td className="ti-codigo">{item.idproduto}</td>
+        <td className="ti-codigo">{codigoItem(item)}</td>
         <td className="ti-texto">
-          <input
-            type="text"
-            className="form-control form-control-sm"
-            aria-label={`Nome do item ${item.idproduto}`}
-            maxLength={200}
-            value={nome}
-            disabled={bloqueado}
-            onChange={(e) => setNome(e.target.value)}
-            onBlur={salvarNome}
-          />
+          <div className="d-flex align-items-center gap-2">
+            <span className={`badge ti-selo ${avulso ? "ti-selo-avulso" : "ti-selo-athos"}`}>
+              {avulso ? "Avulso" : "Athos"}
+            </span>
+            <input
+              type="text"
+              className="form-control form-control-sm"
+              aria-label={`Nome do item ${rotulo}`}
+              maxLength={200}
+              value={nome}
+              disabled={bloqueado}
+              onChange={(e) => setNome(e.target.value)}
+              onBlur={salvarNome}
+            />
+          </div>
           <input
             type="text"
             className="form-control form-control-sm mt-1"
-            aria-label={`Descrição curta do item ${item.idproduto}`}
+            aria-label={`Descrição curta do item ${rotulo}`}
             placeholder="Descrição curta (opcional)"
             maxLength={300}
             value={descricao}
@@ -223,13 +266,27 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
             onBlur={salvarDescricao}
           />
         </td>
-        <td>{item.unidade ?? "—"}</td>
+        <td className="ti-un">
+          <input
+            type="text"
+            className="form-control form-control-sm"
+            aria-label={`Unidade do item ${rotulo}`}
+            maxLength={10}
+            value={unidade}
+            disabled={bloqueado}
+            onChange={(e) => setUnidade(e.target.value)}
+            onBlur={salvarUnidade}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+            }}
+          />
+        </td>
         <td className="ti-qtd">
           <input
             type="text"
             inputMode="decimal"
             className="form-control form-control-sm text-end"
-            aria-label={`Quantidade do item ${item.idproduto}`}
+            aria-label={`Quantidade do item ${rotulo}`}
             value={quantidade}
             disabled={bloqueado}
             onChange={(e) => setQuantidade(e.target.value)}
@@ -239,12 +296,17 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
             }}
           />
         </td>
-        <td className="text-end">{formatarDinheiro(item.precoBase)}</td>
+        <td className="text-end">{avulso ? "—" : formatarDinheiro(item.precoBase)}</td>
         <td className="ti-ajuste">
+          {legado ? (
+            <div className="ti-legado">
+              {rotuloAjuste("PERCENTUAL")}: {paraCampo(item.ajuste?.valor)}%
+            </div>
+          ) : null}
           <div className="d-flex gap-1">
             <select
               className="form-select form-select-sm"
-              aria-label={`Ajuste do item ${item.idproduto}`}
+              aria-label={`Ajuste do item ${rotulo}`}
               value={tipo}
               disabled={bloqueado}
               onChange={(e) => mudarTipo(e.target.value as TipoAjuste)}
@@ -261,7 +323,7 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
                   type="text"
                   inputMode="decimal"
                   className="form-control form-control-sm text-end ti-ajuste-valor"
-                  aria-label={`Valor do ajuste do item ${item.idproduto}`}
+                  aria-label={`Valor do ajuste do item ${rotulo}`}
                   value={valorAjuste}
                   disabled={bloqueado}
                   onChange={(e) => setValorAjuste(e.target.value)}
@@ -294,16 +356,32 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
             </div>
           ) : null}
           {!temCusto(item.custoUnitario) ? (
-            <div className="ti-ajuda">Sem custo no Athos: margem indisponível</div>
+            <div className="ti-ajuda">Sem custo: informe o custo unitário para usar a margem.</div>
           ) : null}
         </td>
         <td className="text-end fw-semibold">{formatarDinheiro(item.precoUnitario)}</td>
         <td className="text-end">{formatarDinheiro(item.totalLinha)}</td>
-        <td className="text-end">{formatarDinheiro(item.custoUnitario)}</td>
+        <td className="ti-custo">
+          <input
+            type="text"
+            inputMode="decimal"
+            className="form-control form-control-sm text-end"
+            aria-label={`Custo unitário do item ${rotulo}`}
+            placeholder="0,00"
+            value={custo}
+            disabled={bloqueado}
+            onChange={(e) => setCusto(e.target.value)}
+            onBlur={salvarCusto}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+            }}
+          />
+          <div className="ti-ajuda">Alterar o custo recalcula o preço quando o ajuste é margem</div>
+        </td>
         <td className="text-end">
           {formatarMargem(item.margemPercentual)}
           {estado.alerta ? (
-            <div className="ti-alerta" role="alert">
+            <div className={estado.classe === "table-danger" ? "ti-alerta" : "ti-alerta-aviso"} role="alert">
               <i className="bi bi-exclamation-triangle-fill me-1" aria-hidden="true" />
               {estado.alerta}
             </div>
@@ -314,7 +392,7 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
           <button
             type="button"
             className="btn btn-sm btn-outline-danger ms-1"
-            aria-label={`Remover o item ${item.idproduto}`}
+            aria-label={`Remover o item ${rotulo}`}
             disabled={bloqueado}
             onClick={() => void remover()}
           >
@@ -334,26 +412,34 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
 }
 
 /**
- * Tabela de itens editavel da proposta. So envia intencoes (quantidade, nome, descricao, ajuste); preco final,
- * total, custo e margem sao exibidos como o servidor devolveu (D-02), e o destaque abaixo do custo vem de
- * `linhaEstado`, que le a flag do servidor (D-13). Todo texto vindo da API e renderizado como texto React.
+ * Tabela de itens editavel da proposta. So envia intencoes (quantidade, nome, descricao, unidade, custo, ajuste por
+ * preco final ou margem); preco final, total, custo e margem sao exibidos como o servidor devolveu (D-02), e os
+ * destaques (abaixo do custo, sem preco) vem de `linhaEstado`, que le as flags do servidor (D-13). Todo texto vindo
+ * da API e renderizado como texto React, nunca como HTML.
  */
-export default function TabelaItens({ itens, total, desabilitado, onEditar, onRemover, onAplicarPercentual }: TabelaItensProps) {
-  const [percentual, setPercentual] = useState("");
+export default function TabelaItens({ itens, total, desabilitado, onEditar, onRemover, onAplicarMargem }: TabelaItensProps) {
+  const [margem, setMargem] = useState("");
   const [aplicando, setAplicando] = useState(false);
-  const [erroPercentual, setErroPercentual] = useState("");
+  const [erroMargem, setErroMargem] = useState("");
+  const [avisoPulados, setAvisoPulados] = useState("");
 
   async function aplicar() {
-    const lido = lerPercentual(percentual);
+    const lido = lerMargem(margem);
     if ("erro" in lido) {
-      setErroPercentual(lido.erro);
+      setErroMargem(lido.erro);
+      setAvisoPulados("");
       return;
     }
     setAplicando(true);
-    setErroPercentual("");
-    const mensagem = await onAplicarPercentual(lido.valor);
+    setErroMargem("");
+    setAvisoPulados("");
+    const resposta = await onAplicarMargem(lido.valor);
     setAplicando(false);
-    if (mensagem) setErroPercentual(mensagem);
+    if (resposta.erro) {
+      setErroMargem(resposta.erro);
+      return;
+    }
+    setAvisoPulados(resumoPulados(resposta.pulados));
   }
 
   const semItens = itens.length === 0;
@@ -361,18 +447,22 @@ export default function TabelaItens({ itens, total, desabilitado, onEditar, onRe
   return (
     <div>
       <div className="ti-barra">
-        <label className="small fw-semibold" htmlFor="ti-percentual-todos">
-          Aplicar % em todos os itens
+        <label className="small fw-semibold" htmlFor="ti-margem-todos">
+          Aplicar margem em todos os itens
         </label>
         <input
-          id="ti-percentual-todos"
+          id="ti-margem-todos"
           type="text"
           inputMode="decimal"
           className="form-control form-control-sm ti-percentual"
-          placeholder="Ex.: 10 ou -5"
-          value={percentual}
+          placeholder="Ex.: 50 ou 0"
+          value={margem}
           disabled={desabilitado || aplicando || semItens}
-          onChange={(e) => setPercentual(e.target.value)}
+          onChange={(e) => {
+            setMargem(e.target.value);
+            setErroMargem("");
+            setAvisoPulados("");
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
@@ -383,17 +473,23 @@ export default function TabelaItens({ itens, total, desabilitado, onEditar, onRe
         <button
           type="button"
           className="btn btn-sm btn-primary"
-          disabled={desabilitado || aplicando || semItens || percentual.trim() === ""}
+          disabled={desabilitado || aplicando || semItens || margem.trim() === ""}
           onClick={() => void aplicar()}
         >
           {aplicando ? "Aplicando..." : "Aplicar"}
         </button>
         <span className="ti-ajuda">
-          Substitui os ajustes individuais e arredonda cada item para cima. Use 0 para limpar os ajustes.
+          Mesma margem sobre o custo de cada item, arredondando para cima no centavo; itens sem custo ficam como
+          estão. 0 deixa o preço igual ao custo.
         </span>
-        {erroPercentual ? (
+        {erroMargem ? (
           <span className="ti-erro" role="alert">
-            {erroPercentual}
+            {erroMargem}
+          </span>
+        ) : null}
+        {avisoPulados ? (
+          <span className="ti-aviso" role="status">
+            {avisoPulados}
           </span>
         ) : null}
       </div>
@@ -455,13 +551,22 @@ export default function TabelaItens({ itens, total, desabilitado, onEditar, onRe
         .ti-ajuda { color: #6c757d; font-size: 0.75rem; margin-top: 0.2rem; }
         .ti-barra .ti-ajuda { margin-top: 0; }
         .ti-erro { color: #b02a37; font-size: 0.8rem; }
+        .ti-aviso { color: #7a5b00; font-size: 0.8rem; font-weight: 600; flex-basis: 100%; }
         .ti-tabela td { vertical-align: top; }
         .ti-texto { min-width: 16rem; }
         .ti-qtd { width: 6.5rem; }
+        .ti-un { width: 5rem; }
+        .ti-custo { width: 8.5rem; min-width: 8.5rem; }
+        .ti-selo { font-weight: 600; font-size: 0.65rem; }
+        .ti-selo-avulso { background: #fff3cd; color: #664d03; border: 1px solid #ffecb5; }
+        .ti-selo-athos { background: #e9ecef; color: #495057; border: 1px solid #dee2e6; }
+        .ti-legado { color: #6c757d; font-size: 0.75rem; margin-bottom: 0.25rem; }
         .ti-ajuste { min-width: 13rem; }
         .ti-ajuste-valor { width: 5.5rem; }
         .ti-tabela tr.table-danger > td { background: #f8d7da; }
+        .ti-tabela tr.table-warning > td { background: #fff3cd; }
         .ti-alerta { color: #b02a37; font-size: 0.75rem; font-weight: 600; }
+        .ti-alerta-aviso { color: #7a5b00; font-size: 0.75rem; font-weight: 600; }
         .ti-salvando { color: #6c757d; font-size: 0.75rem; }
         .ti-linha-erro td { color: #b02a37; font-size: 0.8rem; padding-top: 0; }
       `}</style>

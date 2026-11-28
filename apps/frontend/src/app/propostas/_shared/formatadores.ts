@@ -75,21 +75,24 @@ export function temCusto(custoUnitario: string | null | undefined): boolean {
   return /[1-9]/.test(d.inteiro) || /[1-9]/.test(d.fracao) ? !d.negativo : false;
 }
 
-export type TipoAjusteTela = "NENHUM" | "PERCENTUAL" | "VALOR" | "MARGEM";
+export type TipoAjusteTela = "NENHUM" | "VALOR" | "MARGEM";
 
-/** Tipos de ajuste oferecidos no seletor, em ordem fixa; MARGEM so quando o item tem custo (D-31). */
+/**
+ * Tipos de ajuste oferecidos no seletor, em ordem fixa; MARGEM so quando o item tem custo (D-31). PERCENTUAL nao
+ * e mais oferecido (Fase 56): so existe como rotulo somente leitura de item legado.
+ */
 export function tiposDeAjuste(custoUnitario: string | null | undefined): TipoAjusteTela[] {
-  const base: TipoAjusteTela[] = ["NENHUM", "PERCENTUAL", "VALOR"];
+  const base: TipoAjusteTela[] = ["NENHUM", "VALOR"];
   return temCusto(custoUnitario) ? [...base, "MARGEM"] : base;
 }
 
-/** Rotulo do tipo de ajuste no seletor; tipo desconhecido volta como veio. */
+/** Rotulo do tipo de ajuste; PERCENTUAL e somente leitura (item legado, fora do seletor). Desconhecido volta como veio. */
 export function rotuloAjuste(tipo: string): string {
   switch (tipo) {
     case "NENHUM":
       return "Nenhum";
     case "PERCENTUAL":
-      return "Percentual %";
+      return "Percentual % (legado)";
     case "VALOR":
       return "Preço final R$";
     case "MARGEM":
@@ -149,13 +152,50 @@ export function podeEditar(status: string | null | undefined): boolean {
   return status === "RASCUNHO";
 }
 
+/** Item avulso (sem produto do Athos): a flag do servidor ou o `idproduto` nulo. */
+export function ehItemAvulso(item: { avulso?: boolean | null; idproduto?: number | null }): boolean {
+  return item.avulso === true || item.idproduto === null;
+}
+
+/** Codigo exibido na tabela: o `idproduto` como texto, ou "—" para item avulso. */
+export function codigoItem(item: { avulso?: boolean | null; idproduto?: number | null }): string {
+  if (ehItemAvulso(item) || item.idproduto === undefined) return SEM_VALOR;
+  return String(item.idproduto);
+}
+
 /**
- * Apresentacao da linha do item. A decisao vem do servidor (`abaixoDoCusto`, calculada por `calcularMargem`);
- * esta funcao NAO compara preco, custo ou margem e nunca indica bloqueio (D-13): so destaca.
+ * Aviso dos itens que "Aplicar margem em todos" nao tocou por falta de custo, em pt-BR:
+ * "2 itens pulados por falta de custo: linha 2 (Caneta), linha 5 (Papel)". Lista vazia ou invalida = "".
  */
-export function linhaEstado(item: { abaixoDoCusto?: boolean | null }): { classe: string; alerta: string | null } {
+export function resumoPulados(pulados: unknown): string {
+  if (!Array.isArray(pulados)) return "";
+  const validos = pulados.filter(
+    (p): p is { sequencia: number; nome: string } =>
+      p !== null &&
+      typeof p === "object" &&
+      Number.isInteger((p as { sequencia?: unknown }).sequencia) &&
+      typeof (p as { nome?: unknown }).nome === "string",
+  );
+  if (validos.length === 0) return "";
+  const n = validos.length;
+  const cabecalho = `${n} ${n === 1 ? "item pulado" : "itens pulados"} por falta de custo`;
+  return `${cabecalho}: ${validos.map((p) => `linha ${p.sequencia} (${p.nome})`).join(", ")}`;
+}
+
+/**
+ * Apresentacao da linha do item. A decisao vem do servidor (`abaixoDoCusto`, calculada por `calcularMargem`, e
+ * `semPreco`); esta funcao NAO compara preco, custo ou margem e nunca indica bloqueio (D-13): so destaca.
+ * `abaixoDoCusto` tem prioridade sobre `semPreco`.
+ */
+export function linhaEstado(item: {
+  abaixoDoCusto?: boolean | null;
+  semPreco?: boolean | null;
+}): { classe: string; alerta: string | null } {
   if (item.abaixoDoCusto === true) {
     return { classe: "table-danger", alerta: "Preço abaixo do custo" };
+  }
+  if (item.semPreco === true) {
+    return { classe: "table-warning", alerta: "Sem preço: informe o preço final ou aplique a margem" };
   }
   return { classe: "", alerta: null };
 }

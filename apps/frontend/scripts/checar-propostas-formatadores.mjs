@@ -91,20 +91,26 @@ for (const [entrada, esperado] of [
   caso(`temCusto ${JSON.stringify(entrada)} = ${esperado}`, () => assert.equal(f.temCusto(entrada), esperado));
 }
 
-// tiposDeAjuste (D-31): MARGEM so com custo, ordem fixa
+// tiposDeAjuste (D-31): MARGEM so com custo, ordem fixa; PERCENTUAL nunca e oferecido (Fase 56)
 caso("tiposDeAjuste com custo inclui MARGEM por ultimo, em ordem fixa", () => {
-  assert.deepEqual(f.tiposDeAjuste("15.600"), ["NENHUM", "PERCENTUAL", "VALOR", "MARGEM"]);
+  assert.deepEqual(f.tiposDeAjuste("15.600"), ["NENHUM", "VALOR", "MARGEM"]);
 });
 caso("tiposDeAjuste sem custo nao oferece MARGEM", () => {
   for (const custo of [null, undefined, "", "0", "0.000", "-1.000", "x"]) {
-    assert.deepEqual(f.tiposDeAjuste(custo), ["NENHUM", "PERCENTUAL", "VALOR"]);
+    assert.deepEqual(f.tiposDeAjuste(custo), ["NENHUM", "VALOR"]);
   }
 });
 
-// rotuloAjuste: os mesmos rotulos do seletor
+caso("tiposDeAjuste nunca oferece PERCENTUAL", () => {
+  for (const custo of ["15.600", null, undefined, "", "0.000"]) {
+    assert.equal(f.tiposDeAjuste(custo).includes("PERCENTUAL"), false);
+  }
+});
+
+// rotuloAjuste: os mesmos rotulos do seletor, mais o rotulo somente leitura do legado
 caso("rotuloAjuste devolve os rotulos do seletor", () => {
   assert.equal(f.rotuloAjuste("NENHUM"), "Nenhum");
-  assert.equal(f.rotuloAjuste("PERCENTUAL"), "Percentual %");
+  assert.equal(f.rotuloAjuste("PERCENTUAL"), "Percentual % (legado)");
   assert.equal(f.rotuloAjuste("VALOR"), "Preço final R$");
   assert.equal(f.rotuloAjuste("MARGEM"), "Margem %");
 });
@@ -176,9 +182,85 @@ caso("linhaEstado nao recalcula: preco menor que custo com flag falsa nao destac
   const item = { abaixoDoCusto: false, precoUnitario: "1.00", custoUnitario: "2.00", margemPercentual: "-100.000" };
   assert.deepEqual(f.linhaEstado(item), { classe: "", alerta: null });
 });
+caso("linhaEstado semPreco destaca como aviso", () => {
+  assert.deepEqual(f.linhaEstado({ semPreco: true }), {
+    classe: "table-warning",
+    alerta: "Sem preço: informe o preço final ou aplique a margem",
+  });
+  assert.deepEqual(f.linhaEstado({ semPreco: true, abaixoDoCusto: false }), {
+    classe: "table-warning",
+    alerta: "Sem preço: informe o preço final ou aplique a margem",
+  });
+});
+caso("linhaEstado abaixoDoCusto tem prioridade sobre semPreco", () => {
+  assert.deepEqual(f.linhaEstado({ abaixoDoCusto: true, semPreco: true }), {
+    classe: "table-danger",
+    alerta: "Preço abaixo do custo",
+  });
+});
+caso("linhaEstado sem as duas flags nao destaca", () => {
+  assert.deepEqual(f.linhaEstado({ abaixoDoCusto: false, semPreco: false }), { classe: "", alerta: null });
+  assert.deepEqual(f.linhaEstado({ semPreco: null }), { classe: "", alerta: null });
+});
 caso("linhaEstado nunca devolve indicador de bloqueio", () => {
   const r = f.linhaEstado({ abaixoDoCusto: true });
   assert.deepEqual(Object.keys(r).sort(), ["alerta", "classe"]);
+});
+
+// ehItemAvulso e codigoItem (Fase 56)
+caso("ehItemAvulso: flag verdadeira ou idproduto nulo", () => {
+  assert.equal(f.ehItemAvulso({ avulso: true, idproduto: null }), true);
+  assert.equal(f.ehItemAvulso({ idproduto: null }), true);
+  assert.equal(f.ehItemAvulso({ avulso: true, idproduto: 7 }), true);
+});
+caso("ehItemAvulso: item do Athos nao e avulso", () => {
+  assert.equal(f.ehItemAvulso({ avulso: false, idproduto: 7 }), false);
+  assert.equal(f.ehItemAvulso({ idproduto: 7 }), false);
+  assert.equal(f.ehItemAvulso({ avulso: null, idproduto: 0 }), false);
+});
+caso("codigoItem: avulso mostra o travessao e item do Athos mostra o codigo", () => {
+  assert.equal(f.codigoItem({ idproduto: null }), "—");
+  assert.equal(f.codigoItem({ avulso: true, idproduto: null }), "—");
+  assert.equal(f.codigoItem({ avulso: true, idproduto: 9 }), "—");
+  assert.equal(f.codigoItem({ avulso: false, idproduto: 1234 }), "1234");
+  assert.equal(f.codigoItem({ idproduto: 5 }), "5");
+});
+
+// resumoPulados: aviso dos itens sem custo que "Aplicar margem em todos" nao tocou
+caso("resumoPulados lista vazia ou invalida = texto vazio", () => {
+  assert.equal(f.resumoPulados([]), "");
+  assert.equal(f.resumoPulados(null), "");
+  assert.equal(f.resumoPulados(undefined), "");
+  assert.equal(f.resumoPulados("texto"), "");
+  assert.equal(f.resumoPulados({}), "");
+  assert.equal(f.resumoPulados([null, 3, {}, { sequencia: "2", nome: "x" }, { sequencia: 2 }]), "");
+});
+caso("resumoPulados um item", () => {
+  assert.equal(
+    f.resumoPulados([{ id: "a", sequencia: 2, nome: "Caneta azul" }]),
+    "1 item pulado por falta de custo: linha 2 (Caneta azul)",
+  );
+});
+caso("resumoPulados varios itens", () => {
+  assert.equal(
+    f.resumoPulados([
+      { id: "a", sequencia: 2, nome: "Caneta" },
+      { id: "b", sequencia: 5, nome: "Papel A4" },
+    ]),
+    "2 itens pulados por falta de custo: linha 2 (Caneta), linha 5 (Papel A4)",
+  );
+});
+caso("resumoPulados ignora entrada invalida no meio da lista", () => {
+  assert.equal(
+    f.resumoPulados([null, { id: "a", sequencia: 3, nome: "Cola" }]),
+    "1 item pulado por falta de custo: linha 3 (Cola)",
+  );
+});
+caso("resumoPulados devolve texto, nunca HTML interpretado (nome e preservado como veio)", () => {
+  assert.equal(
+    f.resumoPulados([{ id: "a", sequencia: 1, nome: "<b>x</b>" }]),
+    "1 item pulado por falta de custo: linha 1 (<b>x</b>)",
+  );
 });
 
 // podeGerar (D-07): ciencia + assinante preenchido + nenhuma chamada pendente
