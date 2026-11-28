@@ -256,3 +256,61 @@ describe("PropostasService.gerar local (Fase 56)", () => {
     nenhumMetodoDoAthosChamado(ctx);
   });
 });
+
+describe("edicao x gerar: nenhuma escrita entra depois da emissao (WR-04)", () => {
+  /** Faz a proposta virar ENVIADA logo depois da PRIMEIRA leitura (o gerar commitou entre a checagem e a escrita). */
+  function emitirDepoisDaLeitura(ctx: Ctx, id: string) {
+    const original = ctx.prisma.proposta.findUnique;
+    let disparou = false;
+    ctx.prisma.proposta.findUnique = (async (args: any) => {
+      const r = await original(args);
+      if (!disparou) {
+        disparou = true;
+        linha(ctx, id).status = "ENVIADA";
+        linha(ctx, id).numeroProposta = 1;
+      }
+      return r;
+    }) as any;
+  }
+
+  const operacoes: Array<[string, (ctx: Ctx, id: string, itemId: string) => Promise<unknown>]> = [
+    ["adicionarItem avulso", (c, id) => c.service.adicionarItem(id, { nome: "Novo", quantidade: 1 } as any)],
+    ["adicionarItensEmLote", (c, id) => c.service.adicionarItensEmLote(id, { itens: [{ nome: "Novo", quantidade: 1 }] } as any)],
+    ["atualizarItem", (c, id, itemId) => c.service.atualizarItem(id, itemId, { quantidade: 5 } as any)],
+    ["removerItem", (c, id, itemId) => c.service.removerItem(id, itemId)],
+    ["aplicarMargemEmTodos", (c, id) => c.service.aplicarMargemEmTodos(id, { margem: 20 } as any)],
+    ["atualizarCabecalho", (c, id) => c.service.atualizarCabecalho(id, { observacao: "tarde demais" } as any)],
+  ];
+
+  it.each(operacoes)("%s que perde a corrida para o gerar responde 409 PROPOSTA_NAO_EDITAVEL e nada e gravado", async (_nome, operar) => {
+    const ctx = criarContexto();
+    const id = await semearProposta(ctx);
+    const itemId = ctx.prisma._itens[0].id as string;
+    const totalAntes = linha(ctx, id).totalValor;
+    const itensAntes = JSON.stringify(ctx.prisma._itens);
+    emitirDepoisDaLeitura(ctx, id);
+
+    await esperarErro(operar(ctx, id, itemId), "PROPOSTA_NAO_EDITAVEL", 409);
+
+    expect(linha(ctx, id).totalValor).toBe(totalAntes);
+    expect(linha(ctx, id).observacao).toBeNull();
+    expect(JSON.stringify(ctx.prisma._itens)).toBe(itensAntes);
+  });
+
+  it("edicao que entra entre a leitura do gerar e a trava cancela o gerar sem consumir numero", async () => {
+    const ctx = criarContexto();
+    const id = await semearProposta(ctx);
+    // Marca antiga: qualquer edicao bem sucedida muda atualizadoEm.
+    linha(ctx, id).atualizadoEm = new Date(0);
+    ctx.propostasPdf.capturarSnapshot.mockImplementationOnce(async () => {
+      await ctx.service.adicionarItensEmLote(id, { itens: [{ nome: "Chegou no meio", quantidade: 1 }] } as any);
+      return SNAPSHOT;
+    });
+
+    await esperarErro(ctx.service.gerar(id, DTO_GERAR), "TRANSICAO_INVALIDA", 409);
+
+    expect(linha(ctx, id).status).toBe("RASCUNHO");
+    expect(ctx.prisma._sequencia.valor).toBe(0);
+    expect(ctx.propostasPdf.gerarOficial).not.toHaveBeenCalled();
+  });
+});

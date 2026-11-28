@@ -685,7 +685,7 @@ describe("PropostasService - atualizarCabecalho", () => {
     const p = await ctx.service.criarRascunho({});
     ctx.athos.buscarClienteParaProposta.mockResolvedValueOnce(clienteAthos);
     await ctx.service.atualizarCabecalho(p.id, { idclienteAthos: 77 });
-    const espiao = jest.spyOn(ctx.prisma.proposta, "update");
+    const espiao = jest.spyOn(ctx.prisma.proposta, "updateMany");
     const det = await ctx.service.atualizarCabecalho(p.id, { idclienteAthos: null });
     expect(espiao.mock.calls[0][0].data).toMatchObject({ idclienteAthos: null, clienteSnapshot: Prisma.DbNull });
     expect(det.idclienteAthos).toBeNull();

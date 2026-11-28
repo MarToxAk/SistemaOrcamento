@@ -451,17 +451,34 @@ export class PropostasService {
     return proposta as PropostaComItens;
   }
 
-  /** Carrega para edicao: so RASCUNHO e editavel (D-08, T-55-22). */
+  /** Carrega para edicao: so RASCUNHO e editavel (D-08, T-55-22). A gravacao revalida sob trava (`gravarEmRascunho`). */
   private async carregarEditavel(id: string): Promise<PropostaComItens> {
     const proposta = await this.carregar(id);
-    if (proposta.status !== "RASCUNHO") {
-      throw new PropostaError(
-        "PROPOSTA_NAO_EDITAVEL",
-        "Esta proposta nao esta mais em rascunho e nao pode ser alterada. Duplique a proposta para criar uma nova versao editavel.",
-        409,
-      );
-    }
+    if (proposta.status !== "RASCUNHO") throw this.erroNaoEditavel();
     return proposta;
+  }
+
+  /**
+   * Grava as escritas de uma edicao de RASCUNHO numa transacao que primeiro trava a linha da proposta so se ela ainda
+   * e RASCUNHO (mesma trava do `gerar`). Quem perde a corrida para o `gerar` espera o commit dele, ve o status novo e
+   * recebe 409: nenhuma edicao entra depois da emissao (WR-04). As operacoes sao executadas na ordem, sobre `tx`.
+   */
+  private async gravarEmRascunho(id: string, operacoes: (tx: Prisma.TransactionClient) => Array<PromiseLike<unknown>>): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const travadas = await tx.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`SELECT "id" FROM "Proposta" WHERE "id" = ${id} AND "status" = 'RASCUNHO' FOR UPDATE`,
+      );
+      if (travadas.length !== 1) throw this.erroNaoEditavel();
+      for (const operacao of operacoes(tx)) await operacao;
+    });
+  }
+
+  private erroNaoEditavel(): PropostaError {
+    return new PropostaError(
+      "PROPOSTA_NAO_EDITAVEL",
+      "Esta proposta nao esta mais em rascunho e nao pode ser alterada. Duplique a proposta para criar uma nova versao editavel.",
+      409,
+    );
   }
 
   async obter(id: string): Promise<PropostaDetalhe> {
@@ -664,8 +681,8 @@ export class PropostasService {
       { quantidade: milliParaTexto(qMilli), precoUnitario: centavosParaTexto(calculo.precoCentavos) },
     ]);
 
-    await this.prisma.$transaction([
-      this.prisma.propostaItem.create({
+    await this.gravarEmRascunho(id, (tx) => [
+      tx.propostaItem.create({
         data: {
           propostaId: id,
           sequencia,
@@ -682,7 +699,7 @@ export class PropostasService {
           custoUnitario: milliParaTexto(custoMilli),
         },
       }),
-      this.prisma.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
+      tx.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
     ]);
 
     return this.obter(id);
@@ -713,8 +730,8 @@ export class PropostasService {
     const sequencia = proposta.itens.reduce((max, i) => Math.max(max, i.sequencia), 0) + 1;
     const total = this.totalCentavos([...proposta.itens, { quantidade: milliParaTexto(qMilli), precoUnitario: "0.00" }]);
 
-    await this.prisma.$transaction([
-      this.prisma.propostaItem.create({
+    await this.gravarEmRascunho(id, (tx) => [
+      tx.propostaItem.create({
         data: {
           propostaId: id,
           sequencia,
@@ -731,7 +748,7 @@ export class PropostasService {
           custoUnitario: milliParaTexto(custoMilli),
         },
       }),
-      this.prisma.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
+      tx.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
     ]);
 
     return this.obter(id);
@@ -800,9 +817,9 @@ export class PropostasService {
 
     const total = this.totalCentavos([...proposta.itens, ...novosParaTotal]);
 
-    await this.prisma.$transaction([
-      ...dados.map((data) => this.prisma.propostaItem.create({ data })),
-      this.prisma.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
+    await this.gravarEmRascunho(id, (tx) => [
+      ...dados.map((data) => tx.propostaItem.create({ data })),
+      tx.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
     ]);
 
     return this.obter(id);
@@ -964,9 +981,9 @@ export class PropostasService {
       proposta.itens.map((i) => (i.id === item.id ? { quantidade: milliParaTexto(qMilli), precoUnitario } : i)),
     );
 
-    await this.prisma.$transaction([
-      this.prisma.propostaItem.update({ where: { id: item.id }, data: dados }),
-      this.prisma.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
+    await this.gravarEmRascunho(id, (tx) => [
+      tx.propostaItem.update({ where: { id: item.id }, data: dados }),
+      tx.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
     ]);
     return this.obter(id);
   }
@@ -974,15 +991,14 @@ export class PropostasService {
   async removerItem(id: string, itemId: string): Promise<PropostaDetalhe> {
     const { proposta, item } = await this.carregarItemEditavel(id, itemId);
     const restantes = proposta.itens.filter((i) => i.id !== item.id).sort((a, b) => a.sequencia - b.sequencia);
-    const renumeracao = restantes.flatMap((i, idx) =>
-      i.sequencia === idx + 1 ? [] : [this.prisma.propostaItem.update({ where: { id: i.id }, data: { sequencia: idx + 1 } })],
-    );
     const total = this.totalCentavos(restantes);
 
-    await this.prisma.$transaction([
-      this.prisma.propostaItem.delete({ where: { id: item.id } }),
-      ...renumeracao,
-      this.prisma.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
+    await this.gravarEmRascunho(id, (tx) => [
+      tx.propostaItem.delete({ where: { id: item.id } }),
+      ...restantes.flatMap((i, idx) =>
+        i.sequencia === idx + 1 ? [] : [tx.propostaItem.update({ where: { id: i.id }, data: { sequencia: idx + 1 } })],
+      ),
+      tx.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
     ]);
     return this.obter(id);
   }
@@ -1020,14 +1036,14 @@ export class PropostasService {
       proposta.itens.map((i) => ({ quantidade: i.quantidade, precoUnitario: novos.get(i.id) ?? i.precoUnitario })),
     );
 
-    await this.prisma.$transaction([
+    await this.gravarEmRascunho(id, (tx) => [
       ...atualizados.map((a) =>
-        this.prisma.propostaItem.update({
+        tx.propostaItem.update({
           where: { id: a.item.id },
           data: { ajusteTipo: "MARGEM", ajusteValor: valor, precoUnitario: a.precoUnitario, totalLinha: a.totalLinha },
         }),
       ),
-      this.prisma.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
+      tx.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
     ]);
     return { ...(await this.obter(id)), pulados };
   }
@@ -1135,6 +1151,12 @@ export class PropostasService {
       );
       if (travadas.length !== 1) {
         throw new PropostaError("TRANSICAO_INVALIDA", "O status da proposta mudou durante a operacao. Atualize a pagina e tente novamente.", 409);
+      }
+      // Com a linha travada, confere que nenhuma edicao entrou entre a leitura inicial e a trava: itens, total e
+      // cabecalho validados acima ainda sao os gravados (toda edicao atualiza `atualizadoEm`, WR-04).
+      const atual = await tx.proposta.findUnique({ where: { id }, select: { atualizadoEm: true } });
+      if (!atual || new Date(atual.atualizadoEm).getTime() !== new Date(proposta.atualizadoEm).getTime()) {
+        throw new PropostaError("TRANSICAO_INVALIDA", "A proposta foi alterada durante a geracao. Revise os itens e tente novamente.", 409);
       }
       const linhas = await tx.$queryRaw<Array<{ numeroProposta: bigint | number }>>(
         Prisma.sql`UPDATE "Proposta" SET "status" = 'ENVIADA', "numeroProposta" = nextval('"Proposta_numeroProposta_seq"'), "enviadaEm" = ${agora}, "atualizadoEm" = ${agora} WHERE "id" = ${id} AND "status" = 'RASCUNHO' RETURNING "numeroProposta"`,
@@ -1621,7 +1643,12 @@ export class PropostasService {
     await this.carregarEditavel(id);
     const dados = await this.montarDadosCabecalho(dto ?? {});
     if (Object.keys(dados).length > 0) {
-      await this.prisma.proposta.update({ where: { id }, data: dados });
+      // Condicionado ao status: edicao que perde a corrida para o `gerar` nao grava (WR-04).
+      const resultado = await this.prisma.proposta.updateMany({
+        where: { id, status: "RASCUNHO" },
+        data: dados as Prisma.PropostaUncheckedUpdateManyInput,
+      });
+      if (resultado.count !== 1) throw this.erroNaoEditavel();
     }
     return this.obter(id);
   }
