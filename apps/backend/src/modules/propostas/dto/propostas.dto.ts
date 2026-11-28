@@ -177,8 +177,8 @@ export class AtualizarStatusPropostaDto {
 }
 
 /**
- * Gerar a proposta (lancar no Athos + PDF oficial, D-07). `confirmar` e a confirmacao explicita do botao
- * "Gerar proposta e lancar no Athos" e tambem e exigida no servidor. Assinante do documento (D-19).
+ * Gerar a proposta: emite o PDF oficial com numero proprio, sem Athos (D-07 revisado). `confirmar` e a
+ * confirmacao explicita do botao de gerar e tambem e exigida no servidor. Assinante do documento (D-19).
  */
 export class GerarPropostaDto {
   @IsString()
@@ -189,7 +189,7 @@ export class GerarPropostaDto {
   @IsOptional() @IsString() @MaxLength(120) assinanteCargo?: string;
   @IsOptional() @IsString() @MaxLength(20) assinanteCpf?: string;
 
-  @Equals(true, { message: "confirmar deve ser true: a geracao lanca o orcamento no Athos e nao pode ser desfeita" })
+  @Equals(true, { message: "confirmar deve ser true: gerar emite o PDF oficial com numero proprio e nao pode ser desfeito" })
   confirmar!: boolean;
 }
 
