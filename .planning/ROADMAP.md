@@ -48,8 +48,8 @@ Detalhes completos de cada milestone arquivados em `.planning/milestones/v{X.Y}-
 - [x] **Phase 53: Lançamento automático da venda no caixa do Athos com desconto do cupom** *(fechada pelo usuario em 2026-11-28)*
 - [x] **Phase 54: Pagamento PIX efetivo, comprovante EFI e NFS-e no orcamento** *(fechada pelo usuario em 2026-11-28)*
 - [ ] **Phase 55: Proposta comercial atacado e revenda para orgaos publicos**
-- [ ] **Phase 56: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1**
-- [ ] **Phase 57: Melhorias da proposta: margem em todos, importar orcamento do Athos e acesso sem senha**
+- [ ] **Phase 56: Proposta dinamica sem Athos: itens avulsos, colar lista, margem em todos e acesso sem senha**
+- [ ] **Phase 57: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1**
 - [ ] **Phase 58: Padronizacao visual de todas as paginas do frontend**
 
 ### Phase Details
@@ -426,29 +426,31 @@ Plans:
 **Wave 10** *(blocked on Wave 9 completion)*
 - [ ] 55-12-PLAN.md — checkpoints humanos: decisao one-way de ligar PROPOSTA_ESCRITA_ATIVA e conferencia do primeiro lancamento no Balcao (Wave 10)
 
-### Phase 56: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1
+### Phase 56: Proposta dinamica sem Athos: itens avulsos, colar lista, margem em todos e acesso sem senha
 
-**Goal:** Assinar digitalmente (padrao PAdES, ICP-Brasil) o PDF OFICIAL da proposta comercial da Fase 55 com o certificado A1 ja configurado no servidor (o mesmo da NFS-e Nacional), para o orgao publico validar em validar.iti.gov.br ou no leitor de PDF. Escolha do usuario em 2026-11-28 (opcao 2: so a assinatura digital da empresa, sem imagem de assinatura).
-
-**Pontos a decidir na discussao:** confirmar se o A1 do servidor e o e-CNPJ da Bom Custo; assinatura visivel ou so no arquivo; carimbo de tempo (TSA) ou nao; o que acontece com propostas ja emitidas (PDF guardado sem assinatura) e com a previa (nunca assinada); falha na assinatura nao pode relancar no Athos.
-**Requirements**: TBD
+**Goal:** A proposta comercial (Fase 55) passa a ser montada toda no sistema, sem depender do Athos (pedido do usuario em
+2026-11-28, com exemplos de pedido da Secretaria de Educacao):
+1. Itens avulsos (nome, unidade, quantidade, custo; preco pela margem ou digitado) e busca no Athos como atalho editavel.
+2. "Colar lista" cria varios itens de uma vez (um por linha, com quantidade).
+3. "Gerar proposta" emite o PDF com numeracao propria (P-0001) sem tocar o Athos; "Lancar no Athos" vira botao opcional
+   posterior (so com todos os itens e o cliente do Athos). Cliente pode ser do Athos ou digitado.
+4. Tirar o "Ajuste %" e trocar por "Aplicar margem em todos os itens" - pendencia 2026-11-28-proposta-tirar-ajuste-percentual.
+5. Propostas sem senha como /orcamento e /status, abrindo pelo Chatwoot com sugestao do cliente; Configuracoes segue com
+   senha - pendencia 2026-11-28-senha-de-propostas-para-funcionario.
+Fora: importar orcamento do Athos (volta para pendencias).
+**Depende de:** PR #87 (ajuste MARGEM) mergeado na main.
+**Requirements**: P56-D1, P56-D2, P56-D3, P56-D4, P56-D5, P56-L1, P56-L2, P56-G1, P56-G2, P56-G3, P56-G4, P56-G5, P56-M1, P56-M2, P56-M3, P56-M4, P56-M5, P56-A1, P56-A2, P56-A3, P56-A4
 **Depends on:** Phase 55
 **Plans:** 0 plans
 
 Plans:
 - [ ] TBD (run /gsd-plan-phase 56 to break down)
 
-### Phase 57: Melhorias da proposta: margem em todos, importar orcamento do Athos e acesso sem senha
+### Phase 57: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1
 
-**Goal:** Ajustes da proposta comercial (Fase 55) pedidos pelo usuario em 2026-11-28, reunidos em fase normal do GSD
-(em vez de tarefas rapidas):
-1. Tirar o "Ajuste %" por item (ficam Margem % sobre o custo e Preco final R$) e trocar "Aplicar % em todos" por
-   "Aplicar margem em todos os itens" (itens sem custo pulados com aviso) - pendencia 2026-11-28-proposta-tirar-ajuste-percentual.
-2. Nova proposta a partir de um orcamento do Athos pelo numero (leitura somente; decidir preco do orcamento x preco
-   atual, desconto do orcamento, e que o lancamento cria um orcamento novo) - pendencia 2026-11-28-proposta-importar-orcamento-do-athos.
-3. Propostas sem senha com o mesmo acesso de /orcamento e /status (inclui gerar e lancar); Configuracoes segue com
-   senha - pendencia 2026-11-28-senha-de-propostas-para-funcionario.
-**Depende de:** PR #87 (ajuste MARGEM) mergeado na main.
+**Goal:** Assinar digitalmente (padrao PAdES, ICP-Brasil) o PDF OFICIAL da proposta comercial da Fase 55 com o certificado A1 ja configurado no servidor (o mesmo da NFS-e Nacional), para o orgao publico validar em validar.iti.gov.br ou no leitor de PDF. Escolha do usuario em 2026-11-28 (opcao 2: so a assinatura digital da empresa, sem imagem de assinatura).
+
+**Pontos a decidir na discussao:** confirmar se o A1 do servidor e o e-CNPJ da Bom Custo; assinatura visivel ou so no arquivo; carimbo de tempo (TSA) ou nao; o que acontece com propostas ja emitidas (PDF guardado sem assinatura) e com a previa (nunca assinada); falha na assinatura nao pode relancar no Athos.
 **Requirements**: TBD
 **Depends on:** Phase 56
 **Plans:** 0 plans
@@ -460,7 +462,7 @@ Plans:
 
 **Goal:** Todas as paginas do frontend com a mesma aparencia das paginas novas de Propostas e de Contas a receber
 (AdminShell, pa-card, tipografia e componentes da skill bom-custo-design), sem mudar comportamento. Separada da
-Fase 57 por decisao do usuario em 2026-11-28. Auditar cada rota de apps/frontend/src/app e alinhar as que fogem do
+Fase 56 por decisao do usuario em 2026-11-28. Auditar cada rota de apps/frontend/src/app e alinhar as que fogem do
 padrao (ex.: /orcamento, /orcamento/novo, /orcamento/[id], /status, /cupons, Configuracoes, pesquisa publica).
 Usar a skill ui-ux-pro-max no planejamento: /gsd-discuss-phase 58 -> /gsd-ui-phase 58 (UI-SPEC) -> /gsd-plan-phase 58.
 **Requirements**: TBD

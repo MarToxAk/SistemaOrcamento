@@ -18,6 +18,30 @@ Requisitos do milestone v2.5. API REST de composicao de produtos (`produto_compo
 - [x] **COMP-07**: Spikes de introspecao na DB de referencia read-only (192.168.3.198) realizados antes de escrever DTO/INSERT: tipo-base + CHECK do dominio `quantidade`, presenca de constraint UNIQUE em `(idprodutomaster, idprodutodetail)`, e inventario de triggers/rules em `produto_composto`
 - [x] **COMP-08**: `validarFkExiste` extraido para `athos-fk.util.ts` reutilizavel (refactor sem mudanca de comportamento; cobertura preservada pelos testes existentes do produto)
 
+### Proposta dinamica sem Athos (P56) — Fase 56
+
+- **P56-D1**: Item avulso sem cadastro no Athos: nome (obrigatorio), unidade (padrao UN), quantidade e custo; idproduto/nomeAthos opcionais por migration idempotente
+- **P56-D2**: Busca no Athos preenche nome, unidade, custo e preco atual; tudo editavel
+- **P56-D3**: Custo editavel em todos os itens; com MARGEM recalcula o preco, com VALOR mantem
+- **P56-D4**: Preco do item pela margem sobre o custo ou preco final digitado; item do Athos sem ajuste usa o preco do cadastro
+- **P56-D5**: Item com preco zero bloqueia gerar com mensagem listando as linhas
+- **P56-L1**: Colar lista: parser por linha (ponto e virgula, TAB, numero no inicio ou fim) com previa e linhas ilegiveis marcadas
+- **P56-L2**: Confirmar a lista cria os itens avulsos numa transacao unica; limite 200 linhas e 200 itens por proposta (422, nada gravado)
+- **P56-G1**: Gerar proposta nao chama o Athos: snapshot do PDF, numero proprio, status ENVIADA e PDF oficial
+- **P56-G2**: Numero proprio Proposta.numeroProposta por sequence do Postgres, atribuido so no gerar, exibido P-0001; antigas mantem o numero do Athos
+- **P56-G3**: Cliente do Athos ou digitado (nome obrigatorio para gerar) via campos de sobrescrita
+- **P56-G4**: Lancar no Athos opcional depois de gerada, uma vez, so com todos os itens e cliente do Athos; PDF nao muda
+- **P56-G5**: Lista e busca mostram/aceitam P-0001 e o numero do Athos
+- **P56-M1**: Margem por item sobre o custo (ceil no centavo, BigInt; 15,60 a 350% = 70,20)
+- **P56-M2**: Ajuste PERCENTUAL recusado na entrada; itens legados mantem o preco gravado
+- **P56-M3**: Aplicar margem em todos pula itens sem custo e informa quais
+- **P56-M4**: Rota POST /propostas/:id/aplicar-margem substitui aplicar-percentual (controller, service, proxy)
+- **P56-M5**: Tela sem a opcao PERCENTUAL; rotulo legado so leitura
+- **P56-A1**: Rotas de proposta abertas so com a chave interna; config e templates/preview exigem admin
+- **P56-A2**: Proxy: rotas abertas sem sessao; config sem sessao = 401; paginas sem PasswordGate
+- **P56-A3**: Chatwoot sugere o cliente da conversa; operador confirma; nunca anexa sozinho
+- **P56-A4**: Builds do backend e frontend compilam e testes passam
+
 ## v2 Requirements
 
 Reconhecidos, mas deferidos — fora do roadmap atual.
@@ -50,6 +74,27 @@ Reconhecidos, mas deferidos — fora do roadmap atual.
 | COMP-06 | Phase 40 | Satisfied |
 | COMP-07 | Phase 39 | Satisfied |
 | COMP-08 | Phase 39 | Satisfied |
+| P56-D1 | Phase 56 | Pending |
+| P56-D2 | Phase 56 | Pending |
+| P56-D3 | Phase 56 | Pending |
+| P56-D4 | Phase 56 | Pending |
+| P56-D5 | Phase 56 | Pending |
+| P56-L1 | Phase 56 | Pending |
+| P56-L2 | Phase 56 | Pending |
+| P56-G1 | Phase 56 | Pending |
+| P56-G2 | Phase 56 | Pending |
+| P56-G3 | Phase 56 | Pending |
+| P56-G4 | Phase 56 | Pending |
+| P56-G5 | Phase 56 | Pending |
+| P56-M1 | Phase 56 | Pending |
+| P56-M2 | Phase 56 | Pending |
+| P56-M3 | Phase 56 | Pending |
+| P56-M4 | Phase 56 | Pending |
+| P56-M5 | Phase 56 | Pending |
+| P56-A1 | Phase 56 | Pending |
+| P56-A2 | Phase 56 | Pending |
+| P56-A3 | Phase 56 | Pending |
+| P56-A4 | Phase 56 | Pending |
 
 **Coverage:**
 - v1 requirements: 8 total

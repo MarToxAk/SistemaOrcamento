@@ -58,3 +58,20 @@
 ## Deferred Ideas
 
 - Debito SQL_LER_PRODUTOS da Fase 44.
+
+---
+
+## Redirecionamento (2026-11-28, mesmo dia)
+
+Usuario: "fazer sem mandar para o athos ... criar a proposta com alguns itens desatualizados ou que nao tem cadastro ...
+precisa ser mais dinamico colocar nome preco de custo quantidade" + exemplos de pedido da Secretaria de Educacao.
+
+| Pergunta | Escolha |
+|----------|---------|
+| 1. Athos na proposta | b) Gera PDF sem lancar; botao opcional "Lancar no Athos" depois (so com todos os itens e cliente do Athos) |
+| 2. Como adicionar itens | a) Avulso digitado OU busca no Athos que preenche |
+| 3. Itens nao cotados | b) Ficam fora do PDF |
+| 4. Colar lista | a) Nesta fase |
+| 5. Escopo anterior | b) Mantem margem em todos, sem senha e Chatwoot; tira importar orcamento do Athos |
+
+Planos, pesquisa, validacao e patterns anteriores descartados (backup no scratchpad da sessao); fase sera repesquisada e replanejada.
