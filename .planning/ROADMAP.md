@@ -447,6 +447,9 @@ Plans:
    atual, desconto do orcamento, e que o lancamento cria um orcamento novo) - pendencia 2026-11-28-proposta-importar-orcamento-do-athos.
 3. Propostas sem senha com o mesmo acesso de /orcamento e /status (inclui gerar e lancar); Configuracoes segue com
    senha - pendencia 2026-11-28-senha-de-propostas-para-funcionario.
+4. Padronizar o visual de outras paginas no mesmo padrao das paginas novas de Propostas e de Contas a receber
+   (AdminShell, pa-card, tipografia e componentes da skill bom-custo-design), usando a skill ui-ux-pro-max no
+   planejamento (UI-SPEC via /gsd-ui-phase 57). Paginas a padronizar: A CONFIRMAR COM O USUARIO (pedido de 2026-11-28).
 **Depende de:** PR #87 (ajuste MARGEM) mergeado na main.
 **Requirements**: TBD
 **Depends on:** Phase 56
