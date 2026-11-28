@@ -1393,3 +1393,193 @@ describe("PropostasController (HTTP): colar lista (Fase 56, plano 56-07)", () =>
     });
   });
 });
+
+describe("PropostasController (HTTP): lancar no Athos (Fase 56, plano 56-08)", () => {
+  let app: INestApplication;
+  let base = "";
+  const envAnterior: Record<string, string | undefined> = {};
+  const exigirEscritaPropostaAtiva = jest.fn();
+  const criarOrcamentoProposta = jest.fn();
+  const buscarOrcamentoPorRefProposta = jest.fn();
+  const prisma = criarPrismaPropostaFake();
+  let propostasService: PropostasService;
+  const UUID_INEXISTENTE = "6f0f3a52-5c6e-4f43-8d3a-0f7a2f5b9c11";
+  const CORPO = { confirmar: true };
+
+  async function chamar(
+    metodo: string,
+    caminho: string,
+    corpo?: unknown,
+    chaves: { interna?: string | null; admin?: string | null } = { interna: CHAVE_INTERNA, admin: null },
+  ) {
+    const h: Record<string, string> = { "content-type": "application/json" };
+    if (chaves.interna) h["x-internal-api-key"] = chaves.interna;
+    if (chaves.admin) h["x-admin-api-key"] = chaves.admin;
+    const res = await fetch(`${base}/api${caminho}`, {
+      method: metodo,
+      headers: h,
+      body: corpo === undefined ? undefined : JSON.stringify(corpo),
+    });
+    let json: any = {};
+    try {
+      json = await res.json();
+    } catch {
+      json = {};
+    }
+    return { status: res.status, json };
+  }
+
+  /** Proposta ENVIADA numerada (P-0001), cliente 5 e um item do Athos, semeada direto no fake. */
+  async function semearEnviada(): Promise<string> {
+    const criada: any = await prisma.proposta.create({
+      data: {
+        status: "ENVIADA",
+        idclienteAthos: 5,
+        clienteSnapshot: { idcliente: 5, razaoSocial: "MUNICIPIO DE TESTE" },
+        totalValor: "7.00",
+        numeroProposta: 1,
+        enviadaEm: new Date(),
+        pdfObjectName: "propostas/P-0001.pdf",
+        pdfSnapshot: { versao: 1 },
+      },
+    });
+    await prisma.propostaItem.create({
+      data: {
+        propostaId: criada.id,
+        sequencia: 1,
+        idproduto: 60,
+        nomeAthos: "CANETA",
+        nome: "Caneta",
+        quantidade: "2.000",
+        precoBase: "3.500",
+        precoUnitario: "3.50",
+        totalLinha: "7.00",
+        custoUnitario: "1.000",
+      },
+    });
+    return criada.id as string;
+  }
+
+  beforeAll(async () => {
+    for (const k of ["INTERNAL_API_KEY", "ADMIN_API_KEY"]) envAnterior[k] = process.env[k];
+    process.env.INTERNAL_API_KEY = CHAVE_INTERNA;
+    process.env.ADMIN_API_KEY = CHAVE_ADMIN;
+    const modulo = await Test.createTestingModule({
+      controllers: [PropostasController],
+      providers: [
+        PropostasService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: AthosOrcamentoService, useValue: { exigirEscritaPropostaAtiva, criarOrcamentoProposta, buscarOrcamentoPorRefProposta } },
+        { provide: AthosService, useValue: { buscarClienteParaProposta: jest.fn() } },
+        { provide: PropostasPdfService, useValue: { capturarSnapshot: jest.fn(), gerarOficial: jest.fn() } },
+        { provide: PdfTemplatesService, useValue: {} },
+        { provide: ConfigService, useValue: { get: (k: string) => process.env[k] } },
+        { provide: APP_GUARD, useClass: InternalAuthGuard },
+      ],
+    }).compile();
+    propostasService = modulo.get(PropostasService);
+    app = modulo.createNestApplication();
+    app.setGlobalPrefix("api");
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }));
+    await app.listen(0, "127.0.0.1");
+    base = (await app.getUrl()).replace("[::1]", "127.0.0.1");
+  });
+
+  afterAll(async () => {
+    if (app) await app.close();
+    for (const [k, v] of Object.entries(envAnterior)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  beforeEach(() => {
+    jest.restoreAllMocks();
+    for (const m of [exigirEscritaPropostaAtiva, criarOrcamentoProposta, buscarOrcamentoPorRefProposta]) m.mockReset();
+    criarOrcamentoProposta.mockResolvedValue({ idorcamento: 555, senhabalcao: 4321, data: "2026-11-28", hora: "09:00:00", valorTotal: "7.00", recuperado: false });
+  });
+
+  describe("POST :id/lancar-no-athos", () => {
+    it.each([
+      ["sem confirmar", {}],
+      ["confirmar false", { confirmar: false }],
+      ["confirmar como texto", { confirmar: "true" }],
+      ["campo extra", { confirmar: true, extra: 1 }],
+    ])("%s responde 400 e nao chama o servico", async (_nome, corpo) => {
+      const lancar = jest.spyOn(propostasService, "lancarNoAthos");
+      const r = await chamar("POST", `/propostas/${UUID_INEXISTENTE}/lancar-no-athos`, corpo);
+      expect(r.status).toBe(400);
+      expect(lancar).not.toHaveBeenCalled();
+      expect(criarOrcamentoProposta).not.toHaveBeenCalled();
+    });
+
+    it("confirmar ausente: a mensagem explica que cria orcamento real no Athos de producao", async () => {
+      const r = await chamar("POST", `/propostas/${UUID_INEXISTENTE}/lancar-no-athos`, {});
+      expect(JSON.stringify(r.json)).toMatch(/Athos de producao/);
+    });
+
+    it("id fora do formato UUID responde 400 e nao chama o servico", async () => {
+      const lancar = jest.spyOn(propostasService, "lancarNoAthos");
+      const r = await chamar("POST", "/propostas/nao-e-uuid/lancar-no-athos", CORPO);
+      expect(r.status).toBe(400);
+      expect(lancar).not.toHaveBeenCalled();
+    });
+
+    it("sem a chave interna responde 401 e nao chama o servico", async () => {
+      const lancar = jest.spyOn(propostasService, "lancarNoAthos");
+      expect((await chamar("POST", `/propostas/${UUID_INEXISTENTE}/lancar-no-athos`, CORPO, { interna: null, admin: CHAVE_ADMIN })).status).toBe(401);
+      expect((await chamar("POST", `/propostas/${UUID_INEXISTENTE}/lancar-no-athos`, CORPO, { interna: null, admin: null })).status).toBe(401);
+      expect(lancar).not.toHaveBeenCalled();
+    });
+
+    it("SEM a chave admin (so a interna) a rota alcanca o servico e lanca: rota aberta por decisao do usuario", async () => {
+      const id = await semearEnviada();
+
+      const r = await chamar("POST", `/propostas/${id}/lancar-no-athos`, CORPO, { interna: CHAVE_INTERNA, admin: null });
+
+      expect(r.status).toBe(201);
+      expect(criarOrcamentoProposta).toHaveBeenCalledTimes(1);
+      expect(r.json).toMatchObject({ id, status: "ENVIADA", idorcamentoAthos: 555, pdfDisponivel: true });
+    });
+
+    it("a resposta traz senhaBalcao nula sem chave admin e com valor com chave admin (interceptor do plano 05)", async () => {
+      const semAdmin = await semearEnviada();
+      const comAdmin = await semearEnviada();
+
+      const a = await chamar("POST", `/propostas/${semAdmin}/lancar-no-athos`, CORPO, { interna: CHAVE_INTERNA, admin: null });
+      const b = await chamar("POST", `/propostas/${comAdmin}/lancar-no-athos`, CORPO, { interna: CHAVE_INTERNA, admin: CHAVE_ADMIN });
+
+      expect(a.status).toBe(201);
+      expect(a.json.idorcamentoAthos).toBe(555);
+      expect(a.json.senhaBalcao).toBeNull();
+      expect(b.status).toBe(201);
+      expect(b.json.senhaBalcao).toBe(4321);
+    });
+
+    it("flag desligada responde 503 ESCRITA_DESABILITADA sem reservar nem chamar o Athos", async () => {
+      const id = await semearEnviada();
+      exigirEscritaPropostaAtiva.mockImplementation(() => {
+        throw new OrcamentoAthosError("ESCRITA_DESABILITADA", "A gravacao de propostas no Athos esta desabilitada.", 503);
+      });
+
+      const r = await chamar("POST", `/propostas/${id}/lancar-no-athos`, CORPO);
+
+      expect(r.status).toBe(503);
+      expect(r.json.codigo).toBe("ESCRITA_DESABILITADA");
+      expect(criarOrcamentoProposta).not.toHaveBeenCalled();
+      expect(prisma._propostas.find((p) => p.id === id)!.lancandoAthosEm).toBeNull();
+    });
+
+    it("proposta ja lancada responde 409 JA_LANCADA_NO_ATHOS; inexistente responde 404", async () => {
+      const id = await semearEnviada();
+      expect((await chamar("POST", `/propostas/${id}/lancar-no-athos`, CORPO)).status).toBe(201);
+
+      const segunda = await chamar("POST", `/propostas/${id}/lancar-no-athos`, CORPO);
+      expect(segunda.status).toBe(409);
+      expect(segunda.json.codigo).toBe("JA_LANCADA_NO_ATHOS");
+      expect(criarOrcamentoProposta).toHaveBeenCalledTimes(1);
+
+      expect((await chamar("POST", `/propostas/${UUID_INEXISTENTE}/lancar-no-athos`, CORPO)).status).toBe(404);
+    });
+  });
+});

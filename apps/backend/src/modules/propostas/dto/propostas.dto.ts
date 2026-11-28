@@ -268,6 +268,17 @@ export class GerarPropostaDto {
 }
 
 /**
+ * Lancar no Athos (Fase 56, plano 08): acao opcional posterior a gerar. `confirmar` e a caixa de ciencia da
+ * tela e tambem e exigida no servidor, porque o lancamento cria um orcamento real no Athos de producao.
+ */
+export class LancarNoAthosDto {
+  @Equals(true, {
+    message: "confirmar deve ser true: lancar cria um orcamento real no Athos de producao e nao pode ser desfeito",
+  })
+  confirmar!: boolean;
+}
+
+/**
  * Dados bancarios impressos no PDF da proposta (D-18), editados em Configuracoes > Propostas.
  * Ficam SO no banco do Sistema (o repositorio e publico); nunca em migration, seed ou codigo.
  */

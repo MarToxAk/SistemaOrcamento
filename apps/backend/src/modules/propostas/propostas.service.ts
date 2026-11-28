@@ -20,6 +20,7 @@ import {
   AplicarMargemDto,
   CreatePropostaDto,
   GerarPropostaDto,
+  LancarNoAthosDto,
   ListarPropostasQueryDto,
   SalvarConfigBancariaDto,
   UpdateItemPropostaDto,
@@ -355,6 +356,29 @@ function diasValidos(v: number | undefined, campo: string): number | undefined {
     throw new PropostaError("VALOR_INVALIDO", `${campo} deve ser um numero inteiro de 1 a 365.`, 422);
   }
   return v;
+}
+
+/**
+ * Requisitos do lancamento opcional no Athos (Fase 56) que dependem so dos dados da proposta: cliente do Athos e
+ * todos os itens com produto do Athos. Fonte unica das frases: `lancarNoAthos` as junta no 422 e o detalhe as
+ * devolve em `lancarNoAthos.motivos` (o navegador nao decide regra de negocio, D-02).
+ */
+export function motivosRequisitosLancamento(proposta: {
+  idclienteAthos?: number | null;
+  itens: Array<{ sequencia: number; idproduto?: number | null }>;
+}): string[] {
+  const motivos: string[] = [];
+  if (proposta.idclienteAthos === null || proposta.idclienteAthos === undefined) {
+    motivos.push("Associe um cliente do Athos a proposta.");
+  }
+  const avulsas = [...proposta.itens]
+    .filter((i) => i.idproduto === null || i.idproduto === undefined)
+    .sort((a, b) => a.sequencia - b.sequencia)
+    .map((i) => i.sequencia);
+  if (avulsas.length > 0) {
+    motivos.push(`Itens sem cadastro no Athos (linhas ${avulsas.join(", ")}): so itens do Athos podem ser lancados.`);
+  }
+  return motivos;
 }
 
 @Injectable()
@@ -965,11 +989,25 @@ export class PropostasService {
   // Lancamento (D-06, D-07): unica acao one-way da fase
   // -------------------------------------------------------------------------
 
-  /** Volta a proposta de LANCANDO para RASCUNHO. So e usada ANTES de qualquer chamada ao Athos. */
+  /**
+   * Volta a proposta de LANCANDO para RASCUNHO. Existe so para `recuperarLancamento` de proposta LANCANDO legada
+   * (Fase 55); o lancamento opcional da Fase 56 usa `liberarReservaAthos`, que nunca toca status nem snapshot.
+   */
   private async reverterReserva(id: string): Promise<void> {
     await this.prisma.proposta.updateMany({
       where: { id, status: "LANCANDO" },
       data: { status: "RASCUNHO", lancandoEm: null, pdfSnapshot: Prisma.DbNull },
+    });
+  }
+
+  /**
+   * Libera a reserva do lancamento opcional (coluna `lancandoAthosEm`). So age sobre reserva presa e sem orcamento
+   * gravado; NUNCA muda o status, o numero nem o pdfSnapshot (a proposta segue ENVIADA, com o PDF emitido).
+   */
+  private async liberarReservaAthos(id: string): Promise<void> {
+    await this.prisma.proposta.updateMany({
+      where: { id, lancandoAthosEm: { not: null }, idorcamentoAthos: null },
+      data: { lancandoAthosEm: null },
     });
   }
 
@@ -1096,13 +1134,110 @@ export class PropostasService {
   }
 
   /**
-   * Classifica o erro do Athos. Definitivo: reverte para RASCUNHO e repassa. Ambiguo: procura o orcamento pelo
-   * ref; achando, devolve-o (a proposta termina como sucesso, sem novo INSERT); nao achando, reverte e repassa
-   * o erro original; se a propria consulta falhar, a proposta fica LANCANDO e o usuario e orientado a recuperar.
+   * Lancar no Athos (Fase 56, plano 08): acao OPCIONAL e posterior a gerar. Cria o orcamento no Athos de producao a
+   * partir de uma proposta ENVIADA, uma unica vez, sem mudar o PDF emitido, o numero proprio nem o snapshot.
+   *
+   * Ordem: carregar e conferir estado; requisitos (cliente do Athos e todos os itens com produto do Athos, todos
+   * os motivos juntos em 422); flag PROPOSTA_ESCRITA_ATIVA; total gravado igual a soma dos itens; RESERVA por
+   * compare-and-set na coluna `lancandoAthosEm` (nunca no status); entrada exatamente como a Fase 55 montava (D-04);
+   * Athos (erro definitivo libera, ambiguo consulta o ref); finalizacao que grava SO os campos do Athos.
+   * NAO chama `capturarSnapshot` nem `gerarOficial`: o documento entregue ao cliente nao muda.
+   *
+   * Seguranca (T-56-26): a rota e aberta (sem senha) por decisao do usuario; as guardas sao a flag, o `confirmar`
+   * do DTO, so ENVIADA e uma vez so.
+   */
+  async lancarNoAthos(id: string, _dto: LancarNoAthosDto): Promise<PropostaLancadaNoAthos> {
+    // (a) Estado.
+    const proposta = await this.carregar(id);
+    if (proposta.status !== "ENVIADA") {
+      throw new PropostaError("TRANSICAO_INVALIDA", "So uma proposta gerada (Enviada) pode ser lancada no Athos.", 409);
+    }
+    if (proposta.idorcamentoAthos !== null && proposta.idorcamentoAthos !== undefined) {
+      throw new PropostaError("JA_LANCADA_NO_ATHOS", `Esta proposta ja foi lancada no Athos (orcamento ${proposta.idorcamentoAthos}).`, 409);
+    }
+    if (proposta.lancandoAthosEm !== null && proposta.lancandoAthosEm !== undefined) {
+      throw new PropostaError("LANCAMENTO_EM_ANDAMENTO", "Esta proposta esta sendo lancada no Athos neste momento.", 409);
+    }
+
+    // (b) Requisitos, todos juntos.
+    const motivos = motivosRequisitosLancamento(proposta);
+    if (motivos.length > 0) {
+      throw new PropostaError("LANCAR_INDISPONIVEL", motivos.join(" "), 422);
+    }
+
+    // (c) Flag de escrita (D-30): ESCRITA_DESABILITADA 503 sobe como esta, sem reservar.
+    this.athosOrcamento.exigirEscritaPropostaAtiva();
+
+    // (d) O total gravado precisa ser a soma dos itens; divergencia nao reserva nada.
+    const ordenados = [...proposta.itens].sort((a, b) => a.sequencia - b.sequencia);
+    const recalculado = this.totalCentavos(ordenados);
+    if (recalculado !== centavosDe(proposta.totalValor)) {
+      this.logger.error(
+        `Proposta ${id}: total gravado (${centavosParaTexto(centavosDe(proposta.totalValor))}) difere da soma dos itens (${centavosParaTexto(recalculado)}).`,
+      );
+      throw new PropostaError(
+        "VALOR_INVALIDO",
+        "O total da proposta nao confere com a soma dos itens. Nada foi lancado no Athos; revise a proposta.",
+        422,
+      );
+    }
+
+    // (e) Reserva por compare-and-set na coluna: nunca muda o status nem toca o snapshot.
+    const reserva = await this.prisma.proposta.updateMany({
+      where: { id, status: "ENVIADA", idorcamentoAthos: null, lancandoAthosEm: null },
+      data: { lancandoAthosEm: new Date() },
+    });
+    if (reserva.count !== 1) {
+      throw new PropostaError("LANCAMENTO_EM_ANDAMENTO", "Esta proposta esta sendo lancada no Athos neste momento.", 409);
+    }
+
+    // (f) Entrada do Athos: SOMENTE idproduto, quantidade, preco final e custo (D-04). Falha aqui libera a reserva.
+    let entrada: {
+      idcliente: number;
+      ref: string;
+      itens: Array<{ idproduto: number; quantidade: string; precoUnitario: string; custoUnitario: string }>;
+    };
+    try {
+      entrada = {
+        idcliente: proposta.idclienteAthos as number,
+        ref: refDoOrcamento(id),
+        itens: ordenados.map((i) => {
+          if (i.idproduto === null || i.idproduto === undefined) throw new Error(`Item ${i.sequencia} sem produto do Athos.`);
+          return {
+            idproduto: i.idproduto,
+            quantidade: milliParaTexto(milliDe(i.quantidade)),
+            precoUnitario: centavosParaTexto(centavosDe(i.precoUnitario)),
+            custoUnitario: milliParaTexto(milliDe(i.custoUnitario)),
+          };
+        }),
+      };
+    } catch (err) {
+      await this.liberarReservaAthos(id);
+      this.logger.error(`Proposta ${id}: preparacao do lancamento falhou antes do Athos: ${err instanceof Error ? err.message : String(err)}`);
+      throw new PropostaError("VALOR_INVALIDO", "Nao foi possivel montar os itens para o Athos. Nada foi lancado; revise os itens da proposta.", 422);
+    }
+
+    // (g) Athos. Erro definitivo libera; erro ambiguo consulta o ref antes de decidir (Pitfall 10).
+    let lancado: OrcamentoLancado;
+    try {
+      lancado = await this.athosOrcamento.criarOrcamentoProposta(entrada);
+    } catch (err) {
+      lancado = await this.resolverErroDoAthos(id, entrada.ref, err);
+    }
+
+    // (h) Finalizacao: so os campos do Athos; (i) sem PDF novo.
+    return this.finalizarLancamentoNoAthos(id, entrada.ref, lancado, !!proposta.pdfObjectName);
+  }
+
+  /**
+   * Classifica o erro do Athos no lancamento opcional. Definitivo: libera a reserva e repassa. Ambiguo: procura o
+   * orcamento pelo ref; achando, devolve-o (o lancamento termina como sucesso, sem novo INSERT); nao achando,
+   * libera a reserva e repassa o erro original; se a propria consulta falhar, a reserva fica presa e o usuario e
+   * orientado a recuperar. Em nenhum caso a proposta deixa de ser ENVIADA nem perde o pdfSnapshot.
    */
   private async resolverErroDoAthos(id: string, ref: string, err: unknown): Promise<OrcamentoLancado> {
     if (err instanceof OrcamentoAthosError && CODIGOS_ATHOS_DEFINITIVOS.has(err.codigo)) {
-      await this.reverterReserva(id);
+      await this.liberarReservaAthos(id);
       throw err;
     }
 
@@ -1113,19 +1248,71 @@ export class PropostasService {
       this.logger.error(
         `Proposta ${id} (ref ${ref}): resposta ambigua do Athos e a consulta por ref tambem falhou (${
           consultaErr instanceof Error ? consultaErr.message : String(consultaErr)
-        }). Mantida em LANCANDO.`,
+        }). Reserva do lancamento mantida.`,
       );
       throw new PropostaError(
         "LANCAMENTO_EM_ANDAMENTO",
-        "Nao foi possivel confirmar se o orcamento foi gravado no Athos. A proposta ficou em lancamento: aguarde alguns minutos e use a recuperacao para conferir pelo marcador da proposta, sem lancar de novo.",
+        "Nao foi possivel confirmar se o orcamento foi gravado no Athos. A proposta continua gerada, mas a reserva do lancamento ficou presa: aguarde alguns minutos e use a recuperacao para conferir pelo marcador da proposta, sem lancar de novo.",
         409,
       );
     }
     if (!achado) {
-      await this.reverterReserva(id);
+      await this.liberarReservaAthos(id);
       throw err;
     }
     return achado;
+  }
+
+  /**
+   * Finaliza o lancamento opcional ja confirmado no Athos (COMMIT feito): grava SOMENTE o numero do orcamento, a
+   * senha do balcao, a data e a hora do Athos e libera a reserva, por updateMany condicionado a reserva presa. NUNCA
+   * altera numeroProposta, enviadaEm, totalValor, pdfSnapshot, pdfObjectName, pdfGeradoEm nem status, e nao gera PDF:
+   * o documento emitido continua o mesmo. Se a gravacao local falhar (ou nao atualizar a linha), a reserva
+   * permanece, o numero e o ref vao ao log e o erro orienta a recuperar (nunca esconde o orcamento fantasma).
+   * Compartilhado por `lancarNoAthos` e `recuperarLancamento`.
+   */
+  private async finalizarLancamentoNoAthos(
+    id: string,
+    ref: string,
+    lancado: OrcamentoLancado,
+    pdfDisponivel: boolean,
+  ): Promise<PropostaLancadaNoAthos> {
+    let atualizadas: number;
+    try {
+      atualizadas = (
+        await this.prisma.proposta.updateMany({
+          where: { id, status: "ENVIADA", lancandoAthosEm: { not: null }, idorcamentoAthos: null },
+          data: {
+            idorcamentoAthos: lancado.idorcamento,
+            senhaBalcao: lancado.senhabalcao,
+            athosData: lancado.data,
+            athosHora: lancado.hora,
+            lancandoAthosEm: null,
+          },
+        })
+      ).count;
+    } catch (err) {
+      this.logger.error(
+        `Proposta ${id}: orcamento ${lancado.idorcamento} (ref ${ref}) gravado no Athos, mas a finalizacao local falhou: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      throw this.erroFinalizacaoLocal(lancado.idorcamento, "reserva");
+    }
+    if (atualizadas !== 1) {
+      this.logger.error(
+        `Proposta ${id}: orcamento ${lancado.idorcamento} (ref ${ref}) gravado no Athos, mas a finalizacao nao atualizou a proposta (estado inesperado).`,
+      );
+      throw this.erroFinalizacaoLocal(lancado.idorcamento, "reserva");
+    }
+
+    return {
+      id,
+      status: "ENVIADA",
+      idorcamentoAthos: lancado.idorcamento,
+      senhaBalcao: lancado.senhabalcao,
+      pdfDisponivel,
+    };
   }
 
   /**
@@ -1196,7 +1383,18 @@ export class PropostasService {
     };
   }
 
-  private erroFinalizacaoLocal(idorcamento: number): PropostaError {
+  /**
+   * Erro de finalizacao local depois do COMMIT no Athos. `legado`: proposta LANCANDO da Fase 55. `reserva`: lancamento
+   * opcional da Fase 56 (a proposta continua ENVIADA e com PDF; so a reserva do Athos ficou presa).
+   */
+  private erroFinalizacaoLocal(idorcamento: number, contexto: "legado" | "reserva" = "legado"): PropostaError {
+    if (contexto === "reserva") {
+      return new PropostaError(
+        "LANCAMENTO_EM_ANDAMENTO",
+        `O orcamento ${idorcamento} foi gravado no Athos, mas nao foi possivel concluir o lancamento aqui. A proposta continua gerada e com o PDF emitido; so a reserva do lancamento ficou presa: aguarde 2 minutos e use a recuperacao para finalizar sem lancar de novo.`,
+        409,
+      );
+    }
     return new PropostaError(
       "LANCAMENTO_EM_ANDAMENTO",
       `O orcamento ${idorcamento} foi gravado no Athos, mas nao foi possivel concluir a proposta aqui. Ela ficou em lancamento: aguarde 2 minutos e use a recuperacao para finalizar sem lancar de novo.`,
