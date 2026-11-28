@@ -24,7 +24,7 @@ import {
   UpdatePropostaDto,
 } from "./dto/propostas.dto";
 import { PropostaError } from "./propostas.errors";
-import { formatarNumeroProposta, numeroExibicaoProposta } from "./propostas-numero.util";
+import { formatarNumeroProposta, numeroExibicaoProposta, parseNumeroProposta } from "./propostas-numero.util";
 import { PropostasPdfService } from "./propostas-pdf.service";
 import type { PdfSnapshotProposta, PropostaParaPdf } from "./propostas-pdf.util";
 import {
@@ -1131,14 +1131,20 @@ export class PropostasService {
     if (query.status) where.status = query.status;
     const q = query.q?.trim();
     if (q) {
-      if (/^\d+$/.test(q) && Number(q) <= INT4_MAX) {
-        where.idorcamentoAthos = Number(q);
+      const numeroProprio = parseNumeroProposta(q);
+      if (numeroProprio !== null) {
+        // "P-0001": so o numero proprio (nunca o numero do Athos, que e outra numeracao).
+        where.numeroProposta = numeroProprio;
+      } else if (/^\d+$/.test(q) && Number(q) <= INT4_MAX) {
+        // Digitos puros: o numero proprio OU o numero do orcamento do Athos (propostas legadas).
+        where.OR = [{ numeroProposta: Number(q) }, { idorcamentoAthos: Number(q) }];
       } else {
         // O filtro JSON do Prisma 5 (string_contains) nao tem `mode: "insensitive"`; a busca sem diferenciar
         // maiusculas usa ILIKE parametrizado (coringas de q escapados) e filtra a listagem pelos ids achados.
+        // Casa o cliente digitado (clienteOverride) e o do Athos (clienteSnapshot).
         const padrao = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
         const achadas = await this.prisma.$queryRaw<Array<{ id: string }>>(
-          Prisma.sql`SELECT "id" FROM "Proposta" WHERE "clienteSnapshot"->>'razaoSocial' ILIKE ${padrao} OR "clienteSnapshot"->>'nomeFantasia' ILIKE ${padrao}`,
+          Prisma.sql`SELECT "id" FROM "Proposta" WHERE "clienteOverride"->>'razaoSocial' ILIKE ${padrao} OR "clienteSnapshot"->>'razaoSocial' ILIKE ${padrao} OR "clienteSnapshot"->>'nomeFantasia' ILIKE ${padrao}`,
         );
         where.id = { in: achadas.map((a) => a.id) };
       }
@@ -1158,7 +1164,9 @@ export class PropostasService {
     return {
       itens: linhas.map((p) => {
         const snapshot = (p.clienteSnapshot as Record<string, unknown> | null) ?? null;
-        const nome = snapshot?.razaoSocial ?? snapshot?.nomeFantasia;
+        const override = (p.clienteOverride as Record<string, unknown> | null) ?? null;
+        const nomeDigitado = typeof override?.razaoSocial === "string" ? override.razaoSocial.trim() : "";
+        const nome = nomeDigitado !== "" ? nomeDigitado : (snapshot?.razaoSocial ?? snapshot?.nomeFantasia);
         return {
           id: p.id,
           status: p.status,

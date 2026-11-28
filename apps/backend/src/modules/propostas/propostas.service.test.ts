@@ -519,12 +519,139 @@ describe("PropostasService - listar", () => {
     expect(espiao.mock.calls[0][0]!.where).toMatchObject({ status: "ENVIADA" });
   });
 
-  it("q numerico filtra por idorcamentoAthos", async () => {
+  it("q numerico filtra por idorcamentoAthos (e pelo numero proprio, ver abaixo)", async () => {
     const ctx = criarContexto();
     await semear(ctx);
     const r = (await ctx.service.listar({ q: "5002" })) as any;
     expect(r.total).toBe(1);
     expect(r.itens[0].idorcamentoAthos).toBe(5002);
+  });
+
+  describe("busca por numero proprio, numero do Athos e cliente digitado (Fase 56)", () => {
+    /** Uma emitida nova (P-0001), uma legada com idorcamentoAthos 1, uma legada 777, um rascunho e uma com cliente digitado. */
+    async function semearNumeracao(ctx: Ctx) {
+      const base = Date.parse("2026-11-10T12:00:00Z");
+      const nova = await ctx.prisma.proposta.create({
+        data: { status: "ENVIADA", numeroProposta: 1, clienteSnapshot: { razaoSocial: "Prefeitura Nova" }, totalValor: "10.00", atualizadoEm: new Date(base + 1 * 60000) },
+      });
+      const legadaUm = await ctx.prisma.proposta.create({
+        data: { status: "ENVIADA", idorcamentoAthos: 1, clienteSnapshot: { razaoSocial: "Legada Um" }, totalValor: "10.00", atualizadoEm: new Date(base + 2 * 60000) },
+      });
+      const legada777 = await ctx.prisma.proposta.create({
+        data: { status: "FECHADA", idorcamentoAthos: 777, clienteSnapshot: { razaoSocial: "Legada 777" }, totalValor: "10.00", atualizadoEm: new Date(base + 3 * 60000) },
+      });
+      const rascunho = await ctx.prisma.proposta.create({
+        data: { status: "RASCUNHO", totalValor: "0.00", atualizadoEm: new Date(base + 4 * 60000) },
+      });
+      const digitada = await ctx.prisma.proposta.create({
+        data: {
+          status: "ENVIADA",
+          numeroProposta: 2,
+          clienteSnapshot: Prisma.DbNull,
+          clienteOverride: { razaoSocial: "Escola Municipal Digitada" },
+          totalValor: "10.00",
+          atualizadoEm: new Date(base + 5 * 60000),
+        },
+      });
+      return { nova: nova.id, legadaUm: legadaUm.id, legada777: legada777.id, rascunho: rascunho.id, digitada: digitada.id };
+    }
+
+    it('"P-0001" acha so a de numero proprio 1 e NAO a legada com idorcamentoAthos 1', async () => {
+      const ctx = criarContexto();
+      const ids = await semearNumeracao(ctx);
+      const r = (await ctx.service.listar({ q: "P-0001" })) as any;
+      expect(r.itens.map((i: any) => i.id)).toEqual([ids.nova]);
+      expect(r.total).toBe(1);
+      expect(r.itens[0]).toMatchObject({ numeroProposta: 1, numeroExibicao: "P-0001" });
+    });
+
+    it('"1" acha a de numero proprio 1 E a de idorcamentoAthos 1', async () => {
+      const ctx = criarContexto();
+      const ids = await semearNumeracao(ctx);
+      const r = (await ctx.service.listar({ q: "1" })) as any;
+      expect(r.itens.map((i: any) => i.id).sort()).toEqual([ids.nova, ids.legadaUm].sort());
+      expect(r.total).toBe(2);
+    });
+
+    it('"p-1" sem diferenciar maiuscula acha o numero proprio 1', async () => {
+      const ctx = criarContexto();
+      const ids = await semearNumeracao(ctx);
+      const r = (await ctx.service.listar({ q: "p-1" })) as any;
+      expect(r.itens.map((i: any) => i.id)).toEqual([ids.nova]);
+    });
+
+    it('"777" acha a legada pelo numero do Athos', async () => {
+      const ctx = criarContexto();
+      const ids = await semearNumeracao(ctx);
+      const r = (await ctx.service.listar({ q: "777" })) as any;
+      expect(r.itens.map((i: any) => i.id)).toEqual([ids.legada777]);
+    });
+
+    it.each(["P-", "P-abc"])('"%s" cai na busca por nome sem erro', async (q) => {
+      const ctx = criarContexto();
+      await semearNumeracao(ctx);
+      const bruto = jest.spyOn(ctx.prisma, "$queryRaw");
+      const r = (await ctx.service.listar({ q })) as any;
+      expect(r.total).toBe(0);
+      expect(bruto).toHaveBeenCalledTimes(1);
+    });
+
+    it("nome digitado acha proposta que so tem clienteOverride.razaoSocial", async () => {
+      const ctx = criarContexto();
+      const ids = await semearNumeracao(ctx);
+      const r = (await ctx.service.listar({ q: "escola" })) as any;
+      expect(r.itens.map((i: any) => i.id)).toEqual([ids.digitada]);
+      expect(r.itens[0].clienteNome).toBe("Escola Municipal Digitada");
+    });
+
+    it("clienteNome usa o override quando preenchido, senao o snapshot", async () => {
+      const ctx = criarContexto();
+      await ctx.prisma.proposta.create({
+        data: {
+          status: "ENVIADA",
+          clienteSnapshot: { razaoSocial: "Razao do Athos", nomeFantasia: "Fantasia" },
+          clienteOverride: { razaoSocial: "Razao Digitada" },
+          totalValor: "1.00",
+          atualizadoEm: new Date("2026-11-10T12:01:00Z"),
+        },
+      });
+      await ctx.prisma.proposta.create({
+        data: {
+          status: "ENVIADA",
+          clienteSnapshot: { razaoSocial: "Razao do Athos" },
+          clienteOverride: { razaoSocial: "   " },
+          totalValor: "1.00",
+          atualizadoEm: new Date("2026-11-10T12:02:00Z"),
+        },
+      });
+      await ctx.prisma.proposta.create({
+        data: { status: "ENVIADA", clienteSnapshot: { razaoSocial: null, nomeFantasia: "So Fantasia" }, totalValor: "1.00", atualizadoEm: new Date("2026-11-10T12:03:00Z") },
+      });
+      const r = (await ctx.service.listar({})) as any;
+      expect(r.itens.map((i: any) => i.clienteNome)).toEqual(["So Fantasia", "Razao do Athos", "Razao Digitada"]);
+    });
+
+    it('numeroExibicao e "P-0001" para emitida nova, "777" para legada e null para rascunho', async () => {
+      const ctx = criarContexto();
+      const ids = await semearNumeracao(ctx);
+      const r = (await ctx.service.listar({})) as any;
+      const por = (id: string) => r.itens.find((i: any) => i.id === id);
+      expect(por(ids.nova).numeroExibicao).toBe("P-0001");
+      expect(por(ids.legada777)).toMatchObject({ numeroExibicao: "777", idorcamentoAthos: 777, numeroProposta: null });
+      expect(por(ids.rascunho).numeroExibicao).toBeNull();
+      expect(por(ids.digitada).numeroExibicao).toBe("P-0002");
+    });
+
+    it("busca combina com filtro de status e com paginacao", async () => {
+      const ctx = criarContexto();
+      const ids = await semearNumeracao(ctx);
+      const filtrada = (await ctx.service.listar({ q: "1", status: "FECHADA" as any })) as any;
+      expect(filtrada.total).toBe(0);
+      const enviadas = (await ctx.service.listar({ q: "1", status: "ENVIADA" as any, tamanho: 1, pagina: 2 })) as any;
+      expect(enviadas).toMatchObject({ total: 2, pagina: 2, tamanho: 1 });
+      expect(enviadas.itens).toHaveLength(1);
+      expect([ids.nova, ids.legadaUm]).toContain(enviadas.itens[0].id);
+    });
   });
 
   it("q texto filtra por razaoSocial ou nomeFantasia do snapshot sem diferenciar maiusculas", async () => {
@@ -538,8 +665,9 @@ describe("PropostasService - listar", () => {
 
     // Busca parametrizada com ILIKE (o filtro JSON do Prisma 5 nao tem modo insensitive).
     const sql = bruto.mock.calls[0][0] as any;
-    expect(sql.strings.join("?")).toMatch(/ILIKE \?.*ILIKE \?/);
-    expect(sql.values).toEqual(["%prefeitura%", "%prefeitura%"]);
+    expect(sql.strings.join("?")).toMatch(/ILIKE \?.*ILIKE \?.*ILIKE \?/);
+    expect(sql.strings.join("?")).toContain(`"clienteOverride"->>'razaoSocial'`);
+    expect(sql.values).toEqual(["%prefeitura%", "%prefeitura%", "%prefeitura%"]);
     expect(espiao.mock.calls[0][0]!.where).toMatchObject({ id: { in: expect.any(Array) } });
   });
 

@@ -12,6 +12,7 @@ import {
   Post,
   Query,
   Res,
+  UseInterceptors,
 } from "@nestjs/common";
 import { ApiHeader, ApiOperation, ApiSecurity, ApiTags } from "@nestjs/swagger";
 import { PdfTemplateFamilia } from "@prisma/client";
@@ -37,6 +38,7 @@ import {
   UpdateItemPropostaDto,
   UpdatePropostaDto,
 } from "./dto/propostas.dto";
+import { OcultarSenhaBalcaoInterceptor } from "./propostas-acesso.interceptor";
 import { PropostasPdfService } from "./propostas-pdf.service";
 import {
   AssinanteRecente,
@@ -49,16 +51,17 @@ import {
 } from "./propostas.service";
 
 /**
- * Propostas comerciais para orgaos publicos (Fase 55).
+ * Propostas comerciais (Fase 55, acesso aberto na Fase 56).
  *
- * @AdminOnly() na CLASSE: toda rota exige x-admin-api-key alem da chave interna global (T-55-19).
- * Custo e margem so aparecem nestas respostas administrativas (D-12). Nenhuma rota e da IA.
+ * As rotas exigem so a chave interna (InternalAuthGuard global), como /orcamento e /status. Custo e margem ficam
+ * visiveis nas respostas por decisao do usuario (o vendedor digita o custo). A senhaBalcao do Athos e ocultada
+ * pelo OcultarSenhaBalcaoInterceptor sem chave admin valida (T-56-15). Somente GET config, PATCH config e
+ * POST templates/preview continuam com @AdminOnly() por metodo (T-56-16). Nenhuma rota e da IA.
  * Rotas estaticas sao declaradas ANTES de `:id` para o Nest nao tentar parsear "produtos" como UUID.
  */
 @ApiTags("Propostas")
 @ApiSecurity("InternalApiKey")
-@ApiHeader({ name: "x-admin-api-key", required: true })
-@AdminOnly()
+@UseInterceptors(OcultarSenhaBalcaoInterceptor)
 @Controller("propostas")
 export class PropostasController {
   constructor(
@@ -76,12 +79,16 @@ export class PropostasController {
   }
 
   @Get("config")
+  @AdminOnly()
+  @ApiHeader({ name: "x-admin-api-key", required: true })
   @ApiOperation({ summary: "Dados bancarios impressos no PDF da proposta (Configuracoes > Propostas)" })
   async obterConfig(): Promise<ConfigBancariaProposta> {
     return this.propostasService.obterConfigBancaria();
   }
 
   @Patch("config")
+  @AdminOnly()
+  @ApiHeader({ name: "x-admin-api-key", required: true })
   @Throttle({ default: THROTTLE_SENSITIVE })
   @ApiOperation({ summary: "Gravar os dados bancarios do PDF da proposta (somente no banco do Sistema)" })
   async salvarConfig(@Body() dto: SalvarConfigBancariaDto): Promise<ConfigBancariaProposta> {
@@ -117,6 +124,8 @@ export class PropostasController {
    * validateUpload (T-55-57); `templateId` exige template PROPOSTA. Nunca gera o oficial nem armazena.
    */
   @Post("templates/preview")
+  @AdminOnly()
+  @ApiHeader({ name: "x-admin-api-key", required: true })
   @HttpCode(200)
   @Throttle({ default: THROTTLE_SENSITIVE })
   @ApiOperation({ summary: "Previa de template da familia PROPOSTA com dados de exemplo (nao armazena)" })
@@ -196,7 +205,7 @@ export class PropostasController {
 
   @Post(":id/gerar")
   @Throttle({ default: THROTTLE_SENSITIVE })
-  @ApiOperation({ summary: "Gerar a proposta: lanca o orcamento no Athos (one-way) e emite o PDF oficial" })
+  @ApiOperation({ summary: "Gerar a proposta: emite o PDF oficial com numero proprio (sem Athos)" })
   async gerar(@Param("id", new ParseUUIDPipe()) id: string, @Body() dto: GerarPropostaDto): Promise<PropostaGerada> {
     return this.propostasService.gerar(id, dto);
   }
