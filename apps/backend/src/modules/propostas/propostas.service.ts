@@ -172,8 +172,15 @@ export interface PropostaLancadaNoAthos {
   aviso?: string;
 }
 
-/** Resposta de recuperarLancamento: finalizada como ENVIADA, ou devolvida a RASCUNHO quando o Athos nao tem o orcamento. */
-export type PropostaRecuperada = PropostaLancadaNoAthos | { id: string; status: "RASCUNHO"; mensagem: string };
+/**
+ * Resposta de recuperarLancamento: (1) finalizada como ENVIADA com o orcamento achado no Athos; (2) proposta LANCANDO
+ * legada devolvida a RASCUNHO quando o Athos nao tem o orcamento; (3) reserva do lancamento opcional liberada
+ * (`liberada: true`): a proposta segue ENVIADA, com o PDF emitido, e pode ser lancada de novo.
+ */
+export type PropostaRecuperada =
+  | PropostaLancadaNoAthos
+  | { id: string; status: "RASCUNHO"; mensagem: string }
+  | { id: string; status: "ENVIADA"; liberada: true; mensagem: string };
 
 /** Dados bancarios da proposta (D-18) como a tela de configuracao le e grava. */
 export interface ConfigBancariaProposta {
@@ -1403,16 +1410,28 @@ export class PropostasService {
   }
 
   /**
-   * Recupera uma proposta presa em LANCANDO (D-07, T-55-62): so apos 120 s, procura o orcamento pelo marcador
-   * ref derivado do id da proposta. Achando, finaliza como ENVIADA com o pdfSnapshot JA gravado (nunca
-   * recaptura); nao achando, devolve a RASCUNHO. NUNCA chama criarOrcamentoProposta.
+   * Recupera um lancamento preso (D-07, T-55-62). Dois casos, ambos so apos 120 s e ambos pelo marcador ref derivado
+   * do id da proposta; NUNCA chamam criarOrcamentoProposta:
+   *  - proposta LANCANDO legada (Fase 55, reserva por status): achando, finaliza como ENVIADA com o pdfSnapshot JA
+   *    gravado (nunca recaptura); nao achando, devolve a RASCUNHO.
+   *  - proposta ENVIADA com `lancandoAthosEm` preenchido e sem `idorcamentoAthos` (lancamento opcional da Fase 56):
+   *    achando, finaliza gravando so os dados do Athos; nao achando, libera a reserva (`liberada: true`). A proposta
+   *    nunca deixa de ser ENVIADA nem muda o PDF ou o numero.
+   * Qualquer outro estado responde 409 TRANSICAO_INVALIDA.
    */
   async recuperarLancamento(id: string): Promise<PropostaRecuperada> {
     const proposta = await this.carregar(id);
-    if (proposta.status !== "LANCANDO") {
+    const reservaOpcionalPresa =
+      proposta.status === "ENVIADA" &&
+      proposta.lancandoAthosEm !== null &&
+      proposta.lancandoAthosEm !== undefined &&
+      (proposta.idorcamentoAthos === null || proposta.idorcamentoAthos === undefined);
+
+    if (proposta.status !== "LANCANDO" && !reservaOpcionalPresa) {
       throw new PropostaError("TRANSICAO_INVALIDA", "Somente uma proposta em lancamento pode ser recuperada.", 409);
     }
-    const desde = proposta.lancandoEm ? new Date(proposta.lancandoEm).getTime() : 0;
+    const inicio = reservaOpcionalPresa ? proposta.lancandoAthosEm : proposta.lancandoEm;
+    const desde = inicio ? new Date(inicio).getTime() : 0;
     if (Date.now() - desde < RECUPERACAO_APOS_MS) {
       throw new PropostaError(
         "LANCAMENTO_EM_ANDAMENTO",
@@ -1423,6 +1442,20 @@ export class PropostasService {
 
     const ref = refDoOrcamento(id);
     const achado = await this.athosOrcamento.buscarOrcamentoPorRefProposta(ref);
+
+    if (reservaOpcionalPresa) {
+      if (!achado) {
+        await this.liberarReservaAthos(id);
+        return {
+          id,
+          status: "ENVIADA",
+          liberada: true,
+          mensagem: "Nenhum orcamento desta proposta foi encontrado no Athos. A reserva foi liberada e voce pode lancar de novo.",
+        };
+      }
+      return this.finalizarLancamentoNoAthos(id, ref, achado, !!proposta.pdfObjectName);
+    }
+
     if (!achado) {
       await this.reverterReserva(id);
       return {

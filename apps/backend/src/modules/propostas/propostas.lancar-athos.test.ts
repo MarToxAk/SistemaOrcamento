@@ -350,3 +350,280 @@ describe("PropostasService.lancarNoAthos - requisitos e estado (T-56-26)", () =>
     expect(linha(ctx, id).idorcamentoAthos).toBe(888);
   });
 });
+
+/** Estado que nenhum erro do Athos pode alterar: a proposta continua emitida, com numero, PDF e snapshot. */
+function instantaneoEmitido(ctx: Ctx, id: string) {
+  const p = linha(ctx, id);
+  return {
+    status: p.status,
+    numeroProposta: p.numeroProposta,
+    enviadaEm: p.enviadaEm,
+    totalValor: p.totalValor,
+    pdfSnapshot: p.pdfSnapshot,
+    pdfObjectName: p.pdfObjectName,
+  };
+}
+
+const ACHADO_NO_REF = { idorcamento: 888, senhabalcao: 99, data: "2026-11-28", hora: "11:00:00", valorTotal: "7.00" };
+
+/** Falha o Prisma so na finalizacao do lancamento (updateMany que grava idorcamentoAthos), simulando queda local depois do COMMIT. */
+function falharFinalizacao(ctx: Ctx) {
+  const original = ctx.prisma.proposta.updateMany.bind(ctx.prisma.proposta);
+  return jest.spyOn(ctx.prisma.proposta, "updateMany").mockImplementation((async (args: any) => {
+    if (args?.data?.idorcamentoAthos !== undefined) throw new Error("conexao com o banco local perdida");
+    return original(args);
+  }) as any);
+}
+
+/** So Date e simulado: promessas e filas continuam reais. */
+function relogioControlavel(agora: Date) {
+  jest.useFakeTimers({
+    now: agora,
+    doNotFake: ["nextTick", "setImmediate", "clearImmediate", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "queueMicrotask", "performance", "hrtime"],
+  });
+}
+
+describe("PropostasService.lancarNoAthos - erro definitivo do Athos (T-55-33)", () => {
+  it.each([
+    ["CLIENTE_INEXISTENTE", 422],
+    ["PRODUTO_INATIVO", 422],
+    ["PRODUTO_INEXISTENTE", 422],
+    ["VALOR_INVALIDO", 422],
+    ["VALOR_FORA_DO_LIMITE", 422],
+    ["QUANTIDADE_FRACIONADA", 422],
+    ["FORMA_PAGAMENTO_INVALIDA", 500],
+    ["PERMISSAO_NEGADA", 500],
+    ["CONFIG_INVALIDA", 500],
+  ] as const)("%s repassa o erro, libera a reserva e a proposta segue ENVIADA com snapshot e numero intactos", async (codigo, status) => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    const antes = instantaneoEmitido(ctx, id);
+    const erro = new OrcamentoAthosError(codigo, "falha definitiva", status);
+    ctx.athosOrcamento.criarOrcamentoProposta.mockRejectedValueOnce(erro);
+
+    await expect(ctx.service.lancarNoAthos(id, DTO_LANCAR)).rejects.toBe(erro);
+
+    expect(linha(ctx, id).lancandoAthosEm).toBeNull();
+    expect(linha(ctx, id).idorcamentoAthos).toBeNull();
+    expect(instantaneoEmitido(ctx, id)).toEqual(antes);
+    expect(antes.status).toBe("ENVIADA");
+    expect(ctx.athosOrcamento.buscarOrcamentoPorRefProposta).not.toHaveBeenCalled();
+    expect(ctx.propostasPdf.gerarOficial).not.toHaveBeenCalled();
+    expect(ctx.propostasPdf.capturarSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("depois do erro definitivo o lancamento pode ser tentado de novo", async () => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    ctx.athosOrcamento.criarOrcamentoProposta.mockRejectedValueOnce(new OrcamentoAthosError("PRODUTO_INATIVO", "inativo", 422));
+    await expect(ctx.service.lancarNoAthos(id, DTO_LANCAR)).rejects.toBeInstanceOf(OrcamentoAthosError);
+
+    const resposta = await ctx.service.lancarNoAthos(id, DTO_LANCAR);
+
+    expect(resposta).toMatchObject({ id, status: "ENVIADA", idorcamentoAthos: 888 });
+    expect(ctx.athosOrcamento.criarOrcamentoProposta).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("PropostasService.lancarNoAthos - erro ambiguo do Athos (Pitfall 10)", () => {
+  const ambiguos: Array<[string, () => unknown]> = [
+    ["ERRO_BANCO", () => new OrcamentoAthosError("ERRO_BANCO", "timeout", 500)],
+    ["ATHOS_INDISPONIVEL", () => new OrcamentoAthosError("ATHOS_INDISPONIVEL", "queda", 503)],
+    ["erro generico", () => new Error("socket hang up")],
+  ];
+
+  it.each(ambiguos)("%s com orcamento achado pelo ref: finaliza sem novo INSERT e grava o orcamento achado", async (_nome, fabricar) => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    const antes = instantaneoEmitido(ctx, id);
+    ctx.athosOrcamento.criarOrcamentoProposta.mockRejectedValueOnce(fabricar());
+    ctx.athosOrcamento.buscarOrcamentoPorRefProposta.mockResolvedValueOnce(ACHADO_NO_REF);
+
+    const resposta = await ctx.service.lancarNoAthos(id, DTO_LANCAR);
+
+    expect(ctx.athosOrcamento.buscarOrcamentoPorRefProposta).toHaveBeenCalledWith(refDoOrcamento(id));
+    expect(ctx.athosOrcamento.criarOrcamentoProposta).toHaveBeenCalledTimes(1);
+    expect(resposta).toMatchObject({ id, status: "ENVIADA", idorcamentoAthos: 888, senhaBalcao: 99, pdfDisponivel: true });
+    expect(linha(ctx, id)).toMatchObject({ idorcamentoAthos: 888, senhaBalcao: 99, athosData: "2026-11-28", athosHora: "11:00:00", lancandoAthosEm: null });
+    expect(instantaneoEmitido(ctx, id)).toEqual(antes);
+    expect(ctx.propostasPdf.gerarOficial).not.toHaveBeenCalled();
+  });
+
+  it.each(ambiguos)("%s sem orcamento no Athos: libera a reserva e repassa o erro original", async (_nome, fabricar) => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    const antes = instantaneoEmitido(ctx, id);
+    const erro = fabricar();
+    ctx.athosOrcamento.criarOrcamentoProposta.mockRejectedValueOnce(erro);
+    ctx.athosOrcamento.buscarOrcamentoPorRefProposta.mockResolvedValueOnce(null);
+
+    await expect(ctx.service.lancarNoAthos(id, DTO_LANCAR)).rejects.toBe(erro);
+
+    expect(linha(ctx, id).lancandoAthosEm).toBeNull();
+    expect(linha(ctx, id).idorcamentoAthos).toBeNull();
+    expect(instantaneoEmitido(ctx, id)).toEqual(antes);
+    expect(ctx.athosOrcamento.criarOrcamentoProposta).toHaveBeenCalledTimes(1);
+  });
+
+  it("consulta por ref tambem falhando mantem a reserva, responde 409 pedindo para recuperar e preserva status e snapshot", async () => {
+    jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    const antes = instantaneoEmitido(ctx, id);
+    ctx.athosOrcamento.criarOrcamentoProposta.mockRejectedValueOnce(new OrcamentoAthosError("ATHOS_INDISPONIVEL", "queda", 503));
+    ctx.athosOrcamento.buscarOrcamentoPorRefProposta.mockRejectedValueOnce(new Error("sem conexao"));
+
+    const erro = await esperarErro(ctx.service.lancarNoAthos(id, DTO_LANCAR), "LANCAMENTO_EM_ANDAMENTO", 409);
+
+    expect(mensagem(erro)).toMatch(/recuper/i);
+    expect(linha(ctx, id).lancandoAthosEm).toBeInstanceOf(Date);
+    expect(linha(ctx, id).idorcamentoAthos).toBeNull();
+    expect(instantaneoEmitido(ctx, id)).toEqual(antes);
+  });
+});
+
+describe("PropostasService.lancarNoAthos - orfao e recuperacao (D-07, T-55-32, T-55-62)", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("falha local depois do COMMIT mantem a reserva, o erro cita o numero e o log traz o numero e o ref", async () => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    const antes = instantaneoEmitido(ctx, id);
+    const logErro = jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    falharFinalizacao(ctx);
+
+    const erro = await esperarErro(ctx.service.lancarNoAthos(id, DTO_LANCAR), "LANCAMENTO_EM_ANDAMENTO", 409);
+
+    expect(mensagem(erro)).toContain("888");
+    expect(mensagem(erro)).toMatch(/recuper/i);
+    expect(linha(ctx, id).lancandoAthosEm).toBeInstanceOf(Date);
+    expect(linha(ctx, id).idorcamentoAthos).toBeNull();
+    expect(instantaneoEmitido(ctx, id)).toEqual(antes);
+    const logado = logErro.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(logado).toContain("888");
+    expect(logado).toContain(refDoOrcamento(id));
+    expect(ctx.propostasPdf.gerarOficial).not.toHaveBeenCalled();
+  });
+
+  it("finalizacao que nao atualiza nenhuma linha tambem mantem a reserva e cita o numero", async () => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const original = ctx.prisma.proposta.updateMany.bind(ctx.prisma.proposta);
+    jest.spyOn(ctx.prisma.proposta, "updateMany").mockImplementation((async (args: any) => {
+      if (args?.data?.idorcamentoAthos !== undefined) return { count: 0 };
+      return original(args);
+    }) as any);
+
+    const erro = await esperarErro(ctx.service.lancarNoAthos(id, DTO_LANCAR), "LANCAMENTO_EM_ANDAMENTO", 409);
+
+    expect(mensagem(erro)).toContain("888");
+    expect(linha(ctx, id).lancandoAthosEm).toBeInstanceOf(Date);
+  });
+
+  it("recuperar antes de 120 s responde 409 e nao consulta o Athos", async () => {
+    const t0 = new Date("2026-11-28T12:00:00Z");
+    relogioControlavel(t0);
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    falharFinalizacao(ctx);
+    await esperarErro(ctx.service.lancarNoAthos(id, DTO_LANCAR), "LANCAMENTO_EM_ANDAMENTO", 409);
+
+    jest.setSystemTime(new Date(t0.getTime() + 119_000));
+    await esperarErro(ctx.service.recuperarLancamento(id), "LANCAMENTO_EM_ANDAMENTO", 409);
+
+    expect(ctx.athosOrcamento.buscarOrcamentoPorRefProposta).not.toHaveBeenCalled();
+    expect(linha(ctx, id).lancandoAthosEm).toBeInstanceOf(Date);
+  });
+
+  it("recuperar depois de 121 s acha o orcamento pelo ref e finaliza sem novo INSERT, sem tocar o PDF", async () => {
+    const t0 = new Date("2026-11-28T12:00:00Z");
+    relogioControlavel(t0);
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    const antes = instantaneoEmitido(ctx, id);
+    jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const falha = falharFinalizacao(ctx);
+    await esperarErro(ctx.service.lancarNoAthos(id, DTO_LANCAR), "LANCAMENTO_EM_ANDAMENTO", 409);
+    falha.mockRestore();
+
+    jest.setSystemTime(new Date(t0.getTime() + 121_000));
+    ctx.athosOrcamento.buscarOrcamentoPorRefProposta.mockResolvedValueOnce({ ...ACHADO_NO_REF, idorcamento: 888, senhabalcao: 4321 });
+    const resposta = (await ctx.service.recuperarLancamento(id)) as any;
+
+    expect(ctx.athosOrcamento.buscarOrcamentoPorRefProposta).toHaveBeenCalledWith(refDoOrcamento(id));
+    expect(resposta).toMatchObject({ id, status: "ENVIADA", idorcamentoAthos: 888, senhaBalcao: 4321, pdfDisponivel: true });
+    expect(linha(ctx, id)).toMatchObject({ idorcamentoAthos: 888, lancandoAthosEm: null });
+    expect(instantaneoEmitido(ctx, id)).toEqual(antes);
+    expect(ctx.athosOrcamento.criarOrcamentoProposta).toHaveBeenCalledTimes(1);
+    expect(ctx.propostasPdf.gerarOficial).not.toHaveBeenCalled();
+    expect(ctx.propostasPdf.capturarSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("recuperar sem orcamento no Athos libera a reserva (liberada true) e a proposta segue ENVIADA com PDF e numero", async () => {
+    const t0 = new Date("2026-11-28T12:00:00Z");
+    relogioControlavel(t0);
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    const antes = instantaneoEmitido(ctx, id);
+    jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const falha = falharFinalizacao(ctx);
+    await esperarErro(ctx.service.lancarNoAthos(id, DTO_LANCAR), "LANCAMENTO_EM_ANDAMENTO", 409);
+    falha.mockRestore();
+
+    jest.setSystemTime(new Date(t0.getTime() + 121_000));
+    ctx.athosOrcamento.buscarOrcamentoPorRefProposta.mockResolvedValueOnce(null);
+    const resposta = (await ctx.service.recuperarLancamento(id)) as any;
+
+    expect(resposta).toMatchObject({ id, status: "ENVIADA", liberada: true });
+    expect(resposta.mensagem).toMatch(/lancar de novo/);
+    expect(linha(ctx, id).lancandoAthosEm).toBeNull();
+    expect(linha(ctx, id).idorcamentoAthos).toBeNull();
+    expect(instantaneoEmitido(ctx, id)).toEqual(antes);
+    expect(antes.numeroProposta).toBe(1);
+    expect(antes.pdfObjectName).toBe("propostas/P-0001.pdf");
+    expect(ctx.athosOrcamento.criarOrcamentoProposta).toHaveBeenCalledTimes(1);
+    expect(ctx.propostasPdf.gerarOficial).not.toHaveBeenCalled();
+  });
+
+  it("liberada a reserva, lancar de novo funciona", async () => {
+    const t0 = new Date("2026-11-28T12:00:00Z");
+    relogioControlavel(t0);
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const falha = falharFinalizacao(ctx);
+    await esperarErro(ctx.service.lancarNoAthos(id, DTO_LANCAR), "LANCAMENTO_EM_ANDAMENTO", 409);
+    falha.mockRestore();
+    jest.setSystemTime(new Date(t0.getTime() + 121_000));
+    ctx.athosOrcamento.buscarOrcamentoPorRefProposta.mockResolvedValueOnce(null);
+    await ctx.service.recuperarLancamento(id);
+
+    const resposta = await ctx.service.lancarNoAthos(id, DTO_LANCAR);
+
+    expect(resposta).toMatchObject({ idorcamentoAthos: 888 });
+    expect(ctx.athosOrcamento.criarOrcamentoProposta).toHaveBeenCalledTimes(2);
+  });
+
+  it("recuperar proposta ENVIADA sem reserva responde 409 TRANSICAO_INVALIDA sem consultar o Athos", async () => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+
+    await esperarErro(ctx.service.recuperarLancamento(id), "TRANSICAO_INVALIDA", 409);
+
+    expect(ctx.athosOrcamento.buscarOrcamentoPorRefProposta).not.toHaveBeenCalled();
+  });
+
+  it("recuperar proposta ja lancada (sem reserva) responde 409 TRANSICAO_INVALIDA", async () => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    await ctx.service.lancarNoAthos(id, DTO_LANCAR);
+
+    await esperarErro(ctx.service.recuperarLancamento(id), "TRANSICAO_INVALIDA", 409);
+
+    expect(ctx.athosOrcamento.buscarOrcamentoPorRefProposta).not.toHaveBeenCalled();
+  });
+});
