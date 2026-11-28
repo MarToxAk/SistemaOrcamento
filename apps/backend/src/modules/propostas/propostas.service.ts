@@ -15,22 +15,27 @@ import { refDoOrcamento } from "../integrations/athos/athos-orcamento-idempotenc
 import { PrismaService } from "../database/prisma.service";
 import {
   AddItemPropostaDto,
-  AplicarPercentualDto,
+  AddItensLoteDto,
+  AnalisarListaDto,
+  AplicarMargemDto,
   CreatePropostaDto,
   GerarPropostaDto,
+  LancarNoAthosDto,
   ListarPropostasQueryDto,
   SalvarConfigBancariaDto,
   UpdateItemPropostaDto,
   UpdatePropostaDto,
 } from "./dto/propostas.dto";
 import { PropostaError } from "./propostas.errors";
+import { AnaliseLista, analisarListaProposta } from "./propostas-lista.util";
+import { formatarNumeroProposta, numeroExibicaoProposta, parseNumeroProposta } from "./propostas-numero.util";
 import { PropostasPdfService } from "./propostas-pdf.service";
 import type { PdfSnapshotProposta, PropostaParaPdf } from "./propostas-pdf.util";
 import {
   CalcPropostaError,
   MAX_LINHAS_PROPOSTA,
   calcularItemProposta,
-  calcularLinhasProposta,
+  calcularLinhasPropostaTolerante,
   calcularMargem,
   parseMargemMilli,
   parsePercentualMilli,
@@ -45,8 +50,9 @@ import {
 export interface PropostaItemDetalhe {
   id: string;
   sequencia: number;
-  idproduto: number;
-  nomeAthos: string;
+  /** null = item avulso, sem cadastro no Athos (Fase 56). */
+  idproduto: number | null;
+  nomeAthos: string | null;
   nome: string;
   descricaoCurta: string | null;
   unidade: string | null;
@@ -65,6 +71,10 @@ export interface PropostaItemDetalhe {
   /** "200.078" (markup sobre o custo, percentual com 3 casas, pode ser negativo); null = sem custo. */
   margemPercentual: string | null;
   abaixoDoCusto: boolean;
+  /** true = item sem cadastro no Athos (idproduto nulo), digitado pelo vendedor (Fase 56). */
+  avulso: boolean;
+  /** true = preco unitario ainda zero: o vendedor precisa definir margem ou valor antes de gerar. */
+  semPreco: boolean;
 }
 
 export interface PropostaDetalhe {
@@ -84,7 +94,15 @@ export interface PropostaDetalhe {
   /** "123.45" */
   total: string;
   idorcamentoAthos: number | null;
+  /** Numero proprio da proposta (Fase 56), inteiro da sequence; null em rascunho e em propostas legadas. */
+  numeroProposta: number | null;
+  /** "P-0001"; propostas legadas da Fase 55 mostram o numero do Athos; null em rascunho. */
+  numeroExibicao: string | null;
   senhaBalcao: number | null;
+  /** true enquanto o lancamento opcional no Athos esta reservado e ainda sem orcamento gravado (reserva presa ou em curso). */
+  lancamentoAthosEmAndamento: boolean;
+  /** Decisao do servidor para o botao "Lancar no Athos": habilitado ou a lista do que falta (o navegador nao decide, D-02). */
+  lancarNoAthos: { disponivel: boolean; motivos: string[] };
   athosData: string | null;
   athosHora: string | null;
   pdfDisponivel: boolean;
@@ -99,6 +117,11 @@ export interface PropostaDetalhe {
 
 export type PropostaComItens = Proposta & { itens: PropostaItem[] };
 
+/** Resposta de aplicar margem em todos: o detalhe mais os itens sem custo, que ficaram como estavam. */
+export type PropostaComPulados = PropostaDetalhe & {
+  pulados: Array<{ id: string; sequencia: number; nome: string }>;
+};
+
 /** Linha da listagem: sem itens, custo ou margem. */
 export interface PropostaResumo {
   id: string;
@@ -111,6 +134,8 @@ export interface PropostaResumo {
   total: string;
   quantidadeItens: number;
   idorcamentoAthos: number | null;
+  numeroProposta: number | null;
+  numeroExibicao: string | null;
   senhaBalcao: number | null;
   pdfDisponivel: boolean;
   criadoEm: Date;
@@ -127,8 +152,21 @@ export interface PropostaListagem {
   tamanho: number;
 }
 
-/** Resposta de gerar: proposta ENVIADA, numero do Athos e se o PDF oficial ficou disponivel. */
+/** Resposta de gerar (Fase 56): proposta emitida localmente, com numero proprio e se o PDF oficial ficou disponivel. */
 export interface PropostaGerada {
+  id: string;
+  status: "ENVIADA";
+  /** Inteiro da sequence do Postgres (nunca BigInt). */
+  numeroProposta: number;
+  /** "P-0001" */
+  numeroExibicao: string;
+  pdfDisponivel: boolean;
+  /** Presente quando a emissao ocorreu mas o PDF nao foi gerado (o snapshot segue gravado para regerar). */
+  aviso?: string;
+}
+
+/** Resposta do lancamento no Athos (shape da Fase 55): proposta ENVIADA, numero do Athos e se o PDF oficial ficou disponivel. */
+export interface PropostaLancadaNoAthos {
   id: string;
   status: "ENVIADA";
   idorcamentoAthos: number;
@@ -138,8 +176,15 @@ export interface PropostaGerada {
   aviso?: string;
 }
 
-/** Resposta de recuperarLancamento: finalizada como ENVIADA, ou devolvida a RASCUNHO quando o Athos nao tem o orcamento. */
-export type PropostaRecuperada = PropostaGerada | { id: string; status: "RASCUNHO"; mensagem: string };
+/**
+ * Resposta de recuperarLancamento: (1) finalizada como ENVIADA com o orcamento achado no Athos; (2) proposta LANCANDO
+ * legada devolvida a RASCUNHO quando o Athos nao tem o orcamento; (3) reserva do lancamento opcional liberada
+ * (`liberada: true`): a proposta segue ENVIADA, com o PDF emitido, e pode ser lancada de novo.
+ */
+export type PropostaRecuperada =
+  | PropostaLancadaNoAthos
+  | { id: string; status: "RASCUNHO"; mensagem: string }
+  | { id: string; status: "ENVIADA"; liberada: true; mensagem: string };
 
 /** Dados bancarios da proposta (D-18) como a tela de configuracao le e grava. */
 export interface ConfigBancariaProposta {
@@ -227,12 +272,16 @@ function ajusteArmazenado(item: PropostaItem): { tipo: AjustePreco["tipo"]; valo
 function itemParaDetalhe(item: PropostaItem): PropostaItemDetalhe {
   const precoCentavos = centavosDe(item.precoUnitario);
   const custoMilli = milliDe(item.custoUnitario);
-  const { margemMilli, abaixoDoCusto } = calcularMargem({ precoCentavos, custoMilli });
+  const semPreco = precoCentavos <= 0n;
+  // calcularMargem lanca com preco zero: item sem preco nao tem margem nem destaque de abaixo do custo.
+  const { margemMilli, abaixoDoCusto } = semPreco
+    ? { margemMilli: null, abaixoDoCusto: false }
+    : calcularMargem({ precoCentavos, custoMilli });
   return {
     id: item.id,
     sequencia: item.sequencia,
-    idproduto: item.idproduto,
-    nomeAthos: item.nomeAthos,
+    idproduto: item.idproduto ?? null,
+    nomeAthos: item.nomeAthos ?? null,
     nome: item.nome,
     descricaoCurta: item.descricaoCurta ?? null,
     unidade: item.unidade ?? null,
@@ -245,7 +294,43 @@ function itemParaDetalhe(item: PropostaItem): PropostaItemDetalhe {
     custoUnitario: custoMilli > 0n ? milliParaTexto(custoMilli) : null,
     margemPercentual: margemMilli === null ? null : milliParaTexto(margemMilli),
     abaixoDoCusto,
+    avulso: item.idproduto === null || item.idproduto === undefined,
+    semPreco,
   };
+}
+
+/** Reserva do lancamento opcional presa ou em curso: `lancandoAthosEm` preenchido e nenhum orcamento gravado. */
+function reservaDoLancamentoPresa(p: { lancandoAthosEm?: Date | string | null; idorcamentoAthos?: number | null }): boolean {
+  return p.lancandoAthosEm !== null && p.lancandoAthosEm !== undefined && (p.idorcamentoAthos === null || p.idorcamentoAthos === undefined);
+}
+
+/**
+ * Disponibilidade do botao "Lancar no Athos" (Fase 56): `disponivel` so com a lista de motivos vazia e a proposta
+ * ENVIADA. Mesmas regras e mesmas frases de `lancarNoAthos` (os requisitos vem de `motivosRequisitosLancamento`,
+ * fonte unica); funcao pura, sem tocar o Athos nem a flag de escrita (que o servidor confere ao lancar).
+ */
+export function calcularDisponibilidadeLancamento(p: {
+  status: string;
+  idclienteAthos?: number | null;
+  idorcamentoAthos?: number | null;
+  lancandoAthosEm?: Date | string | null;
+  itens: Array<{ sequencia: number; idproduto?: number | null }>;
+}): { disponivel: boolean; motivos: string[] } {
+  let motivos: string[];
+  if (p.status === "RASCUNHO") {
+    motivos = ["Gere a proposta antes de lancar no Athos."];
+  } else if (p.status === "FECHADA" || p.status === "CANCELADA") {
+    motivos = ["So propostas enviadas podem ser lancadas no Athos."];
+  } else if (p.status === "LANCANDO") {
+    motivos = ["Lancamento da versao anterior em andamento: use Recuperar lancamento."];
+  } else if (p.idorcamentoAthos !== null && p.idorcamentoAthos !== undefined) {
+    motivos = [`Ja lancada no Athos (orcamento ${p.idorcamentoAthos}).`];
+  } else if (reservaDoLancamentoPresa(p)) {
+    motivos = ["Lancamento no Athos em andamento: use Recuperar lancamento."];
+  } else {
+    motivos = motivosRequisitosLancamento(p);
+  }
+  return { disponivel: p.status === "ENVIADA" && motivos.length === 0, motivos };
 }
 
 /** Monta a resposta administrativa da proposta (com custo e margem por item). Nunca expoe pdfSnapshot. */
@@ -267,7 +352,11 @@ export function montarDetalhe(p: PropostaComItens): PropostaDetalhe {
     assinante: p.assinanteNome ? { nome: p.assinanteNome, cargo: p.assinanteCargo ?? null, cpf: p.assinanteCpf ?? null } : null,
     total: centavosParaTexto(centavosDe(p.totalValor)),
     idorcamentoAthos: p.idorcamentoAthos ?? null,
+    numeroProposta: p.numeroProposta ?? null,
+    numeroExibicao: numeroExibicaoProposta(p),
     senhaBalcao: p.senhaBalcao ?? null,
+    lancamentoAthosEmAndamento: reservaDoLancamentoPresa(p),
+    lancarNoAthos: calcularDisponibilidadeLancamento(p),
     athosData: p.athosData ?? null,
     athosHora: p.athosHora ?? null,
     pdfDisponivel: !!p.pdfObjectName,
@@ -316,6 +405,29 @@ function diasValidos(v: number | undefined, campo: string): number | undefined {
   return v;
 }
 
+/**
+ * Requisitos do lancamento opcional no Athos (Fase 56) que dependem so dos dados da proposta: cliente do Athos e
+ * todos os itens com produto do Athos. Fonte unica das frases: `lancarNoAthos` as junta no 422 e o detalhe as
+ * devolve em `lancarNoAthos.motivos` (o navegador nao decide regra de negocio, D-02).
+ */
+export function motivosRequisitosLancamento(proposta: {
+  idclienteAthos?: number | null;
+  itens: Array<{ sequencia: number; idproduto?: number | null }>;
+}): string[] {
+  const motivos: string[] = [];
+  if (proposta.idclienteAthos === null || proposta.idclienteAthos === undefined) {
+    motivos.push("Associe um cliente do Athos a proposta.");
+  }
+  const avulsas = [...proposta.itens]
+    .filter((i) => i.idproduto === null || i.idproduto === undefined)
+    .sort((a, b) => a.sequencia - b.sequencia)
+    .map((i) => i.sequencia);
+  if (avulsas.length > 0) {
+    motivos.push(`Itens sem cadastro no Athos (linhas ${avulsas.join(", ")}): so itens do Athos podem ser lancados.`);
+  }
+  return motivos;
+}
+
 @Injectable()
 export class PropostasService {
   private readonly logger = new Logger(PropostasService.name);
@@ -339,17 +451,34 @@ export class PropostasService {
     return proposta as PropostaComItens;
   }
 
-  /** Carrega para edicao: so RASCUNHO e editavel (D-08, T-55-22). */
+  /** Carrega para edicao: so RASCUNHO e editavel (D-08, T-55-22). A gravacao revalida sob trava (`gravarEmRascunho`). */
   private async carregarEditavel(id: string): Promise<PropostaComItens> {
     const proposta = await this.carregar(id);
-    if (proposta.status !== "RASCUNHO") {
-      throw new PropostaError(
-        "PROPOSTA_NAO_EDITAVEL",
-        "Esta proposta nao esta mais em rascunho e nao pode ser alterada. Duplique a proposta para criar uma nova versao editavel.",
-        409,
-      );
-    }
+    if (proposta.status !== "RASCUNHO") throw this.erroNaoEditavel();
     return proposta;
+  }
+
+  /**
+   * Grava as escritas de uma edicao de RASCUNHO numa transacao que primeiro trava a linha da proposta so se ela ainda
+   * e RASCUNHO (mesma trava do `gerar`). Quem perde a corrida para o `gerar` espera o commit dele, ve o status novo e
+   * recebe 409: nenhuma edicao entra depois da emissao (WR-04). As operacoes sao executadas na ordem, sobre `tx`.
+   */
+  private async gravarEmRascunho(id: string, operacoes: (tx: Prisma.TransactionClient) => Array<PromiseLike<unknown>>): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const travadas = await tx.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`SELECT "id" FROM "Proposta" WHERE "id" = ${id} AND "status" = 'RASCUNHO' FOR UPDATE`,
+      );
+      if (travadas.length !== 1) throw this.erroNaoEditavel();
+      for (const operacao of operacoes(tx)) await operacao;
+    });
+  }
+
+  private erroNaoEditavel(): PropostaError {
+    return new PropostaError(
+      "PROPOSTA_NAO_EDITAVEL",
+      "Esta proposta nao esta mais em rascunho e nao pode ser alterada. Duplique a proposta para criar uma nova versao editavel.",
+      409,
+    );
   }
 
   async obter(id: string): Promise<PropostaDetalhe> {
@@ -372,15 +501,11 @@ export class PropostasService {
    */
   async obterPdf(id: string): Promise<{ buffer: Buffer; nomeArquivo: string }> {
     const proposta = await this.carregar(id);
-    const emitida = STATUS_COM_PDF.includes(proposta.status) && proposta.idorcamentoAthos != null;
+    const emitida = STATUS_COM_PDF.includes(proposta.status) && (proposta.numeroProposta != null || proposta.idorcamentoAthos != null);
     if (!emitida) {
-      throw new PropostaError(
-        "PDF_INDISPONIVEL",
-        "O PDF oficial so existe depois de gerar a proposta (lancamento no Athos concluido).",
-        409,
-      );
+      throw new PropostaError("PDF_INDISPONIVEL", "O PDF oficial so existe depois de gerar a proposta.", 409);
     }
-    const nomeArquivo = `Proposta-${proposta.idorcamentoAthos}.pdf`;
+    const nomeArquivo = `Proposta-${numeroExibicaoProposta(proposta)}.pdf`;
 
     if (proposta.pdfObjectName && (await this.propostasPdf.existeOficial(proposta.pdfObjectName))) {
       return { buffer: await this.propostasPdf.baixarOficial(proposta.pdfObjectName), nomeArquivo };
@@ -486,11 +611,14 @@ export class PropostasService {
   // Itens
   // -------------------------------------------------------------------------
 
-  /** Total da proposta em centavos a partir dos itens gravados (zero itens = 0). */
+  /**
+   * Total da proposta em centavos a partir dos itens gravados (zero itens = 0). Tolerante: item ainda sem
+   * preco entra com total zero (Fase 56); o gerar continua exigindo preco em todos os itens.
+   */
   private totalCentavos(itens: Array<{ quantidade: unknown; precoUnitario: unknown }>): bigint {
     if (itens.length === 0) return 0n;
     try {
-      return calcularLinhasProposta(
+      return calcularLinhasPropostaTolerante(
         itens.map((i) => ({ qMilli: milliDe(i.quantidade), precoCentavos: centavosDe(i.precoUnitario) })),
       ).brutoC;
     } catch (err) {
@@ -504,7 +632,18 @@ export class PropostasService {
       throw new PropostaError("LIMITE_ITENS", `A proposta aceita no maximo ${MAX_LINHAS_PROPOSTA} itens.`, 422);
     }
 
-    // Todo item existe no Athos (D-05): inexistente, inativo ou sem preco e recusado.
+    if (dto.idproduto === undefined || dto.idproduto === null) {
+      return this.adicionarItemAvulso(id, proposta, dto);
+    }
+    if (dto.nome !== undefined || dto.unidade !== undefined || dto.custoUnitario !== undefined) {
+      throw new PropostaError(
+        "VALOR_INVALIDO",
+        "Item do Athos nao aceita nome, unidade ou custo na criacao; edite o item depois.",
+        422,
+      );
+    }
+
+    // Item do Athos: inexistente, inativo ou sem preco e recusado (D-05, ramo com idproduto).
     const produto = await this.athosOrcamento.obterProdutoProposta(dto.idproduto);
     if (!produto) {
       throw new PropostaError("PRODUTO_INEXISTENTE", "Produto nao encontrado ou inativo no Athos.", 422);
@@ -542,8 +681,8 @@ export class PropostasService {
       { quantidade: milliParaTexto(qMilli), precoUnitario: centavosParaTexto(calculo.precoCentavos) },
     ]);
 
-    await this.prisma.$transaction([
-      this.prisma.propostaItem.create({
+    await this.gravarEmRascunho(id, (tx) => [
+      tx.propostaItem.create({
         data: {
           propostaId: id,
           sequencia,
@@ -560,11 +699,148 @@ export class PropostasService {
           custoUnitario: milliParaTexto(custoMilli),
         },
       }),
-      this.prisma.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
+      tx.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
     ]);
 
     return this.obter(id);
   }
+
+  /**
+   * Item AVULSO (Fase 56): sem cadastro no Athos. Nome obrigatorio, unidade padrao UN, custo opcional; entra sem
+   * preco (zero) e o vendedor define por margem sobre o custo ou preco digitado. Nunca chama o Athos.
+   */
+  private async adicionarItemAvulso(id: string, proposta: PropostaComItens, dto: AddItemPropostaDto): Promise<PropostaDetalhe> {
+    const nome = (dto.nome ?? "").trim();
+    if (nome === "") {
+      throw new PropostaError("NOME_OBRIGATORIO", "Informe o nome do item.", 422);
+    }
+    const unidade = (dto.unidade ?? "").trim().toUpperCase() || "UN";
+
+    let qMilli: bigint;
+    let custoMilli: bigint;
+    try {
+      qMilli = paraMilli(dto.quantidade);
+      custoMilli = dto.custoUnitario === undefined || dto.custoUnitario === null ? 0n : paraMilli(dto.custoUnitario);
+      // Valida a faixa da quantidade (0,001 a 10000) pelo calculo tolerante.
+      calcularLinhasPropostaTolerante([{ qMilli, precoCentavos: 0n }]);
+    } catch (err) {
+      return converterErroCalculo(err);
+    }
+
+    const sequencia = proposta.itens.reduce((max, i) => Math.max(max, i.sequencia), 0) + 1;
+    const total = this.totalCentavos([...proposta.itens, { quantidade: milliParaTexto(qMilli), precoUnitario: "0.00" }]);
+
+    await this.gravarEmRascunho(id, (tx) => [
+      tx.propostaItem.create({
+        data: {
+          propostaId: id,
+          sequencia,
+          idproduto: null,
+          nomeAthos: null,
+          nome: nome.slice(0, 200),
+          descricaoCurta: null,
+          unidade,
+          permiteFracionar: true,
+          quantidade: milliParaTexto(qMilli),
+          precoBase: "0.000",
+          precoUnitario: "0.00",
+          totalLinha: "0.00",
+          custoUnitario: milliParaTexto(custoMilli),
+        },
+      }),
+      tx.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
+    ]);
+
+    return this.obter(id);
+  }
+
+  /**
+   * "Colar lista" (Fase 56): cria varios itens AVULSOS de uma vez, na ordem recebida, sem custo e sem preco, em
+   * UMA transacao. Todos os dados sao montados e validados em memoria antes de qualquer escrita: item invalido ou
+   * estouro do limite de itens da proposta responde 422 e nada e gravado (T-56-24). Nunca chama o Athos.
+   */
+  async adicionarItensEmLote(id: string, dto: AddItensLoteDto): Promise<PropostaDetalhe> {
+    const proposta = await this.carregarEditavel(id);
+    const recebidos = dto.itens ?? [];
+    if (recebidos.length === 0) {
+      throw new PropostaError("VALOR_INVALIDO", "Informe ao menos um item na colagem.", 422);
+    }
+    if (proposta.itens.length + recebidos.length > MAX_LINHAS_PROPOSTA) {
+      throw new PropostaError(
+        "LIMITE_ITENS",
+        `A proposta aceita no maximo ${MAX_LINHAS_PROPOSTA} itens: ela ja tem ${proposta.itens.length} e a colagem traz ${recebidos.length}.`,
+        422,
+      );
+    }
+
+    const sequenciaBase = proposta.itens.reduce((max, i) => Math.max(max, i.sequencia), 0);
+    const dados: Prisma.PropostaItemUncheckedCreateInput[] = [];
+    const novosParaTotal: Array<{ quantidade: unknown; precoUnitario: unknown }> = [];
+    recebidos.forEach((item, indice) => {
+      const posicao = indice + 1;
+      const nome = (item.nome ?? "").trim();
+      if (nome === "") {
+        throw new PropostaError("NOME_OBRIGATORIO", `Informe o nome do item na posicao ${posicao} da colagem.`, 422);
+      }
+      const unidade = (item.unidade ?? "").trim().toUpperCase() || "UN";
+      if (unidade.length > 10) {
+        throw new PropostaError("VALOR_INVALIDO", `Unidade longa demais na posicao ${posicao} da colagem (maximo 10 caracteres).`, 422);
+      }
+      let qMilli: bigint;
+      try {
+        qMilli = paraMilli(item.quantidade);
+        // Valida a faixa da quantidade (0,001 a 10000) pelo calculo tolerante.
+        calcularLinhasPropostaTolerante([{ qMilli, precoCentavos: 0n }]);
+      } catch (err) {
+        if (err instanceof CalcPropostaError || err instanceof CalcOrcamentoError) {
+          throw new PropostaError("VALOR_INVALIDO", `Item ${posicao} da colagem: ${err.message}`, 422);
+        }
+        throw err;
+      }
+      dados.push({
+        propostaId: id,
+        sequencia: sequenciaBase + posicao,
+        idproduto: null,
+        nomeAthos: null,
+        nome: nome.slice(0, 200),
+        descricaoCurta: null,
+        unidade,
+        permiteFracionar: true,
+        quantidade: milliParaTexto(qMilli),
+        precoBase: "0.000",
+        precoUnitario: "0.00",
+        totalLinha: "0.00",
+        custoUnitario: "0.000",
+      });
+      novosParaTotal.push({ quantidade: milliParaTexto(qMilli), precoUnitario: "0.00" });
+    });
+
+    const total = this.totalCentavos([...proposta.itens, ...novosParaTotal]);
+
+    await this.gravarEmRascunho(id, (tx) => [
+      ...dados.map((data) => tx.propostaItem.create({ data })),
+      tx.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
+    ]);
+
+    return this.obter(id);
+  }
+
+  /**
+   * Previa da colagem (Fase 56): so interpreta o texto com o parser puro e devolve linhas, validas, invalidas e
+   * ignoradas. NUNCA grava nem consulta nada (nem o banco, nem o Athos); o limite de linhas protege a tela.
+   */
+  analisarLista(dto: AnalisarListaDto): AnaliseLista {
+    const analise = analisarListaProposta(dto.texto ?? "");
+    if (analise.linhas.length > MAX_LINHAS_PROPOSTA) {
+      throw new PropostaError(
+        "LIMITE_ITENS",
+        `A colagem aceita no maximo ${MAX_LINHAS_PROPOSTA} linhas; recebidas ${analise.linhas.length}.`,
+        422,
+      );
+    }
+    return analise;
+  }
+
   /** Item da proposta em RASCUNHO; item de outra proposta (ou inexistente) responde 404. */
   private async carregarItemEditavel(id: string, itemId: string): Promise<{ proposta: PropostaComItens; item: PropostaItem }> {
     const proposta = await this.carregarEditavel(id);
@@ -577,37 +853,54 @@ export class PropostasService {
 
   /**
    * Converte o ajuste do DTO na entrada do calculo e nos valores a gravar. NENHUM limpa o ajuste.
-   * PERCENTUAL: porcentagem sobre o preco base; VALOR: novo preco unitario final em reais (D-02a);
-   * MARGEM: margem % sobre o custo do snapshot (D-31).
+   * VALOR: novo preco unitario final em reais (D-02a); MARGEM: margem % sobre o custo do item (D-31).
+   * PERCENTUAL foi removido (Fase 56): a assinatura ainda o aceita so para nao quebrar a leitura legada, mas
+   * chamar com ele (chamador fora do HTTP) responde 422.
    */
   private resolverAjuste(entrada: { tipo: AjustePreco["tipo"] | "NENHUM"; valor?: number | null }): {
     ajuste: AjustePreco | null;
     tipo: string | null;
     valor: string | null;
   } {
+    if (entrada.tipo === "PERCENTUAL") {
+      throw new PropostaError(
+        "VALOR_INVALIDO",
+        "O ajuste por percentual foi removido; use margem sobre o custo ou preco final.",
+        422,
+      );
+    }
     if (entrada.tipo === "NENHUM") return { ajuste: null, tipo: null, valor: null };
     if (entrada.valor === undefined || entrada.valor === null) {
       throw new PropostaError("VALOR_INVALIDO", "Informe o valor do ajuste.", 422);
     }
     try {
-      let valor: string;
-      if (entrada.tipo === "PERCENTUAL") valor = milliParaTexto(parsePercentualMilli(entrada.valor));
-      else if (entrada.tipo === "MARGEM") valor = milliParaTexto(parseMargemMilli(entrada.valor));
-      else valor = centavosParaTexto(parsePrecoDigitadoCentavos(entrada.valor));
+      const valor =
+        entrada.tipo === "MARGEM"
+          ? milliParaTexto(parseMargemMilli(entrada.valor))
+          : centavosParaTexto(parsePrecoDigitadoCentavos(entrada.valor));
       return { ajuste: { tipo: entrada.tipo, valor }, tipo: entrada.tipo, valor };
     } catch (err) {
       return converterErroCalculo(err);
     }
   }
 
-  /** Recalcula SEMPRE no servidor a partir do snapshot do preco base e do custo (D-09, T-55-20). */
-  private recalcularItem(item: PropostaItem, qMilli: bigint, ajuste: AjustePreco | null) {
+  /**
+   * Recalcula SEMPRE no servidor a partir do snapshot do preco base e do custo (D-09, T-55-20). `custoMilli`
+   * sobrescreve o custo gravado (edicao de custo). Sem ajuste e sem preco base (avulso sem preco) o item segue
+   * sem preco: preco e total zero, sem lancar.
+   */
+  private recalcularItem(item: PropostaItem, qMilli: bigint, ajuste: AjustePreco | null, custoMilli?: bigint) {
     try {
+      const precoBaseMilli = milliDe(item.precoBase);
+      if (!ajuste && precoBaseMilli <= 0n) {
+        const { linhas } = calcularLinhasPropostaTolerante([{ qMilli, precoCentavos: 0n }]);
+        return { precoCentavos: 0n, totalC: linhas[0].totalC, margemMilli: null, abaixoDoCusto: false };
+      }
       return calcularItemProposta({
-        precoBaseMilli: milliDe(item.precoBase),
+        precoBaseMilli,
         ajuste,
         qMilli,
-        custoMilli: milliDe(item.custoUnitario),
+        custoMilli: custoMilli ?? milliDe(item.custoUnitario),
       });
     } catch (err) {
       return converterErroCalculo(err);
@@ -647,15 +940,39 @@ export class PropostasService {
       dados.descricaoCurta = descricao;
     }
 
-    let ajuste: AjustePreco | null = ajusteArmazenado(item);
+    if (dto.unidade !== undefined) {
+      const unidade = textoOpcional(dto.unidade);
+      if (unidade && unidade.length > 10) {
+        throw new PropostaError("VALOR_INVALIDO", "A unidade aceita no maximo 10 caracteres.", 422);
+      }
+      dados.unidade = unidade ? unidade.toUpperCase() : null;
+    }
+
+    let custoMilli = milliDe(item.custoUnitario);
+    if (dto.custoUnitario !== undefined) {
+      try {
+        custoMilli = dto.custoUnitario === null ? 0n : paraMilli(dto.custoUnitario);
+      } catch (err) {
+        return converterErroCalculo(err);
+      }
+      dados.custoUnitario = milliParaTexto(custoMilli);
+    }
+
+    // Item LEGADO com ajuste PERCENTUAL (Fase 55): o percentual saiu, entao o preco gravado e mantido como se fosse
+    // VALOR e so o total da linha acompanha a quantidade. ajusteTipo e ajusteValor ficam como estavam, a menos
+    // que dto.ajuste substitua o ajuste.
+    const legado = item.ajusteTipo === "PERCENTUAL";
+    let ajuste: AjustePreco | null = legado ? null : ajusteArmazenado(item);
     if (dto.ajuste !== undefined) {
       const resolvido = this.resolverAjuste(dto.ajuste);
       ajuste = resolvido.ajuste;
       dados.ajusteTipo = resolvido.tipo;
       dados.ajusteValor = resolvido.valor;
+    } else if (legado) {
+      ajuste = { tipo: "VALOR", valor: centavosParaTexto(centavosDe(item.precoUnitario)) };
     }
 
-    const calculo = this.recalcularItem(item, qMilli, ajuste);
+    const calculo = this.recalcularItem(item, qMilli, ajuste, custoMilli);
     const precoUnitario = centavosParaTexto(calculo.precoCentavos);
     dados.precoUnitario = precoUnitario;
     dados.totalLinha = centavosParaTexto(calculo.totalC);
@@ -664,9 +981,9 @@ export class PropostasService {
       proposta.itens.map((i) => (i.id === item.id ? { quantidade: milliParaTexto(qMilli), precoUnitario } : i)),
     );
 
-    await this.prisma.$transaction([
-      this.prisma.propostaItem.update({ where: { id: item.id }, data: dados }),
-      this.prisma.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
+    await this.gravarEmRascunho(id, (tx) => [
+      tx.propostaItem.update({ where: { id: item.id }, data: dados }),
+      tx.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
     ]);
     return this.obter(id);
   }
@@ -674,60 +991,71 @@ export class PropostasService {
   async removerItem(id: string, itemId: string): Promise<PropostaDetalhe> {
     const { proposta, item } = await this.carregarItemEditavel(id, itemId);
     const restantes = proposta.itens.filter((i) => i.id !== item.id).sort((a, b) => a.sequencia - b.sequencia);
-    const renumeracao = restantes.flatMap((i, idx) =>
-      i.sequencia === idx + 1 ? [] : [this.prisma.propostaItem.update({ where: { id: i.id }, data: { sequencia: idx + 1 } })],
-    );
     const total = this.totalCentavos(restantes);
 
-    await this.prisma.$transaction([
-      this.prisma.propostaItem.delete({ where: { id: item.id } }),
-      ...renumeracao,
-      this.prisma.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
+    await this.gravarEmRascunho(id, (tx) => [
+      tx.propostaItem.delete({ where: { id: item.id } }),
+      ...restantes.flatMap((i, idx) =>
+        i.sequencia === idx + 1 ? [] : [tx.propostaItem.update({ where: { id: i.id }, data: { sequencia: idx + 1 } })],
+      ),
+      tx.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
     ]);
     return this.obter(id);
   }
 
-  /** Aplica a mesma porcentagem ao preco base de cada item, substituindo ajustes individuais; 0 limpa (D-11). */
-  async aplicarPercentualEmTodos(id: string, dto: AplicarPercentualDto): Promise<PropostaDetalhe> {
+  /**
+   * Aplica a mesma margem sobre o CUSTO de cada item com custo (Fase 56, substitui o aplicar percentual da D-11).
+   * Substitui QUALQUER ajuste anterior (VALOR, MARGEM ou PERCENTUAL legado) dos itens com custo; margem 0 nunca
+   * limpa o ajuste (preco = custo com teto no centavo). Item sem custo (zero ou nulo) NAO e tocado e volta em
+   * `pulados`. Tudo em UMA transacao; o servidor recalcula tudo em BigInt (T-56-19, T-56-21).
+   */
+  async aplicarMargemEmTodos(id: string, dto: AplicarMargemDto): Promise<PropostaComPulados> {
     const proposta = await this.carregarEditavel(id);
-    let pctMilli: bigint;
+    let valor: string;
     try {
-      pctMilli = parsePercentualMilli(dto.percentual);
+      valor = milliParaTexto(parseMargemMilli(dto.margem));
     } catch (err) {
       return converterErroCalculo(err);
     }
-    const limpar = pctMilli === 0n;
-    const valor = milliParaTexto(pctMilli);
-    const ajuste: AjustePreco | null = limpar ? null : { tipo: "PERCENTUAL", valor };
+    const ajuste: AjustePreco = { tipo: "MARGEM", valor };
 
-    const atualizados = proposta.itens.map((item) => {
-      const calculo = this.recalcularItem(item, milliDe(item.quantidade), ajuste);
-      return { item, precoUnitario: centavosParaTexto(calculo.precoCentavos), totalLinha: centavosParaTexto(calculo.totalC) };
-    });
-    const total = this.totalCentavos(atualizados.map((a) => ({ quantidade: a.item.quantidade, precoUnitario: a.precoUnitario })));
+    const atualizados: Array<{ item: PropostaItem; precoUnitario: string; totalLinha: string }> = [];
+    const pulados: PropostaComPulados["pulados"] = [];
+    for (const item of [...proposta.itens].sort((a, b) => a.sequencia - b.sequencia)) {
+      const custoMilli = milliDe(item.custoUnitario);
+      if (custoMilli <= 0n) {
+        pulados.push({ id: item.id, sequencia: item.sequencia, nome: item.nome });
+        continue;
+      }
+      const calculo = this.recalcularItem(item, milliDe(item.quantidade), ajuste, custoMilli);
+      atualizados.push({ item, precoUnitario: centavosParaTexto(calculo.precoCentavos), totalLinha: centavosParaTexto(calculo.totalC) });
+    }
 
-    await this.prisma.$transaction([
+    const novos = new Map(atualizados.map((a) => [a.item.id, a.precoUnitario]));
+    const total = this.totalCentavos(
+      proposta.itens.map((i) => ({ quantidade: i.quantidade, precoUnitario: novos.get(i.id) ?? i.precoUnitario })),
+    );
+
+    await this.gravarEmRascunho(id, (tx) => [
       ...atualizados.map((a) =>
-        this.prisma.propostaItem.update({
+        tx.propostaItem.update({
           where: { id: a.item.id },
-          data: {
-            ajusteTipo: limpar ? null : "PERCENTUAL",
-            ajusteValor: limpar ? null : valor,
-            precoUnitario: a.precoUnitario,
-            totalLinha: a.totalLinha,
-          },
+          data: { ajusteTipo: "MARGEM", ajusteValor: valor, precoUnitario: a.precoUnitario, totalLinha: a.totalLinha },
         }),
       ),
-      this.prisma.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
+      tx.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
     ]);
-    return this.obter(id);
+    return { ...(await this.obter(id)), pulados };
   }
 
   // -------------------------------------------------------------------------
   // Lancamento (D-06, D-07): unica acao one-way da fase
   // -------------------------------------------------------------------------
 
-  /** Volta a proposta de LANCANDO para RASCUNHO. So e usada ANTES de qualquer chamada ao Athos. */
+  /**
+   * Volta a proposta de LANCANDO para RASCUNHO. Existe so para `recuperarLancamento` de proposta LANCANDO legada
+   * (Fase 55); o lancamento opcional da Fase 56 usa `liberarReservaAthos`, que nunca toca status nem snapshot.
+   */
   private async reverterReserva(id: string): Promise<void> {
     await this.prisma.proposta.updateMany({
       where: { id, status: "LANCANDO" },
@@ -736,16 +1064,30 @@ export class PropostasService {
   }
 
   /**
-   * Gera a proposta: lanca o orcamento no Athos e emite o PDF oficial a partir de um snapshot de emissao.
+   * Libera a reserva do lancamento opcional (coluna `lancandoAthosEm`). So age sobre reserva presa e sem orcamento
+   * gravado; NUNCA muda o status, o numero nem o pdfSnapshot (a proposta segue ENVIADA, com o PDF emitido).
+   */
+  private async liberarReservaAthos(id: string): Promise<void> {
+    await this.prisma.proposta.updateMany({
+      where: { id, lancandoAthosEm: { not: null }, idorcamentoAthos: null },
+      data: { lancandoAthosEm: null },
+    });
+  }
+
+  /**
+   * Gera a proposta: emissao LOCAL (Fase 56, revisa D-07 e D-17 da Fase 55). Atribui o numero proprio P-NNNN
+   * por sequence do Postgres, muda para ENVIADA e emite o PDF oficial. Nunca chama o Athos e nunca exige a flag
+   * PROPOSTA_ESCRITA_ATIVA; o lancamento no Athos e uma acao opcional e separada.
    *
-   * Ordem (T-55-31, T-55-55): validar; flag de escrita ligada; capturar o snapshot do PDF; reservar por
-   * compare-and-set RASCUNHO -> LANCANDO (snapshot gravado na MESMA atualizacao); so entao chamar o Athos.
-   * Tudo que pode falhar por configuracao ou entrada acontece ANTES da reserva ou reverte a reserva, para
-   * nenhuma proposta ficar presa em LANCANDO por motivo previsivel.
+   * Ordem: carregar; validar sem efeito colateral; capturar o snapshot do PDF (falta de configuracao deixa a
+   * proposta em RASCUNHO e a sequence intacta); conferir o total; emitir em UMA transacao: trava a linha
+   * (`SELECT ... WHERE status = 'RASCUNHO' FOR UPDATE`), UPDATE condicional `WHERE status = 'RASCUNHO'` com
+   * `nextval` mais a gravacao do assinante, do snapshot e do total; por fim o PDF, fora da transacao: falha de
+   * PDF nao desfaz a emissao.
    *
-   * Plano 55-17: erro definitivo do Athos reverte para RASCUNHO; erro ambiguo consulta o Athos pelo ref antes de
-   * decidir (achou: sucesso sem novo INSERT; nao achou: RASCUNHO; consulta falhou: segue LANCANDO e orienta a
-   * recuperar); falha local depois do COMMIT nunca esconde o orcamento; falha de PDF nao relanca.
+   * Por que travar ANTES do UPDATE: no READ COMMITTED o Postgres avalia a lista de colunas do UPDATE (inclusive
+   * `nextval`) antes de esperar o lock da linha; sem a trava previa, a chamada que perde a corrida consumiria um
+   * numero e deixaria um buraco na numeracao (confirmado no IT com Postgres real).
    */
   async gerar(id: string, dto: GerarPropostaDto): Promise<PropostaGerada> {
     // 1. Carregar e conferir o status.
@@ -754,19 +1096,26 @@ export class PropostasService {
       throw new PropostaError("LANCAMENTO_EM_ANDAMENTO", "Esta proposta esta sendo lancada no Athos neste momento.", 409);
     }
     if (proposta.status !== "RASCUNHO") {
-      throw new PropostaError("TRANSICAO_INVALIDA", "Esta proposta ja foi lancada e nao pode ser gerada novamente.", 409);
+      throw new PropostaError("TRANSICAO_INVALIDA", "Esta proposta ja foi gerada e nao pode ser gerada novamente.", 409);
     }
 
-    // 2. Validacoes de negocio (sem efeito colateral).
-    if (proposta.idclienteAthos === null || proposta.idclienteAthos === undefined) {
-      throw new PropostaError(
-        "CLIENTE_OBRIGATORIO",
-        "Associe um cliente do Athos a proposta antes de gerar. Se o cliente ainda nao existe, cadastre-o primeiro no Athos.",
-        422,
-      );
+    // 2. Validacoes de negocio (sem efeito colateral), nesta ordem.
+    const override = proposta.clienteOverride as Record<string, unknown> | null;
+    const razaoDigitada = typeof override?.razaoSocial === "string" ? override.razaoSocial.trim() : "";
+    if ((proposta.idclienteAthos === null || proposta.idclienteAthos === undefined) && razaoDigitada === "") {
+      throw new PropostaError("CLIENTE_OBRIGATORIO", "Informe o cliente da proposta, do Athos ou digitado, antes de gerar.", 422);
     }
     if (proposta.itens.length === 0) {
       throw new PropostaError("SEM_ITENS", "Adicione pelo menos um item antes de gerar a proposta.", 422);
+    }
+    const ordenados = [...proposta.itens].sort((a, b) => a.sequencia - b.sequencia);
+    const semPreco = ordenados.filter((i) => centavosDe(i.precoUnitario) <= 0n).map((i) => i.sequencia);
+    if (semPreco.length > 0) {
+      throw new PropostaError(
+        "PRECO_SEM_VALOR",
+        `Informe o preco dos itens antes de gerar a proposta. Linhas sem preco: ${semPreco.join(", ")}.`,
+        422,
+      );
     }
     const assinanteNome = textoOpcional(dto.assinanteNome);
     if (!assinanteNome) {
@@ -775,66 +1124,169 @@ export class PropostasService {
     const assinanteCargo = textoOpcional(dto.assinanteCargo) ?? null;
     const assinanteCpf = textoOpcional(dto.assinanteCpf) ?? null;
 
-    // 3. Flag de escrita e snapshot do PDF, ambos ANTES de reservar: flag desligada ou PDF sem configuracao
-    //    deixam o status em RASCUNHO e o Athos intocado (D-09, D-18, D-30).
-    this.athosOrcamento.exigirEscritaPropostaAtiva();
+    // 3. Snapshot do PDF ANTES da emissao: PDF sem configuracao deixa RASCUNHO e a sequence intacta (D-09, D-18).
     const snapshot: PdfSnapshotProposta = await this.propostasPdf.capturarSnapshot();
 
-    // 4. Compare-and-set: o snapshot e gravado na mesma atualizacao atomica da reserva. NADA do Athos antes.
+    // 4. O total gravado precisa ser a soma dos itens; divergencia nao grava nada.
+    const recalculado = this.totalCentavos(ordenados);
+    if (recalculado !== centavosDe(proposta.totalValor)) {
+      this.logger.error(
+        `Proposta ${id}: total gravado (${centavosParaTexto(centavosDe(proposta.totalValor))}) difere da soma dos itens (${centavosParaTexto(recalculado)}).`,
+      );
+      throw new PropostaError(
+        "VALOR_INVALIDO",
+        "O total da proposta nao confere com a soma dos itens. Revise os itens e tente novamente.",
+        422,
+      );
+    }
+    const totalFinal = centavosParaTexto(recalculado);
+
+    // 5. Emissao atomica: o numero so e consumido por quem muda RASCUNHO para ENVIADA.
+    const numeroProposta = await this.prisma.$transaction(async (tx) => {
+      const agora = new Date();
+      // Trava a linha so se ainda for RASCUNHO. Quem perde a corrida espera o commit do vencedor, ve o status novo
+      // e sai aqui, sem tocar na sequence.
+      const travadas = await tx.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`SELECT "id" FROM "Proposta" WHERE "id" = ${id} AND "status" = 'RASCUNHO' FOR UPDATE`,
+      );
+      if (travadas.length !== 1) {
+        throw new PropostaError("TRANSICAO_INVALIDA", "O status da proposta mudou durante a operacao. Atualize a pagina e tente novamente.", 409);
+      }
+      // Com a linha travada, confere que nenhuma edicao entrou entre a leitura inicial e a trava: itens, total e
+      // cabecalho validados acima ainda sao os gravados (toda edicao atualiza `atualizadoEm`, WR-04).
+      const atual = await tx.proposta.findUnique({ where: { id }, select: { atualizadoEm: true } });
+      if (!atual || new Date(atual.atualizadoEm).getTime() !== new Date(proposta.atualizadoEm).getTime()) {
+        throw new PropostaError("TRANSICAO_INVALIDA", "A proposta foi alterada durante a geracao. Revise os itens e tente novamente.", 409);
+      }
+      const linhas = await tx.$queryRaw<Array<{ numeroProposta: bigint | number }>>(
+        Prisma.sql`UPDATE "Proposta" SET "status" = 'ENVIADA', "numeroProposta" = nextval('"Proposta_numeroProposta_seq"'), "enviadaEm" = ${agora}, "atualizadoEm" = ${agora} WHERE "id" = ${id} AND "status" = 'RASCUNHO' RETURNING "numeroProposta"`,
+      );
+      if (linhas.length !== 1) {
+        throw new PropostaError("TRANSICAO_INVALIDA", "O status da proposta mudou durante a operacao. Atualize a pagina e tente novamente.", 409);
+      }
+      await tx.proposta.update({
+        where: { id },
+        data: {
+          assinanteNome,
+          assinanteCargo,
+          assinanteCpf,
+          pdfSnapshot: snapshot as unknown as Prisma.InputJsonValue,
+          totalValor: totalFinal,
+        },
+      });
+      // O Postgres devolve bigint para a sequence; JSON nao serializa BigInt.
+      return Number(linhas[0].numeroProposta);
+    });
+
+    // 6. PDF oficial fora da transacao: falha registrada, emissao preservada.
+    const numeroExibicao = formatarNumeroProposta(numeroProposta);
+    let pdfDisponivel = false;
+    let aviso: string | undefined;
+    try {
+      const paraPdf = await this.obterParaPdf(id);
+      const { objectName } = await this.propostasPdf.gerarOficial(paraPdf, snapshot);
+      await this.prisma.proposta.update({ where: { id }, data: { pdfObjectName: objectName, pdfGeradoEm: new Date() } });
+      pdfDisponivel = true;
+    } catch (err) {
+      this.logger.error(`Proposta ${id} (${numeroExibicao}): emitida, mas o PDF oficial falhou: ${err instanceof Error ? err.message : String(err)}`);
+      aviso = `A proposta foi gerada com o numero ${numeroExibicao}, mas o PDF oficial nao pode ser gerado agora. O PDF pode ser baixado novamente mais tarde.`;
+    }
+
+    return {
+      id,
+      status: "ENVIADA",
+      numeroProposta,
+      numeroExibicao,
+      pdfDisponivel,
+      ...(aviso ? { aviso } : {}),
+    };
+  }
+
+  /**
+   * Lancar no Athos (Fase 56, plano 08): acao OPCIONAL e posterior a gerar. Cria o orcamento no Athos de producao a
+   * partir de uma proposta ENVIADA, uma unica vez, sem mudar o PDF emitido, o numero proprio nem o snapshot.
+   *
+   * Ordem: carregar e conferir estado; requisitos (cliente do Athos e todos os itens com produto do Athos, todos
+   * os motivos juntos em 422); flag PROPOSTA_ESCRITA_ATIVA; total gravado igual a soma dos itens; RESERVA por
+   * compare-and-set na coluna `lancandoAthosEm` (nunca no status); entrada exatamente como a Fase 55 montava (D-04);
+   * Athos (erro definitivo libera, ambiguo consulta o ref); finalizacao que grava SO os campos do Athos.
+   * NAO chama `capturarSnapshot` nem `gerarOficial`: o documento entregue ao cliente nao muda.
+   *
+   * Seguranca (T-56-26): a rota e aberta (sem senha) por decisao do usuario; as guardas sao a flag, o `confirmar`
+   * do DTO, so ENVIADA e uma vez so.
+   */
+  async lancarNoAthos(id: string, _dto: LancarNoAthosDto): Promise<PropostaLancadaNoAthos> {
+    // (a) Estado.
+    const proposta = await this.carregar(id);
+    if (proposta.status !== "ENVIADA") {
+      throw new PropostaError("TRANSICAO_INVALIDA", "So uma proposta gerada (Enviada) pode ser lancada no Athos.", 409);
+    }
+    if (proposta.idorcamentoAthos !== null && proposta.idorcamentoAthos !== undefined) {
+      throw new PropostaError("JA_LANCADA_NO_ATHOS", `Esta proposta ja foi lancada no Athos (orcamento ${proposta.idorcamentoAthos}).`, 409);
+    }
+    if (proposta.lancandoAthosEm !== null && proposta.lancandoAthosEm !== undefined) {
+      throw new PropostaError("LANCAMENTO_EM_ANDAMENTO", "Esta proposta esta sendo lancada no Athos neste momento.", 409);
+    }
+
+    // (b) Requisitos, todos juntos.
+    const motivos = motivosRequisitosLancamento(proposta);
+    if (motivos.length > 0) {
+      throw new PropostaError("LANCAR_INDISPONIVEL", motivos.join(" "), 422);
+    }
+
+    // (c) Flag de escrita (D-30): ESCRITA_DESABILITADA 503 sobe como esta, sem reservar.
+    this.athosOrcamento.exigirEscritaPropostaAtiva();
+
+    // (d) O total gravado precisa ser a soma dos itens; divergencia nao reserva nada.
+    const ordenados = [...proposta.itens].sort((a, b) => a.sequencia - b.sequencia);
+    const recalculado = this.totalCentavos(ordenados);
+    if (recalculado !== centavosDe(proposta.totalValor)) {
+      this.logger.error(
+        `Proposta ${id}: total gravado (${centavosParaTexto(centavosDe(proposta.totalValor))}) difere da soma dos itens (${centavosParaTexto(recalculado)}).`,
+      );
+      throw new PropostaError(
+        "VALOR_INVALIDO",
+        "O total da proposta nao confere com a soma dos itens. Nada foi lancado no Athos; revise a proposta.",
+        422,
+      );
+    }
+
+    // (e) Reserva por compare-and-set na coluna: nunca muda o status nem toca o snapshot.
     const reserva = await this.prisma.proposta.updateMany({
-      where: { id, status: "RASCUNHO" },
-      data: {
-        status: "LANCANDO",
-        lancandoEm: new Date(),
-        assinanteNome,
-        assinanteCargo,
-        assinanteCpf,
-        pdfSnapshot: snapshot as unknown as Prisma.InputJsonValue,
-      },
+      where: { id, status: "ENVIADA", idorcamentoAthos: null, lancandoAthosEm: null },
+      data: { lancandoAthosEm: new Date() },
     });
     if (reserva.count !== 1) {
       throw new PropostaError("LANCAMENTO_EM_ANDAMENTO", "Esta proposta esta sendo lancada no Athos neste momento.", 409);
     }
 
-    // 5. Entrada do Athos: SOMENTE idproduto, quantidade, preco final e custo do snapshot (D-04, D-09).
-    //    Qualquer falha aqui acontece antes da chamada e reverte a reserva.
+    // (f) Entrada do Athos: SOMENTE idproduto, quantidade, preco final e custo (D-04). Falha aqui libera a reserva.
     let entrada: {
       idcliente: number;
       ref: string;
       itens: Array<{ idproduto: number; quantidade: string; precoUnitario: string; custoUnitario: string }>;
     };
-    let totalFinal: string;
     try {
-      const ordenados = [...proposta.itens].sort((a, b) => a.sequencia - b.sequencia);
       entrada = {
-        idcliente: proposta.idclienteAthos,
+        idcliente: proposta.idclienteAthos as number,
         ref: refDoOrcamento(id),
-        itens: ordenados.map((i) => ({
-          idproduto: i.idproduto,
-          quantidade: milliParaTexto(milliDe(i.quantidade)),
-          precoUnitario: centavosParaTexto(centavosDe(i.precoUnitario)),
-          custoUnitario: milliParaTexto(milliDe(i.custoUnitario)),
-        })),
+        itens: ordenados.map((i) => {
+          if (i.idproduto === null || i.idproduto === undefined) throw new Error(`Item ${i.sequencia} sem produto do Athos.`);
+          return {
+            idproduto: i.idproduto,
+            quantidade: milliParaTexto(milliDe(i.quantidade)),
+            precoUnitario: centavosParaTexto(centavosDe(i.precoUnitario)),
+            custoUnitario: milliParaTexto(milliDe(i.custoUnitario)),
+          };
+        }),
       };
-      const recalculado = this.totalCentavos(ordenados);
-      if (recalculado !== centavosDe(proposta.totalValor)) {
-        throw new Error(
-          `Total gravado (${centavosParaTexto(centavosDe(proposta.totalValor))}) difere da soma dos itens (${centavosParaTexto(recalculado)}).`,
-        );
-      }
-      totalFinal = centavosParaTexto(recalculado);
     } catch (err) {
-      await this.reverterReserva(id);
-      if (err instanceof PropostaError) throw err;
+      await this.liberarReservaAthos(id);
       this.logger.error(`Proposta ${id}: preparacao do lancamento falhou antes do Athos: ${err instanceof Error ? err.message : String(err)}`);
-      throw new PropostaError(
-        "VALOR_INVALIDO",
-        "O total da proposta nao confere com a soma dos itens. Nada foi lancado no Athos; revise os itens e tente novamente.",
-        422,
-      );
+      throw new PropostaError("VALOR_INVALIDO", "Nao foi possivel montar os itens para o Athos. Nada foi lancado; revise os itens da proposta.", 422);
     }
 
-    // 6. Athos. Erro definitivo reverte; erro ambiguo consulta o Athos pelo marcador ref (Pitfall 10).
+    // (g) Athos. Erro definitivo libera; erro ambiguo consulta o ref antes de decidir (Pitfall 10).
     let lancado: OrcamentoLancado;
     try {
       lancado = await this.athosOrcamento.criarOrcamentoProposta(entrada);
@@ -842,18 +1294,19 @@ export class PropostasService {
       lancado = await this.resolverErroDoAthos(id, entrada.ref, err);
     }
 
-    // 7. Finalizacao compartilhada com recuperarLancamento: ENVIADA e PDF oficial a partir do MESMO snapshot.
-    return this.finalizarLancamento(id, entrada.ref, lancado, snapshot, totalFinal);
+    // (h) Finalizacao: so os campos do Athos; (i) sem PDF novo.
+    return this.finalizarLancamentoNoAthos(id, entrada.ref, lancado, !!proposta.pdfObjectName);
   }
 
   /**
-   * Classifica o erro do Athos. Definitivo: reverte para RASCUNHO e repassa. Ambiguo: procura o orcamento pelo
-   * ref; achando, devolve-o (a proposta termina como sucesso, sem novo INSERT); nao achando, reverte e repassa
-   * o erro original; se a propria consulta falhar, a proposta fica LANCANDO e o usuario e orientado a recuperar.
+   * Classifica o erro do Athos no lancamento opcional. Definitivo: libera a reserva e repassa. Ambiguo: procura o
+   * orcamento pelo ref; achando, devolve-o (o lancamento termina como sucesso, sem novo INSERT); nao achando,
+   * libera a reserva e repassa o erro original; se a propria consulta falhar, a reserva fica presa e o usuario e
+   * orientado a recuperar. Em nenhum caso a proposta deixa de ser ENVIADA nem perde o pdfSnapshot.
    */
   private async resolverErroDoAthos(id: string, ref: string, err: unknown): Promise<OrcamentoLancado> {
     if (err instanceof OrcamentoAthosError && CODIGOS_ATHOS_DEFINITIVOS.has(err.codigo)) {
-      await this.reverterReserva(id);
+      await this.liberarReservaAthos(id);
       throw err;
     }
 
@@ -864,19 +1317,71 @@ export class PropostasService {
       this.logger.error(
         `Proposta ${id} (ref ${ref}): resposta ambigua do Athos e a consulta por ref tambem falhou (${
           consultaErr instanceof Error ? consultaErr.message : String(consultaErr)
-        }). Mantida em LANCANDO.`,
+        }). Reserva do lancamento mantida.`,
       );
       throw new PropostaError(
         "LANCAMENTO_EM_ANDAMENTO",
-        "Nao foi possivel confirmar se o orcamento foi gravado no Athos. A proposta ficou em lancamento: aguarde alguns minutos e use a recuperacao para conferir pelo marcador da proposta, sem lancar de novo.",
+        "Nao foi possivel confirmar se o orcamento foi gravado no Athos. A proposta continua gerada, mas a reserva do lancamento ficou presa: aguarde alguns minutos e use a recuperacao para conferir pelo marcador da proposta, sem lancar de novo.",
         409,
       );
     }
     if (!achado) {
-      await this.reverterReserva(id);
+      await this.liberarReservaAthos(id);
       throw err;
     }
     return achado;
+  }
+
+  /**
+   * Finaliza o lancamento opcional ja confirmado no Athos (COMMIT feito): grava SOMENTE o numero do orcamento, a
+   * senha do balcao, a data e a hora do Athos e libera a reserva, por updateMany condicionado a reserva presa. NUNCA
+   * altera numeroProposta, enviadaEm, totalValor, pdfSnapshot, pdfObjectName, pdfGeradoEm nem status, e nao gera PDF:
+   * o documento emitido continua o mesmo. Se a gravacao local falhar (ou nao atualizar a linha), a reserva
+   * permanece, o numero e o ref vao ao log e o erro orienta a recuperar (nunca esconde o orcamento fantasma).
+   * Compartilhado por `lancarNoAthos` e `recuperarLancamento`.
+   */
+  private async finalizarLancamentoNoAthos(
+    id: string,
+    ref: string,
+    lancado: OrcamentoLancado,
+    pdfDisponivel: boolean,
+  ): Promise<PropostaLancadaNoAthos> {
+    let atualizadas: number;
+    try {
+      atualizadas = (
+        await this.prisma.proposta.updateMany({
+          where: { id, status: "ENVIADA", lancandoAthosEm: { not: null }, idorcamentoAthos: null },
+          data: {
+            idorcamentoAthos: lancado.idorcamento,
+            senhaBalcao: lancado.senhabalcao,
+            athosData: lancado.data,
+            athosHora: lancado.hora,
+            lancandoAthosEm: null,
+          },
+        })
+      ).count;
+    } catch (err) {
+      this.logger.error(
+        `Proposta ${id}: orcamento ${lancado.idorcamento} (ref ${ref}) gravado no Athos, mas a finalizacao local falhou: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      throw this.erroFinalizacaoLocal(lancado.idorcamento, "reserva");
+    }
+    if (atualizadas !== 1) {
+      this.logger.error(
+        `Proposta ${id}: orcamento ${lancado.idorcamento} (ref ${ref}) gravado no Athos, mas a finalizacao nao atualizou a proposta (estado inesperado).`,
+      );
+      throw this.erroFinalizacaoLocal(lancado.idorcamento, "reserva");
+    }
+
+    return {
+      id,
+      status: "ENVIADA",
+      idorcamentoAthos: lancado.idorcamento,
+      senhaBalcao: lancado.senhabalcao,
+      pdfDisponivel,
+    };
   }
 
   /**
@@ -891,7 +1396,7 @@ export class PropostasService {
     lancado: OrcamentoLancado,
     snapshot: PdfSnapshotProposta | null,
     totalFinal?: string,
-  ): Promise<PropostaGerada> {
+  ): Promise<PropostaLancadaNoAthos> {
     const dados: Prisma.PropostaUncheckedUpdateManyInput = {
       status: "ENVIADA",
       idorcamentoAthos: lancado.idorcamento,
@@ -947,7 +1452,18 @@ export class PropostasService {
     };
   }
 
-  private erroFinalizacaoLocal(idorcamento: number): PropostaError {
+  /**
+   * Erro de finalizacao local depois do COMMIT no Athos. `legado`: proposta LANCANDO da Fase 55. `reserva`: lancamento
+   * opcional da Fase 56 (a proposta continua ENVIADA e com PDF; so a reserva do Athos ficou presa).
+   */
+  private erroFinalizacaoLocal(idorcamento: number, contexto: "legado" | "reserva" = "legado"): PropostaError {
+    if (contexto === "reserva") {
+      return new PropostaError(
+        "LANCAMENTO_EM_ANDAMENTO",
+        `O orcamento ${idorcamento} foi gravado no Athos, mas nao foi possivel concluir o lancamento aqui. A proposta continua gerada e com o PDF emitido; so a reserva do lancamento ficou presa: aguarde 2 minutos e use a recuperacao para finalizar sem lancar de novo.`,
+        409,
+      );
+    }
     return new PropostaError(
       "LANCAMENTO_EM_ANDAMENTO",
       `O orcamento ${idorcamento} foi gravado no Athos, mas nao foi possivel concluir a proposta aqui. Ela ficou em lancamento: aguarde 2 minutos e use a recuperacao para finalizar sem lancar de novo.`,
@@ -956,16 +1472,28 @@ export class PropostasService {
   }
 
   /**
-   * Recupera uma proposta presa em LANCANDO (D-07, T-55-62): so apos 120 s, procura o orcamento pelo marcador
-   * ref derivado do id da proposta. Achando, finaliza como ENVIADA com o pdfSnapshot JA gravado (nunca
-   * recaptura); nao achando, devolve a RASCUNHO. NUNCA chama criarOrcamentoProposta.
+   * Recupera um lancamento preso (D-07, T-55-62). Dois casos, ambos so apos 120 s e ambos pelo marcador ref derivado
+   * do id da proposta; NUNCA chamam criarOrcamentoProposta:
+   *  - proposta LANCANDO legada (Fase 55, reserva por status): achando, finaliza como ENVIADA com o pdfSnapshot JA
+   *    gravado (nunca recaptura); nao achando, devolve a RASCUNHO.
+   *  - proposta ENVIADA com `lancandoAthosEm` preenchido e sem `idorcamentoAthos` (lancamento opcional da Fase 56):
+   *    achando, finaliza gravando so os dados do Athos; nao achando, libera a reserva (`liberada: true`). A proposta
+   *    nunca deixa de ser ENVIADA nem muda o PDF ou o numero.
+   * Qualquer outro estado responde 409 TRANSICAO_INVALIDA.
    */
   async recuperarLancamento(id: string): Promise<PropostaRecuperada> {
     const proposta = await this.carregar(id);
-    if (proposta.status !== "LANCANDO") {
+    const reservaOpcionalPresa =
+      proposta.status === "ENVIADA" &&
+      proposta.lancandoAthosEm !== null &&
+      proposta.lancandoAthosEm !== undefined &&
+      (proposta.idorcamentoAthos === null || proposta.idorcamentoAthos === undefined);
+
+    if (proposta.status !== "LANCANDO" && !reservaOpcionalPresa) {
       throw new PropostaError("TRANSICAO_INVALIDA", "Somente uma proposta em lancamento pode ser recuperada.", 409);
     }
-    const desde = proposta.lancandoEm ? new Date(proposta.lancandoEm).getTime() : 0;
+    const inicio = reservaOpcionalPresa ? proposta.lancandoAthosEm : proposta.lancandoEm;
+    const desde = inicio ? new Date(inicio).getTime() : 0;
     if (Date.now() - desde < RECUPERACAO_APOS_MS) {
       throw new PropostaError(
         "LANCAMENTO_EM_ANDAMENTO",
@@ -976,6 +1504,20 @@ export class PropostasService {
 
     const ref = refDoOrcamento(id);
     const achado = await this.athosOrcamento.buscarOrcamentoPorRefProposta(ref);
+
+    if (reservaOpcionalPresa) {
+      if (!achado) {
+        await this.liberarReservaAthos(id);
+        return {
+          id,
+          status: "ENVIADA",
+          liberada: true,
+          mensagem: "Nenhum orcamento desta proposta foi encontrado no Athos. A reserva foi liberada e voce pode lancar de novo.",
+        };
+      }
+      return this.finalizarLancamentoNoAthos(id, ref, achado, !!proposta.pdfObjectName);
+    }
+
     if (!achado) {
       await this.reverterReserva(id);
       return {
@@ -1064,12 +1606,25 @@ export class PropostasService {
       );
     }
 
+    // Lancamento no Athos em andamento (reserva presa ou ativa): fechar/cancelar agora deixaria o orcamento criado no
+    // Athos sem vinculo (a finalizacao exige ENVIADA e a recuperacao recusa outros status). Aguarda o fim ou a recuperacao.
+    const msgLancando =
+      "Ha um lancamento no Athos em andamento para esta proposta. Aguarde terminar (ou use a recuperacao do lancamento) antes de fechar ou cancelar.";
+    if (proposta.lancandoAthosEm !== null && proposta.lancandoAthosEm !== undefined) {
+      throw new PropostaError("LANCAMENTO_EM_ANDAMENTO", msgLancando, 409);
+    }
+
     const agora = new Date();
+    // A condicao `lancandoAthosEm: null` torna a checagem atomica com a reserva do lancamento.
     const resultado = await this.prisma.proposta.updateMany({
-      where: { id, status: proposta.status },
+      where: { id, status: proposta.status, lancandoAthosEm: null },
       data: status === "FECHADA" ? { status, fechadaEm: agora } : { status, canceladaEm: agora },
     });
     if (resultado.count !== 1) {
+      const atual = await this.carregar(id);
+      if (atual.lancandoAthosEm !== null && atual.lancandoAthosEm !== undefined) {
+        throw new PropostaError("LANCAMENTO_EM_ANDAMENTO", msgLancando, 409);
+      }
       throw new PropostaError("TRANSICAO_INVALIDA", "O status da proposta mudou durante a operacao. Atualize a pagina e tente novamente.", 409);
     }
 
@@ -1088,7 +1643,12 @@ export class PropostasService {
     await this.carregarEditavel(id);
     const dados = await this.montarDadosCabecalho(dto ?? {});
     if (Object.keys(dados).length > 0) {
-      await this.prisma.proposta.update({ where: { id }, data: dados });
+      // Condicionado ao status: edicao que perde a corrida para o `gerar` nao grava (WR-04).
+      const resultado = await this.prisma.proposta.updateMany({
+        where: { id, status: "RASCUNHO" },
+        data: dados as Prisma.PropostaUncheckedUpdateManyInput,
+      });
+      if (resultado.count !== 1) throw this.erroNaoEditavel();
     }
     return this.obter(id);
   }
@@ -1101,14 +1661,20 @@ export class PropostasService {
     if (query.status) where.status = query.status;
     const q = query.q?.trim();
     if (q) {
-      if (/^\d+$/.test(q) && Number(q) <= INT4_MAX) {
-        where.idorcamentoAthos = Number(q);
+      const numeroProprio = parseNumeroProposta(q);
+      if (numeroProprio !== null) {
+        // "P-0001": so o numero proprio (nunca o numero do Athos, que e outra numeracao).
+        where.numeroProposta = numeroProprio;
+      } else if (/^\d+$/.test(q) && Number(q) <= INT4_MAX) {
+        // Digitos puros: o numero proprio OU o numero do orcamento do Athos (propostas legadas).
+        where.OR = [{ numeroProposta: Number(q) }, { idorcamentoAthos: Number(q) }];
       } else {
         // O filtro JSON do Prisma 5 (string_contains) nao tem `mode: "insensitive"`; a busca sem diferenciar
         // maiusculas usa ILIKE parametrizado (coringas de q escapados) e filtra a listagem pelos ids achados.
+        // Casa o cliente digitado (clienteOverride) e o do Athos (clienteSnapshot).
         const padrao = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
         const achadas = await this.prisma.$queryRaw<Array<{ id: string }>>(
-          Prisma.sql`SELECT "id" FROM "Proposta" WHERE "clienteSnapshot"->>'razaoSocial' ILIKE ${padrao} OR "clienteSnapshot"->>'nomeFantasia' ILIKE ${padrao}`,
+          Prisma.sql`SELECT "id" FROM "Proposta" WHERE "clienteOverride"->>'razaoSocial' ILIKE ${padrao} OR "clienteSnapshot"->>'razaoSocial' ILIKE ${padrao} OR "clienteSnapshot"->>'nomeFantasia' ILIKE ${padrao}`,
         );
         where.id = { in: achadas.map((a) => a.id) };
       }
@@ -1128,7 +1694,9 @@ export class PropostasService {
     return {
       itens: linhas.map((p) => {
         const snapshot = (p.clienteSnapshot as Record<string, unknown> | null) ?? null;
-        const nome = snapshot?.razaoSocial ?? snapshot?.nomeFantasia;
+        const override = (p.clienteOverride as Record<string, unknown> | null) ?? null;
+        const nomeDigitado = typeof override?.razaoSocial === "string" ? override.razaoSocial.trim() : "";
+        const nome = nomeDigitado !== "" ? nomeDigitado : (snapshot?.razaoSocial ?? snapshot?.nomeFantasia);
         return {
           id: p.id,
           status: p.status,
@@ -1138,6 +1706,8 @@ export class PropostasService {
           total: centavosParaTexto(centavosDe(p.totalValor)),
           quantidadeItens: p._count.itens,
           idorcamentoAthos: p.idorcamentoAthos ?? null,
+          numeroProposta: p.numeroProposta ?? null,
+          numeroExibicao: numeroExibicaoProposta(p),
           senhaBalcao: p.senhaBalcao ?? null,
           pdfDisponivel: !!p.pdfObjectName,
           criadoEm: p.criadoEm,

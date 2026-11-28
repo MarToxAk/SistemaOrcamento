@@ -48,8 +48,8 @@ Detalhes completos de cada milestone arquivados em `.planning/milestones/v{X.Y}-
 - [x] **Phase 53: Lançamento automático da venda no caixa do Athos com desconto do cupom** *(fechada pelo usuario em 2026-11-28)*
 - [x] **Phase 54: Pagamento PIX efetivo, comprovante EFI e NFS-e no orcamento** *(fechada pelo usuario em 2026-11-28)*
 - [ ] **Phase 55: Proposta comercial atacado e revenda para orgaos publicos**
-- [ ] **Phase 56: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1**
-- [ ] **Phase 57: Melhorias da proposta: margem em todos, importar orcamento do Athos e acesso sem senha**
+- [ ] **Phase 56: Proposta dinamica sem Athos: itens avulsos, colar lista, margem em todos e acesso sem senha**
+- [ ] **Phase 57: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1**
 - [ ] **Phase 58: Padronizacao visual de todas as paginas do frontend**
 
 ### Phase Details
@@ -426,17 +426,79 @@ Plans:
 **Wave 10** *(blocked on Wave 9 completion)*
 - [ ] 55-12-PLAN.md — checkpoints humanos: decisao one-way de ligar PROPOSTA_ESCRITA_ATIVA e conferencia do primeiro lancamento no Balcao (Wave 10)
 
-### Phase 56: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1
+### Phase 56: Proposta dinamica sem Athos: itens avulsos, colar lista, margem em todos e acesso sem senha
+
+**Goal:** A proposta comercial (Fase 55) passa a ser montada toda no sistema, sem depender do Athos (pedido do usuario em
+2026-11-28, com exemplos de pedido da Secretaria de Educacao):
+1. Itens avulsos (nome, unidade, quantidade, custo; preco pela margem ou digitado) e busca no Athos como atalho editavel.
+2. "Colar lista" cria varios itens de uma vez (um por linha, com quantidade).
+3. "Gerar proposta" emite o PDF com numeracao propria (P-0001) sem tocar o Athos; "Lancar no Athos" vira botao opcional
+   posterior (so com todos os itens e o cliente do Athos). Cliente pode ser do Athos ou digitado.
+4. Tirar o "Ajuste %" e trocar por "Aplicar margem em todos os itens" - pendencia 2026-11-28-proposta-tirar-ajuste-percentual.
+5. Propostas sem senha como /orcamento e /status, abrindo pelo Chatwoot com sugestao do cliente; Configuracoes segue com
+   senha - pendencia 2026-11-28-senha-de-propostas-para-funcionario.
+Fora: importar orcamento do Athos (volta para pendencias).
+**Depende de:** PR #87 (ajuste MARGEM) mergeado na main.
+**Requirements**: P56-D1, P56-D2, P56-D3, P56-D4, P56-D5, P56-L1, P56-L2, P56-G1, P56-G2, P56-G3, P56-G4, P56-G5, P56-M1, P56-M2, P56-M3, P56-M4, P56-M5, P56-A1, P56-A2, P56-A3, P56-A4
+**Depends on:** Phase 55
+**Plans:** 14/14 plans executed
+
+Plans:
+**Wave 1**
+- [x] 56-01-PLAN.md — Tracer backend + gate de schema: migration aditiva (numeroProposta, sequence, lancandoAthosEm, idproduto/nomeAthos opcionais), gerar local sem Athos com P-0001, validacao BLOCKING em Postgres descartavel (Wave 1)
+- [x] 56-02-PLAN.md — Proxy por rota: aberto so com chave interna, config e templates/preview admin, allowlist com aplicar-margem, lancar-no-athos, itens/lote e lista/analisar (Wave 1)
+- [x] 56-03-PLAN.md — Parser puro de "Colar lista" (ponto e virgula, TAB 3 e 4 colunas, numero no inicio ou fim, cabecalho ignorado, ambiguo marcado) (Wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [x] 56-14-PLAN.md — Migrar os testes legados do gerar (HTTP, lancamento legado, ciclo) e cobrir o util de numero; suite completa volta a ficar verde (Wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [x] 56-04-PLAN.md — PDF oficial com numero proprio, data e hora de Brasilia de enviadaEm, caminho propostas/P-NNNN, codigo em branco do avulso, previa sem preco (Wave 3)
+- [x] 56-05-PLAN.md — Backend aberto com chave interna (AdminOnly so em config e templates/preview), senhaBalcao oculta sem admin, lista e busca por P-0001, numero do Athos e cliente digitado (Wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [x] 56-06-PLAN.md — Itens dinamicos no backend: item avulso, custo editavel, ajuste so por margem ou preco, aplicar margem em todos (rota aplicar-margem) (Wave 4)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [x] 56-07-PLAN.md — Colar lista no backend: lista/analisar (previa sem gravar) e itens/lote em transacao unica com limites de 200 (Wave 5)
+- [x] 56-09-PLAN.md — Tela de itens: item avulso, custo e unidade editaveis, sem PERCENTUAL, aplicar margem em todos com itens pulados (Wave 5)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [x] 56-08-PLAN.md — Lancar no Athos opcional: reserva por lancandoAthosEm, PDF inalterado, erros ambiguos e recuperacao, disponibilidade no detalhe; risco da rota aberta registrado (Wave 6)
+- [x] 56-10-PLAN.md — Tela "Colar lista": previa do backend, corrigir ou remover linhas marcadas, confirmar (Wave 6)
+- [x] 56-12-PLAN.md — Cliente digitado e sugestao do cliente do Chatwoot com confirmacao de um clique (Wave 6)
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [x] 56-11-PLAN.md — Acoes da proposta: gerar sem Athos, Lancar no Athos opcional com ciencia e motivos, recuperar (Wave 7)
+
+**Wave 8** *(blocked on Wave 7 completion)*
+- [x] 56-13-PLAN.md — Paginas sem senha, lista com numero proprio, gate de builds e suites, verificacoes manuais (Wave 8)
+
+### Phase 57: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1
 
 **Goal:** Assinar digitalmente (padrao PAdES, ICP-Brasil) o PDF OFICIAL da proposta comercial da Fase 55 com o certificado A1 ja configurado no servidor (o mesmo da NFS-e Nacional), para o orgao publico validar em validar.iti.gov.br ou no leitor de PDF. Escolha do usuario em 2026-11-28 (opcao 2: so a assinatura digital da empresa, sem imagem de assinatura).
 
 **Pontos a decidir na discussao:** confirmar se o A1 do servidor e o e-CNPJ da Bom Custo; assinatura visivel ou so no arquivo; carimbo de tempo (TSA) ou nao; o que acontece com propostas ja emitidas (PDF guardado sem assinatura) e com a previa (nunca assinada); falha na assinatura nao pode relancar no Athos.
 **Requirements**: TBD
-**Depends on:** Phase 55
+**Depends on:** Phase 56
 **Plans:** 0 plans
 
 Plans:
-- [ ] TBD (run /gsd-plan-phase 56 to break down)
+- [ ] TBD (run /gsd-plan-phase 57 to break down)
+
+### Phase 58: Padronizacao visual de todas as paginas do frontend
+
+**Goal:** Todas as paginas do frontend com a mesma aparencia das paginas novas de Propostas e de Contas a receber
+(AdminShell, pa-card, tipografia e componentes da skill bom-custo-design), sem mudar comportamento. Separada da
+Fase 56 por decisao do usuario em 2026-11-28. Auditar cada rota de apps/frontend/src/app e alinhar as que fogem do
+padrao (ex.: /orcamento, /orcamento/novo, /orcamento/[id], /status, /cupons, Configuracoes, pesquisa publica).
+Usar a skill ui-ux-pro-max no planejamento: /gsd-discuss-phase 58 -> /gsd-ui-phase 58 (UI-SPEC) -> /gsd-plan-phase 58.
+**Requirements**: TBD
+**Depends on:** Phase 57
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 58 to break down)
 
 ### Phase 57: Melhorias da proposta: margem em todos, importar orcamento do Athos e acesso sem senha
 

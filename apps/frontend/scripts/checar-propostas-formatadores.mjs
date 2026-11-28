@@ -91,20 +91,26 @@ for (const [entrada, esperado] of [
   caso(`temCusto ${JSON.stringify(entrada)} = ${esperado}`, () => assert.equal(f.temCusto(entrada), esperado));
 }
 
-// tiposDeAjuste (D-31): MARGEM so com custo, ordem fixa
+// tiposDeAjuste (D-31): MARGEM so com custo, ordem fixa; PERCENTUAL nunca e oferecido (Fase 56)
 caso("tiposDeAjuste com custo inclui MARGEM por ultimo, em ordem fixa", () => {
-  assert.deepEqual(f.tiposDeAjuste("15.600"), ["NENHUM", "PERCENTUAL", "VALOR", "MARGEM"]);
+  assert.deepEqual(f.tiposDeAjuste("15.600"), ["NENHUM", "VALOR", "MARGEM"]);
 });
 caso("tiposDeAjuste sem custo nao oferece MARGEM", () => {
   for (const custo of [null, undefined, "", "0", "0.000", "-1.000", "x"]) {
-    assert.deepEqual(f.tiposDeAjuste(custo), ["NENHUM", "PERCENTUAL", "VALOR"]);
+    assert.deepEqual(f.tiposDeAjuste(custo), ["NENHUM", "VALOR"]);
   }
 });
 
-// rotuloAjuste: os mesmos rotulos do seletor
+caso("tiposDeAjuste nunca oferece PERCENTUAL", () => {
+  for (const custo of ["15.600", null, undefined, "", "0.000"]) {
+    assert.equal(f.tiposDeAjuste(custo).includes("PERCENTUAL"), false);
+  }
+});
+
+// rotuloAjuste: os mesmos rotulos do seletor, mais o rotulo somente leitura do legado
 caso("rotuloAjuste devolve os rotulos do seletor", () => {
   assert.equal(f.rotuloAjuste("NENHUM"), "Nenhum");
-  assert.equal(f.rotuloAjuste("PERCENTUAL"), "Percentual %");
+  assert.equal(f.rotuloAjuste("PERCENTUAL"), "Percentual % (legado)");
   assert.equal(f.rotuloAjuste("VALOR"), "Preço final R$");
   assert.equal(f.rotuloAjuste("MARGEM"), "Margem %");
 });
@@ -176,9 +182,85 @@ caso("linhaEstado nao recalcula: preco menor que custo com flag falsa nao destac
   const item = { abaixoDoCusto: false, precoUnitario: "1.00", custoUnitario: "2.00", margemPercentual: "-100.000" };
   assert.deepEqual(f.linhaEstado(item), { classe: "", alerta: null });
 });
+caso("linhaEstado semPreco destaca como aviso", () => {
+  assert.deepEqual(f.linhaEstado({ semPreco: true }), {
+    classe: "table-warning",
+    alerta: "Sem preço: informe o preço final ou aplique a margem",
+  });
+  assert.deepEqual(f.linhaEstado({ semPreco: true, abaixoDoCusto: false }), {
+    classe: "table-warning",
+    alerta: "Sem preço: informe o preço final ou aplique a margem",
+  });
+});
+caso("linhaEstado abaixoDoCusto tem prioridade sobre semPreco", () => {
+  assert.deepEqual(f.linhaEstado({ abaixoDoCusto: true, semPreco: true }), {
+    classe: "table-danger",
+    alerta: "Preço abaixo do custo",
+  });
+});
+caso("linhaEstado sem as duas flags nao destaca", () => {
+  assert.deepEqual(f.linhaEstado({ abaixoDoCusto: false, semPreco: false }), { classe: "", alerta: null });
+  assert.deepEqual(f.linhaEstado({ semPreco: null }), { classe: "", alerta: null });
+});
 caso("linhaEstado nunca devolve indicador de bloqueio", () => {
   const r = f.linhaEstado({ abaixoDoCusto: true });
   assert.deepEqual(Object.keys(r).sort(), ["alerta", "classe"]);
+});
+
+// ehItemAvulso e codigoItem (Fase 56)
+caso("ehItemAvulso: flag verdadeira ou idproduto nulo", () => {
+  assert.equal(f.ehItemAvulso({ avulso: true, idproduto: null }), true);
+  assert.equal(f.ehItemAvulso({ idproduto: null }), true);
+  assert.equal(f.ehItemAvulso({ avulso: true, idproduto: 7 }), true);
+});
+caso("ehItemAvulso: item do Athos nao e avulso", () => {
+  assert.equal(f.ehItemAvulso({ avulso: false, idproduto: 7 }), false);
+  assert.equal(f.ehItemAvulso({ idproduto: 7 }), false);
+  assert.equal(f.ehItemAvulso({ avulso: null, idproduto: 0 }), false);
+});
+caso("codigoItem: avulso mostra o travessao e item do Athos mostra o codigo", () => {
+  assert.equal(f.codigoItem({ idproduto: null }), "—");
+  assert.equal(f.codigoItem({ avulso: true, idproduto: null }), "—");
+  assert.equal(f.codigoItem({ avulso: true, idproduto: 9 }), "—");
+  assert.equal(f.codigoItem({ avulso: false, idproduto: 1234 }), "1234");
+  assert.equal(f.codigoItem({ idproduto: 5 }), "5");
+});
+
+// resumoPulados: aviso dos itens sem custo que "Aplicar margem em todos" nao tocou
+caso("resumoPulados lista vazia ou invalida = texto vazio", () => {
+  assert.equal(f.resumoPulados([]), "");
+  assert.equal(f.resumoPulados(null), "");
+  assert.equal(f.resumoPulados(undefined), "");
+  assert.equal(f.resumoPulados("texto"), "");
+  assert.equal(f.resumoPulados({}), "");
+  assert.equal(f.resumoPulados([null, 3, {}, { sequencia: "2", nome: "x" }, { sequencia: 2 }]), "");
+});
+caso("resumoPulados um item", () => {
+  assert.equal(
+    f.resumoPulados([{ id: "a", sequencia: 2, nome: "Caneta azul" }]),
+    "1 item pulado por falta de custo: linha 2 (Caneta azul)",
+  );
+});
+caso("resumoPulados varios itens", () => {
+  assert.equal(
+    f.resumoPulados([
+      { id: "a", sequencia: 2, nome: "Caneta" },
+      { id: "b", sequencia: 5, nome: "Papel A4" },
+    ]),
+    "2 itens pulados por falta de custo: linha 2 (Caneta), linha 5 (Papel A4)",
+  );
+});
+caso("resumoPulados ignora entrada invalida no meio da lista", () => {
+  assert.equal(
+    f.resumoPulados([null, { id: "a", sequencia: 3, nome: "Cola" }]),
+    "1 item pulado por falta de custo: linha 3 (Cola)",
+  );
+});
+caso("resumoPulados devolve texto, nunca HTML interpretado (nome e preservado como veio)", () => {
+  assert.equal(
+    f.resumoPulados([{ id: "a", sequencia: 1, nome: "<b>x</b>" }]),
+    "1 item pulado por falta de custo: linha 1 (<b>x</b>)",
+  );
 });
 
 // podeGerar (D-07): ciencia + assinante preenchido + nenhuma chamada pendente
@@ -199,6 +281,75 @@ caso("podeGerar com chamada pendente nao habilita", () => {
 });
 caso("podeGerar com assinante nao textual nao habilita", () => {
   assert.equal(f.podeGerar({ ciencia: true, assinanteNome: undefined, pendente: false }), false);
+});
+
+// numeroDaProposta: numero proprio, legado do Athos ou nulo
+caso("numeroDaProposta usa o numero proprio quando preenchido", () => {
+  assert.equal(f.numeroDaProposta({ numeroExibicao: "P-0001", idorcamentoAthos: null }), "P-0001");
+  assert.equal(f.numeroDaProposta({ numeroExibicao: "P-0002", idorcamentoAthos: 777 }), "P-0002");
+});
+caso("numeroDaProposta legado cai no numero do Athos como texto", () => {
+  assert.equal(f.numeroDaProposta({ numeroExibicao: null, idorcamentoAthos: 777 }), "777");
+  assert.equal(f.numeroDaProposta({ numeroExibicao: "  ", idorcamentoAthos: 777 }), "777");
+});
+caso("numeroDaProposta sem nenhum numero = null", () => {
+  assert.equal(f.numeroDaProposta({ numeroExibicao: null, idorcamentoAthos: null }), null);
+  assert.equal(f.numeroDaProposta({}), null);
+});
+
+// nomeClienteProposta: o digitado vence o do Athos
+caso("nomeClienteProposta: o cliente digitado vence o do Athos", () => {
+  assert.equal(
+    f.nomeClienteProposta({ cliente: { razaoSocial: "Athos SA" }, clienteOverride: { razaoSocial: "Digitado Ltda" } }),
+    "Digitado Ltda",
+  );
+});
+caso("nomeClienteProposta: razao social do Athos, depois nome fantasia", () => {
+  assert.equal(f.nomeClienteProposta({ cliente: { razaoSocial: "Athos SA", nomeFantasia: "Fantasia" }, clienteOverride: null }), "Athos SA");
+  assert.equal(f.nomeClienteProposta({ cliente: { razaoSocial: null, nomeFantasia: "Fantasia" }, clienteOverride: null }), "Fantasia");
+});
+caso("nomeClienteProposta: vazio, espacos e ausente = null", () => {
+  assert.equal(f.nomeClienteProposta({ cliente: null, clienteOverride: null }), null);
+  assert.equal(f.nomeClienteProposta({ cliente: { razaoSocial: "  ", nomeFantasia: "" }, clienteOverride: { razaoSocial: "   " } }), null);
+  assert.equal(f.nomeClienteProposta({ cliente: { razaoSocial: "Athos SA" }, clienteOverride: { razaoSocial: "   " } }), "Athos SA");
+  assert.equal(f.nomeClienteProposta({}), null);
+});
+
+// bloqueiosParaGerar: o que falta para gerar, na ordem do servidor
+const BLOQ_CLIENTE = "Informe o cliente da proposta (do Athos ou digitado).";
+const BLOQ_ITENS = "Adicione pelo menos um item.";
+caso("bloqueiosParaGerar sem cliente", () => {
+  assert.deepEqual(f.bloqueiosParaGerar({ itens: [{ sequencia: 1, semPreco: false }], clienteNome: null }), [BLOQ_CLIENTE]);
+  assert.deepEqual(f.bloqueiosParaGerar({ itens: [{ sequencia: 1, semPreco: false }], clienteNome: "   " }), [BLOQ_CLIENTE]);
+});
+caso("bloqueiosParaGerar sem itens", () => {
+  assert.deepEqual(f.bloqueiosParaGerar({ itens: [], clienteNome: "Maria" }), [BLOQ_ITENS]);
+});
+caso("bloqueiosParaGerar lista as sequencias das linhas sem preco", () => {
+  assert.deepEqual(
+    f.bloqueiosParaGerar({
+      itens: [
+        { sequencia: 1, semPreco: false },
+        { sequencia: 2, semPreco: true },
+        { sequencia: 5, semPreco: true },
+      ],
+      clienteNome: "Maria",
+    }),
+    ["Itens sem preço: linhas 2, 5. Informe o preço final ou aplique a margem."],
+  );
+  assert.deepEqual(f.bloqueiosParaGerar({ itens: [{ sequencia: 3, semPreco: true }], clienteNome: "Maria" }), [
+    "Itens sem preço: linha 3. Informe o preço final ou aplique a margem.",
+  ]);
+});
+caso("bloqueiosParaGerar varios juntos na ordem cliente, itens, sem preco", () => {
+  assert.deepEqual(f.bloqueiosParaGerar({ itens: [], clienteNome: null }), [BLOQ_CLIENTE, BLOQ_ITENS]);
+  assert.deepEqual(
+    f.bloqueiosParaGerar({ itens: [{ sequencia: 1, semPreco: true }], clienteNome: undefined }),
+    [BLOQ_CLIENTE, "Itens sem preço: linha 1. Informe o preço final ou aplique a margem."],
+  );
+});
+caso("bloqueiosParaGerar nenhum quando ha cliente, itens e todos com preco", () => {
+  assert.deepEqual(f.bloqueiosParaGerar({ itens: [{ sequencia: 1, semPreco: false }, { sequencia: 2 }], clienteNome: "Maria" }), []);
 });
 
 // acoesDisponiveis: a acao one-way "gerar" so existe em RASCUNHO
@@ -226,6 +377,55 @@ for (const s of ["OUTRO", "", null, undefined, "rascunho", "Rascunho", " RASCUNH
     assert.deepEqual(f.acoesDisponiveis(s, false), []);
   });
 }
+// acoesDisponiveis com opcoes (lancamento opcional no Athos) e podeLancar
+caso("acoesDisponiveis ENVIADA sem opcoes continua sem lancar", () => {
+  assert.deepEqual(f.acoesDisponiveis("ENVIADA", true), ["pdf", "duplicar", "fechar", "cancelar"]);
+});
+caso("acoesDisponiveis ENVIADA ainda nao lancada oferece lancar depois do pdf", () => {
+  assert.deepEqual(f.acoesDisponiveis("ENVIADA", true, { jaLancada: false }), ["pdf", "lancar", "duplicar", "fechar", "cancelar"]);
+  assert.deepEqual(f.acoesDisponiveis("ENVIADA", false, { jaLancada: false }), ["lancar", "duplicar", "fechar", "cancelar"]);
+});
+caso("acoesDisponiveis proposta emitida oferece pdf mesmo sem arquivo gravado (o servidor regenera)", () => {
+  assert.deepEqual(f.acoesDisponiveis("ENVIADA", false, { emitida: true }), ["pdf", "lancar", "duplicar", "fechar", "cancelar"]);
+  assert.deepEqual(f.acoesDisponiveis("FECHADA", false, { emitida: true }), ["pdf", "duplicar"]);
+  assert.deepEqual(f.acoesDisponiveis("CANCELADA", false, { emitida: true }), ["pdf", "duplicar"]);
+  assert.deepEqual(f.acoesDisponiveis("CANCELADA", false, { emitida: false }), ["duplicar"]);
+  assert.deepEqual(f.acoesDisponiveis("RASCUNHO", false, { emitida: true }), ["previa", "gerar", "cancelar"]);
+});
+caso("acoesDisponiveis ENVIADA ja lancada nao oferece lancar", () => {
+  assert.deepEqual(f.acoesDisponiveis("ENVIADA", true, { jaLancada: true }), ["pdf", "duplicar", "fechar", "cancelar"]);
+});
+caso("acoesDisponiveis ENVIADA com reserva presa oferece recuperar", () => {
+  assert.deepEqual(
+    f.acoesDisponiveis("ENVIADA", true, { jaLancada: false, lancamentoAthosEmAndamento: true }),
+    ["pdf", "lancar", "recuperar", "duplicar", "fechar", "cancelar"],
+  );
+  assert.deepEqual(
+    f.acoesDisponiveis("ENVIADA", true, { jaLancada: false, lancamentoAthosEmAndamento: false }).includes("recuperar"),
+    false,
+  );
+});
+caso("acoesDisponiveis FECHADA e CANCELADA nunca oferecem lancar", () => {
+  for (const s of ["FECHADA", "CANCELADA"]) {
+    assert.deepEqual(f.acoesDisponiveis(s, true, { jaLancada: false }), ["pdf", "duplicar"]);
+    assert.deepEqual(f.acoesDisponiveis(s, false, { jaLancada: false, lancamentoAthosEmAndamento: true }), ["duplicar"]);
+  }
+});
+caso("acoesDisponiveis status desconhecido com opcoes = lista vazia", () => {
+  for (const s of ["enviada", "X", "", null, undefined]) {
+    assert.deepEqual(f.acoesDisponiveis(s, true, { jaLancada: false, lancamentoAthosEmAndamento: true }), []);
+  }
+});
+caso("acoesDisponiveis RASCUNHO e LANCANDO nao mudam com opcoes", () => {
+  assert.deepEqual(f.acoesDisponiveis("RASCUNHO", true, { jaLancada: false }), ["previa", "gerar", "cancelar"]);
+  assert.deepEqual(f.acoesDisponiveis("LANCANDO", false, { lancamentoAthosEmAndamento: true }), ["recuperar"]);
+});
+caso("podeLancar so com ciencia e sem chamada pendente", () => {
+  assert.equal(f.podeLancar({ ciencia: true, pendente: false }), true);
+  assert.equal(f.podeLancar({ ciencia: false, pendente: false }), false);
+  assert.equal(f.podeLancar({ ciencia: true, pendente: true }), false);
+  assert.equal(f.podeLancar({ ciencia: false, pendente: true }), false);
+});
 caso("acoesDisponiveis: gerar nao esta em nenhum status alem de RASCUNHO", () => {
   for (const s of ["LANCANDO", "ENVIADA", "FECHADA", "CANCELADA", "OUTRO", "", null, undefined, "rascunho"]) {
     for (const pdf of [true, false]) {
@@ -233,4 +433,187 @@ caso("acoesDisponiveis: gerar nao esta em nenhum status alem de RASCUNHO", () =>
     }
   }
   assert.equal(f.acoesDisponiveis("RASCUNHO", false).includes("gerar"), true);
+});
+
+// lerQuantidadeLote: validacao de campo (virgula ou ponto, 3 casas, 0,001 a 10.000), nao parser de colagem
+const quantidadesLote = [
+  ["2", 2],
+  ["2,5", 2.5],
+  ["2.5", 2.5],
+  [" 0,001 ", 0.001],
+  ["10000", 10000],
+  ["1,234", 1.234],
+  [2.5, 2.5],
+  ["0", null],
+  ["0,0005", null],
+  ["10000,001", null],
+  ["10001", null],
+  ["1,2345", null],
+  ["-1", null],
+  ["1e3", null],
+  ["1.000,5", null],
+  ["abc", null],
+  ["", null],
+  [null, null],
+  [undefined, null],
+  [Number.NaN, null],
+  [Infinity, null],
+  [1e-7, null],
+];
+for (const [entrada, esperado] of quantidadesLote) {
+  caso(`lerQuantidadeLote ${String(entrada)} = ${esperado}`, () => {
+    assert.equal(f.lerQuantidadeLote(entrada), esperado);
+  });
+}
+
+// montarItensLote: so linhas validas, ordem original, sem campos extras (nada de preco ou custo)
+const analisadas = [
+  { linha: 1, textoOriginal: "Item;Qtd", ignorada: true },
+  { linha: 2, textoOriginal: "Caneta; 10; CX", nome: "Caneta azul", quantidade: 10, unidade: "CX" },
+  { linha: 3, textoOriginal: "???", erro: "Quantidade nao encontrada" },
+  { linha: 4, textoOriginal: "Papel; 2,5", nome: "Papel A4", quantidade: 2.5 },
+  { linha: 5, textoOriginal: "Grampo; 0", nome: "Grampo", quantidade: 0, erro: "Quantidade invalida" },
+  { linha: 6, textoOriginal: "Lapis; 3; ", nome: "Lapis", quantidade: 3, unidade: "  ", preco: 9, custoUnitario: 4 },
+];
+caso("montarItensLote devolve so as linhas validas na ordem original", () => {
+  assert.deepEqual(f.montarItensLote(analisadas), [
+    { nome: "Caneta azul", quantidade: 10, unidade: "CX" },
+    { nome: "Papel A4", quantidade: 2.5 },
+    { nome: "Lapis", quantidade: 3 },
+  ]);
+});
+caso("montarItensLote nunca carrega preco, custo nem outros campos", () => {
+  for (const item of f.montarItensLote(analisadas)) {
+    for (const chave of Object.keys(item)) assert.ok(["nome", "quantidade", "unidade"].includes(chave), chave);
+    assert.equal(typeof item.quantidade, "number");
+  }
+});
+caso("montarItensLote ignora linha ignorada, com erro, sem nome ou sem quantidade legivel", () => {
+  assert.deepEqual(
+    f.montarItensLote([
+      { ignorada: true, nome: "X", quantidade: 1 },
+      { erro: "ruim", nome: "X", quantidade: 1 },
+      { nome: "   ", quantidade: 1 },
+      { nome: "Sem qtd" },
+      { nome: "Qtd ruim", quantidade: 20000 },
+      { nome: "A".repeat(201), quantidade: 1 },
+      { nome: "Unidade longa", quantidade: 1, unidade: "ABCDEFGHIJK" },
+      null,
+    ]),
+    [],
+  );
+});
+caso("montarItensLote com entrada que nao e lista devolve lista vazia", () => {
+  assert.deepEqual(f.montarItensLote(null), []);
+  assert.deepEqual(f.montarItensLote(undefined), []);
+  assert.deepEqual(f.montarItensLote("texto"), []);
+  assert.deepEqual(f.montarItensLote([]), []);
+});
+
+// resumoAnalise
+const resumos = [
+  [{ validas: 12, invalidas: 2, ignoradas: 1 }, "12 linhas lidas, 1 ignorada, 2 para corrigir"],
+  [{ validas: 1, invalidas: 1, ignoradas: 2 }, "1 linha lida, 2 ignoradas, 1 para corrigir"],
+  [{ validas: 5, invalidas: 0, ignoradas: 0 }, "5 linhas lidas"],
+  [{ validas: 0, invalidas: 3, ignoradas: 0 }, "Nenhuma linha lida, 3 para corrigir"],
+  [{ validas: 0, invalidas: 0, ignoradas: 0 }, "Nenhuma linha lida"],
+  [{ linhas: [], validas: 2, invalidas: 0, ignoradas: 0 }, "2 linhas lidas"],
+  [null, ""],
+  [undefined, ""],
+  ["texto", ""],
+  [{}, ""],
+  [{ validas: "2", invalidas: 0, ignoradas: 0 }, ""],
+  [{ validas: -1, invalidas: 0, ignoradas: 0 }, ""],
+  [{ validas: 1.5, invalidas: 0, ignoradas: 0 }, ""],
+];
+for (const [entrada, esperado] of resumos) {
+  caso(`resumoAnalise ${JSON.stringify(entrada)} = ${JSON.stringify(esperado)}`, () => {
+    assert.equal(f.resumoAnalise(entrada), esperado);
+  });
+}
+
+// Correcao e remocao na previa (Task 2): o operador mexe na linha e ela passa a valer
+const analiseServidor = {
+  linhas: [
+    { linha: 1, textoOriginal: "Item;Qtd", ignorada: true },
+    { linha: 2, textoOriginal: "Caneta; 10; CX", nome: "Caneta azul", quantidade: "10", unidade: "CX" },
+    { linha: 3, textoOriginal: "???", erro: "Quantidade nao encontrada" },
+    { linha: 4, textoOriginal: "Papel; 2,5", nome: "Papel A4", quantidade: "2.5" },
+    { linha: 5, textoOriginal: "so texto", nome: "so texto", erro: "Quantidade nao encontrada" },
+  ],
+  validas: 2,
+  invalidas: 2,
+  ignoradas: 1,
+};
+caso("linhasDaAnalise converte a resposta do servidor em linhas editaveis", () => {
+  const linhas = f.linhasDaAnalise(analiseServidor);
+  assert.equal(linhas.length, 5);
+  assert.equal(linhas[1].quantidade, "10");
+  assert.equal(linhas[3].quantidade, "2,5");
+  assert.equal(linhas[2].nome, "");
+  assert.equal(linhas[2].quantidade, "");
+  assert.equal(linhas[2].erro, "Quantidade nao encontrada");
+  assert.equal(linhas[0].ignorada, true);
+  assert.deepEqual(f.linhasDaAnalise(null), []);
+  assert.deepEqual(f.linhasDaAnalise({ linhas: "x" }), []);
+});
+caso("linhasDaAnalise tambem aceita quantidade numerica (compatibilidade)", () => {
+  const linhas = f.linhasDaAnalise({ linhas: [{ linha: 1, textoOriginal: "x", nome: "x", quantidade: 2.5 }] });
+  assert.equal(linhas[0].quantidade, "2,5");
+});
+caso("montarItensLote sem correcao omite as linhas com erro e usa o texto das quantidades", () => {
+  assert.deepEqual(f.montarItensLote(f.linhasDaAnalise(analiseServidor)), [
+    { nome: "Caneta azul", quantidade: 10, unidade: "CX" },
+    { nome: "Papel A4", quantidade: 2.5 },
+  ]);
+});
+caso("montarItensLote com linha corrigida (quantidade '2,5' vira 2.5, nome corrigido) inclui a linha na ordem", () => {
+  const linhas = f.linhasDaAnalise(analiseServidor);
+  linhas[2] = { ...linhas[2], nome: "  Cola bastao ", quantidade: "2,5", unidade: "UN", corrigida: true };
+  assert.deepEqual(f.montarItensLote(linhas), [
+    { nome: "Caneta azul", quantidade: 10, unidade: "CX" },
+    { nome: "Cola bastao", quantidade: 2.5, unidade: "UN" },
+    { nome: "Papel A4", quantidade: 2.5 },
+  ]);
+});
+caso("montarItensLote omite linha removida e linha corrigida que ainda esta invalida", () => {
+  const linhas = f.linhasDaAnalise(analiseServidor);
+  linhas[1] = { ...linhas[1], removida: true };
+  linhas[2] = { ...linhas[2], nome: "Cola", quantidade: "abc", corrigida: true };
+  linhas[4] = { ...linhas[4], quantidade: "", corrigida: true };
+  assert.deepEqual(f.montarItensLote(linhas), [{ nome: "Papel A4", quantidade: 2.5 }]);
+});
+caso("contarPrevia e resumoAnalise acompanham correcoes e remocoes", () => {
+  const linhas = f.linhasDaAnalise(analiseServidor);
+  assert.deepEqual(f.contarPrevia(linhas), { validas: 2, invalidas: 2, ignoradas: 1 });
+  assert.equal(f.resumoAnalise(f.contarPrevia(linhas)), "2 linhas lidas, 1 ignorada, 2 para corrigir");
+  linhas[2] = { ...linhas[2], nome: "Cola", quantidade: "3", corrigida: true };
+  assert.equal(f.resumoAnalise(f.contarPrevia(linhas)), "3 linhas lidas, 1 ignorada, 1 para corrigir");
+  linhas[4] = { ...linhas[4], removida: true };
+  assert.equal(f.resumoAnalise(f.contarPrevia(linhas)), "3 linhas lidas, 1 ignorada");
+  assert.deepEqual(f.contarPrevia(null), { validas: 0, invalidas: 0, ignoradas: 0 });
+});
+
+// validarTextoColado: protecao antes de chamar o servidor (T-56-33)
+caso("validarTextoColado recusa vazio, so espacos, mais de 20.000 caracteres e mais de 200 linhas", () => {
+  assert.ok(f.validarTextoColado(""));
+  assert.ok(f.validarTextoColado("   \n  "));
+  assert.ok(f.validarTextoColado(undefined));
+  assert.match(f.validarTextoColado("a".repeat(20001)), /20\.000/);
+  assert.match(f.validarTextoColado(Array.from({ length: 201 }, (_, i) => `Item ${i}; 1`).join("\n")), /200 linhas/);
+});
+caso("validarTextoColado aceita ate 20.000 caracteres e 200 linhas nao vazias", () => {
+  assert.equal(f.validarTextoColado("a".repeat(20000)), null);
+  const duzentas = Array.from({ length: 200 }, (_, i) => `Item ${i}; 1`).join("\n");
+  assert.equal(f.validarTextoColado(duzentas), null);
+  assert.equal(f.validarTextoColado(`${duzentas}\n\n   \n`), null);
+  assert.equal(f.validarTextoColado("Caneta; 2"), null);
+});
+
+// podeConfirmarLote
+caso("podeConfirmarLote so com ao menos 1 item e sem chamada pendente", () => {
+  assert.equal(f.podeConfirmarLote({ itens: [{ nome: "A", quantidade: 1 }], pendente: false }), true);
+  assert.equal(f.podeConfirmarLote({ itens: [], pendente: false }), false);
+  assert.equal(f.podeConfirmarLote({ itens: [{ nome: "A", quantidade: 1 }], pendente: true }), false);
+  assert.equal(f.podeConfirmarLote({ itens: undefined, pendente: false }), false);
 });

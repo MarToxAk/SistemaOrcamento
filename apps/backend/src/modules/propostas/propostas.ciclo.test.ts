@@ -1,6 +1,7 @@
 /**
  * Testes do ciclo da proposta depois do lancamento (Fase 55, plano 55-13): PDF oficial por snapshot, previa,
- * duplicar e transicoes manuais de status. Prisma em memoria e Athos/PDF simulados: NENHUM acesso a banco real.
+ * duplicar e transicoes manuais de status. A Fase 56 (plano 56-14) acrescenta o PDF e o duplicar de proposta
+ * NUMERADA (numeroProposta, sem idorcamentoAthos). Prisma em memoria e Athos/PDF simulados: NENHUM acesso a banco real.
  */
 import { criarPrismaPropostaFake } from "./__fixtures__/prisma-proposta.fake";
 import { PropostaError } from "./propostas.errors";
@@ -58,6 +59,8 @@ function chamadasAoAthos(ctx: Ctx): number {
 interface Semente {
   status?: string;
   idorcamentoAthos?: number | null;
+  /** Numero proprio P-NNNN (Fase 56): grava a coluna `numeroProposta`. */
+  numeroProposta?: number | null;
   pdfObjectName?: string | null;
   pdfSnapshot?: unknown;
   itens?: number;
@@ -84,6 +87,7 @@ async function semear(ctx: Ctx, o: Semente = {}): Promise<string> {
       assinanteCpf: "000.000.000-00",
       totalValor: "7.00",
       idorcamentoAthos: o.idorcamentoAthos === undefined ? (lancada ? 777 : null) : o.idorcamentoAthos,
+      numeroProposta: o.numeroProposta ?? null,
       senhaBalcao: lancada ? 4321 : null,
       athosData: lancada ? "2026-11-27" : null,
       athosHora: lancada ? "10:20:30" : null,
@@ -251,6 +255,68 @@ describe("PropostasService.obterPdf (55-13, D-09, D-18)", () => {
   });
 });
 
+describe("PropostasService.obterPdf de proposta numerada (Fase 56)", () => {
+  const OBJETO_NUMERADO = "propostas/12/Proposta-P-0012.pdf";
+
+  it("ENVIADA com numeroProposta 12, sem idorcamentoAthos e com pdfObjectName devolve o arquivo armazenado sem regenerar nem tocar no Athos", async () => {
+    const ctx = criarContexto();
+    const id = await semear(ctx, { numeroProposta: 12, idorcamentoAthos: null, pdfObjectName: OBJETO_NUMERADO });
+
+    const r = await ctx.service.obterPdf(id);
+
+    expect(r.buffer).toBe(PDF_ARMAZENADO);
+    expect(r.nomeArquivo).toBe("Proposta-P-0012.pdf");
+    expect(ctx.propostasPdf.existeOficial).toHaveBeenCalledWith(OBJETO_NUMERADO);
+    expect(ctx.propostasPdf.baixarOficial).toHaveBeenCalledWith(OBJETO_NUMERADO);
+    expect(ctx.propostasPdf.gerarOficial).not.toHaveBeenCalled();
+    expect(ctx.propostasPdf.capturarSnapshot).not.toHaveBeenCalled();
+    expect(chamadasAoAthos(ctx)).toBe(0);
+  });
+
+  it("arquivo ausente: regenera SO do pdfSnapshot gravado, nunca captura nem toca no Athos", async () => {
+    const ctx = criarContexto();
+    const id = await semear(ctx, { numeroProposta: 12, idorcamentoAthos: null, pdfObjectName: "propostas/12/antigo.pdf" });
+    ctx.propostasPdf.existeOficial.mockResolvedValue(false);
+    ctx.propostasPdf.baixarOficial.mockResolvedValue(PDF_REGERADO);
+    ctx.propostasPdf.gerarOficial.mockResolvedValue({ objectName: OBJETO_NUMERADO });
+    ctx.propostasPdf.capturarSnapshot.mockResolvedValue(SNAPSHOT_DE_AGORA);
+
+    const r = await ctx.service.obterPdf(id);
+
+    expect(r.buffer).toBe(PDF_REGERADO);
+    expect(r.nomeArquivo).toBe("Proposta-P-0012.pdf");
+    expect(ctx.propostasPdf.gerarOficial).toHaveBeenCalledTimes(1);
+    const [propostaEntregue, snapshotEntregue] = ctx.propostasPdf.gerarOficial.mock.calls[0];
+    expect(snapshotEntregue).toEqual(SNAPSHOT);
+    expect(snapshotEntregue).not.toEqual(SNAPSHOT_DE_AGORA);
+    expect(propostaEntregue).toMatchObject({ id, numeroProposta: 12 });
+    expect(ctx.propostasPdf.capturarSnapshot).not.toHaveBeenCalled();
+    expect(chamadasAoAthos(ctx)).toBe(0);
+    expect(linha(ctx, id).pdfObjectName).toBe(OBJETO_NUMERADO);
+    expect(linha(ctx, id).pdfGeradoEm).toBeInstanceOf(Date);
+    expect(linha(ctx, id).pdfSnapshot).toEqual(SNAPSHOT);
+  });
+
+  it("ENVIADA sem numero nem idorcamento continua 409 PDF_INDISPONIVEL", async () => {
+    const ctx = criarContexto();
+    const id = await semear(ctx, { numeroProposta: null, idorcamentoAthos: null });
+
+    await esperarErro(ctx.service.obterPdf(id), "PDF_INDISPONIVEL", 409);
+
+    expect(ctx.propostasPdf.baixarOficial).not.toHaveBeenCalled();
+    expect(ctx.propostasPdf.gerarOficial).not.toHaveBeenCalled();
+  });
+
+  it("numero proprio vence o numero do Athos no nome do arquivo quando a proposta tem os dois", async () => {
+    const ctx = criarContexto();
+    const id = await semear(ctx, { numeroProposta: 12, idorcamentoAthos: 777 });
+
+    const r = await ctx.service.obterPdf(id);
+
+    expect(r.nomeArquivo).toBe("Proposta-P-0012.pdf");
+  });
+});
+
 describe("PropostasService.obterPrevia (55-13, D-12)", () => {
   it.each(["RASCUNHO", "LANCANDO", "ENVIADA", "FECHADA", "CANCELADA"])("%s com itens gera a previa e nunca o oficial", async (status) => {
     const ctx = criarContexto();
@@ -339,6 +405,27 @@ describe("PropostasService.duplicar (55-13, D-08, D-09)", () => {
       }
     },
   );
+
+  it("a partir de proposta numerada (Fase 56) a copia nasce RASCUNHO sem numeroProposta nem lancandoAthosEm", async () => {
+    const ctx = criarContexto();
+    const origem = await semear(ctx, { numeroProposta: 12, idorcamentoAthos: null, itens: 2 });
+    linha(ctx, origem).lancandoAthosEm = new Date("2026-11-28T10:00:00Z");
+
+    const novo = await ctx.service.duplicar(origem);
+
+    expect(novo.status).toBe("RASCUNHO");
+    expect(novo.duplicadaDeId).toBe(origem);
+    expect(novo.itens).toHaveLength(2);
+    const copia = linha(ctx, novo.id);
+    expect(copia.numeroProposta ?? null).toBeNull();
+    expect(copia.lancandoAthosEm ?? null).toBeNull();
+    expect(copia.idorcamentoAthos ?? null).toBeNull();
+    expect(copia.pdfObjectName ?? null).toBeNull();
+    expect(copia.pdfSnapshot ?? null).toBeNull();
+    // O original segue numerado e intacto.
+    expect(linha(ctx, origem).numeroProposta).toBe(12);
+    expect(chamadasAoAthos(ctx)).toBe(0);
+  });
 
   it("copia itens com nomes, descricoes curtas, ajustes, precos, quantidades e custos na mesma ordem", async () => {
     const ctx = criarContexto();
@@ -435,6 +522,41 @@ describe("PropostasService.atualizarStatus (55-13, D-06, D-10, D-28)", () => {
     expect(linha(ctx, id).status).toBe("CANCELADA");
     expect(linha(ctx, id).canceladaEm).toBeInstanceOf(Date);
     expect(chamadasAoAthos(ctx)).toBe(0);
+  });
+
+  it.each(["FECHADA", "CANCELADA"] as const)(
+    "%s com lancamento no Athos em andamento responde 409 LANCAMENTO_EM_ANDAMENTO e nada muda (WR-03)",
+    async (destino) => {
+      const ctx = criarContexto();
+      const id = await semear(ctx, { status: "ENVIADA", idorcamentoAthos: null });
+      linha(ctx, id).lancandoAthosEm = new Date();
+
+      await esperarErro(ctx.service.atualizarStatus(id, destino), "LANCAMENTO_EM_ANDAMENTO", 409);
+
+      expect(linha(ctx, id).status).toBe("ENVIADA");
+      expect(linha(ctx, id).fechadaEm).toBeNull();
+      expect(linha(ctx, id).canceladaEm).toBeNull();
+      expect(chamadasAoAthos(ctx)).toBe(0);
+    },
+  );
+
+  it("a reserva do lancamento aparecendo entre a leitura e a gravacao tambem e recusada (CAS atomico, WR-03)", async () => {
+    const ctx = criarContexto();
+    const id = await semear(ctx, { status: "ENVIADA", idorcamentoAthos: null });
+    const original = ctx.prisma.proposta.findUnique;
+    let leituras = 0;
+    // A primeira leitura ainda nao ve a reserva; ela e gravada logo depois (corrida com lancarNoAthos).
+    ctx.prisma.proposta.findUnique = (async (args: any) => {
+      const r = await original(args);
+      leituras += 1;
+      if (leituras === 1) linha(ctx, id).lancandoAthosEm = new Date();
+      return r;
+    }) as any;
+
+    await esperarErro(ctx.service.atualizarStatus(id, "CANCELADA"), "LANCAMENTO_EM_ANDAMENTO", 409);
+
+    expect(linha(ctx, id).status).toBe("ENVIADA");
+    expect(linha(ctx, id).canceladaEm).toBeNull();
   });
 
   it("cancelar RASCUNHO preenche canceladaEm e nao traz aviso", async () => {

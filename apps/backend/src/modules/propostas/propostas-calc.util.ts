@@ -251,6 +251,49 @@ export function calcularLinhasProposta(linhas: LinhaPropostaEntrada[]): TotaisPr
 }
 
 /**
+ * Irma tolerante de `calcularLinhasProposta`, para PREVIA e totais de RASCUNHO (Fase 56, D-05 revisado):
+ * um item ainda sem preco (precoCentavos zero) e aceito e entra com total zero. Mesma validacao de
+ * quantidade (0,001 a 10000) e do limite de 200 linhas; preco negativo continua `PRECO_INVALIDO`; lista
+ * vazia devolve totais zerados em vez de lancar. NAO usar no PDF oficial nem no lancamento: la o
+ * `calcularLinhasProposta` estrito continua valendo.
+ */
+export function calcularLinhasPropostaTolerante(linhas: LinhaPropostaEntrada[]): TotaisProposta {
+  if (linhas.length > MAX_LINHAS_PROPOSTA) {
+    throw new CalcPropostaError(
+      "LIMITE_ITENS",
+      `A proposta aceita no maximo ${MAX_LINHAS_PROPOSTA} itens (recebidos ${linhas.length}).`,
+    );
+  }
+
+  const saida = linhas.map((l, indice): LinhaPropostaSaida => {
+    const numero = indice + 1;
+    if (l.qMilli < 1n || l.qMilli > QTD_MAX_MILLI) {
+      throw new CalcPropostaError(
+        "QUANTIDADE_INVALIDA",
+        `Quantidade do item ${numero} fora do intervalo aceito (0.001 a 10000.000).`,
+        indice,
+      );
+    }
+    if (l.precoCentavos < 0n) {
+      throw new CalcPropostaError("PRECO_INVALIDO", `Preco do item ${numero} nao pode ser negativo.`, indice);
+    }
+    const valorItemMilli = l.precoCentavos * 10n;
+    const totalC = l.precoCentavos === 0n ? 0n : linhaCentavos(l.qMilli, valorItemMilli);
+    if (totalC >= LIMITE_LINHA_CENTAVOS) {
+      throw new CalcPropostaError(
+        "VALOR_FORA_DO_LIMITE",
+        `Total do item ${numero} (${centavosParaTexto(totalC)}) fora do limite aceito: deve ser menor que ${centavosParaTexto(LIMITE_LINHA_CENTAVOS)}.`,
+        indice,
+      );
+    }
+    return { valorItemMilli, totalC, descontoC: 0n, finalC: totalC };
+  });
+
+  const brutoC = saida.reduce((acc, l) => acc + l.totalC, 0n);
+  return { linhas: saida, brutoC, descontoC: 0n, liquidoC: brutoC, percentualMilli: 0n };
+}
+
+/**
  * Margem como markup sobre o custo, (preco - custo) / custo, em milesimos de percentual (D-27 revisado;
  * mesmo conceito de margemvenda do Athos), half-up afastando de zero (tambem para margem negativa).
  * Sem custo (menor ou igual a zero) nao ha margem: `margemMilli` null e sem destaque. `abaixoDoCusto` so

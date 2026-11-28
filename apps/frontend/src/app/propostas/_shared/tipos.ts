@@ -1,6 +1,8 @@
 /**
- * Tipos da API de propostas (contrato do backend, plano 55-06). Somente tipos, sem logica.
+ * Tipos da API de propostas (contrato do backend, planos 55-06 e 56-06). Somente tipos, sem logica.
  * Dinheiro e quantidades chegam como TEXTO ja calculado pelo servidor; o navegador nunca calcula preco.
+ * Fase 56: item avulso (sem produto do Athos), numero proprio da proposta, lancamento no Athos opcional,
+ * margem em todos os itens com lista de pulados e analise de lista colada.
  */
 
 export type PropostaStatus = "RASCUNHO" | "LANCANDO" | "ENVIADA" | "FECHADA" | "CANCELADA";
@@ -44,6 +46,7 @@ export interface ClienteOverride {
 }
 
 export interface AjusteItem {
+  /** PERCENTUAL so aparece na leitura de item legado; a entrada aceita somente VALOR e MARGEM (Fase 56). */
   tipo: "PERCENTUAL" | "VALOR" | "MARGEM";
   valor: string;
 }
@@ -51,8 +54,9 @@ export interface AjusteItem {
 export interface ItemProposta {
   id: string;
   sequencia: number;
-  idproduto: number;
-  nomeAthos: string;
+  /** null = item avulso (sem produto do Athos). */
+  idproduto: number | null;
+  nomeAthos: string | null;
   nome: string;
   descricaoCurta: string | null;
   unidade: string | null;
@@ -67,6 +71,10 @@ export interface ItemProposta {
   /** Markup sobre o custo, (preco - custo) / custo; null = sem custo. */
   margemPercentual: string | null;
   abaixoDoCusto: boolean;
+  /** Item sem produto do Athos, criado so com nome, unidade, quantidade e custo. */
+  avulso: boolean;
+  /** Preco unitario ainda zerado: falta informar o preco final ou aplicar a margem. */
+  semPreco: boolean;
 }
 
 export interface AssinanteProposta {
@@ -122,6 +130,14 @@ export interface PropostaDetalhe {
   total: string;
   idorcamentoAthos: number | null;
   senhaBalcao: number | null;
+  /** Numero proprio da proposta (independente do orcamento do Athos). */
+  numeroProposta: number | null;
+  /** Numero formatado para exibicao, vindo pronto do servidor. */
+  numeroExibicao: string | null;
+  /** Verdadeiro enquanto o lancamento opcional no Athos esta em andamento. */
+  lancamentoAthosEmAndamento: boolean;
+  /** Se o botao "Lancar no Athos" esta disponivel e, quando nao, os motivos em texto. */
+  lancarNoAthos: { disponivel: boolean; motivos: string[] };
   athosData: string | null;
   athosHora: string | null;
   pdfDisponivel: boolean;
@@ -140,6 +156,8 @@ export interface PropostaResumo {
   idclienteAthos: number | null;
   clienteNome: string | null;
   numeroProcesso: string | null;
+  numeroProposta: number | null;
+  numeroExibicao: string | null;
   total: string;
   quantidadeItens: number;
   idorcamentoAthos: number | null;
@@ -150,6 +168,46 @@ export interface PropostaResumo {
   enviadaEm: string | null;
   fechadaEm: string | null;
   canceladaEm: string | null;
+}
+
+/** Item que "Aplicar margem em todos" nao tocou por falta de custo. */
+export interface PuladoMargem {
+  id: string;
+  sequencia: number;
+  nome: string;
+}
+
+/** Resposta de POST /api/propostas/:id/aplicar-margem: o detalhe da proposta mais os itens pulados. */
+export interface PropostaComPulados extends PropostaDetalhe {
+  pulados: PuladoMargem[];
+}
+
+/** Linha de uma lista colada, como o servidor a analisou. */
+export interface LinhaAnalisada {
+  linha: number;
+  textoOriginal: string;
+  nome?: string;
+  /** O servidor devolve texto decimal canonico ("10", "2.5"); numero tambem e aceito. */
+  quantidade?: string | number;
+  unidade?: string;
+  erro?: string;
+  ignorada?: boolean;
+}
+
+/** Resposta da analise de uma lista colada (nada e gravado ate o vendedor confirmar). */
+export interface AnaliseLista {
+  linhas: LinhaAnalisada[];
+  validas: number;
+  invalidas: number;
+  ignoradas: number;
+}
+
+/** Corpo de POST /api/propostas/:id/itens para item avulso. Nunca ha preco: o servidor decide. */
+export interface ItemAvulsoEntrada {
+  nome: string;
+  quantidade: number;
+  unidade?: string;
+  custoUnitario?: number;
 }
 
 export interface ListaPropostas {

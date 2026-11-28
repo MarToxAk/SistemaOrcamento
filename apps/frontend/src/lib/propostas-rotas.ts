@@ -1,5 +1,6 @@
 /**
- * Lista permitida do proxy de propostas (Fase 55, T-55-39 e T-55-40).
+ * Lista permitida e decisao de acesso por rota do proxy de propostas (Fase 55, T-55-39 e T-55-40;
+ * Fase 56 plano 56-02: rotas abertas com so a chave interna, admin apenas em config e templates/preview).
  *
  * Modulo PURO e sem imports: roda no Next e tambem direto no Node (type stripping) pela checagem
  * executavel `scripts/checar-propostas-rotas.mjs`. A rota do Next so chama `decidirAcessoProxy`.
@@ -7,6 +8,9 @@
  * Somente as rotas que o backend ja tem estao liberadas: as do plano 55-06 (cabecalho e itens) e, a partir do
  * plano 55-18, as de ciclo de vida e PDF (gerar do 55-08, recuperar do 55-17, duplicar, status, pdf e previa do
  * 55-13). A de templates/preview entra no plano 55-15 (somente POST templates/preview).
+ *
+ * Plano 56-02: rotas novas, todas somente POST: `:id/aplicar-margem` (substitui `:id/aplicar-percentual`,
+ * que deixa de existir), `:id/lancar-no-athos`, `:id/itens/lote` e `lista/analisar`.
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -40,9 +44,14 @@ export function rotaPropostaPermitida(metodo: string, segmentos: string[]): bool
     const [a, b] = segmentos;
     if (a === "clientes") return m === "GET" && ehInteiro(b);
     if (ehUuid(a) && b === "itens") return m === "POST";
-    if (ehUuid(a) && b === "aplicar-percentual") return m === "POST";
-    // Ciclo de vida da proposta (plano 55-18): cada rota com UM metodo.
-    if (ehUuid(a) && (b === "gerar" || b === "recuperar" || b === "duplicar")) return m === "POST";
+    // Margem em todos os itens (plano 56-02): substitui a antiga rota de aplicar percentual.
+    if (ehUuid(a) && b === "aplicar-margem") return m === "POST";
+    // Ciclo de vida da proposta (plano 55-18; lancar-no-athos no plano 56-02): cada rota com UM metodo.
+    if (ehUuid(a) && (b === "gerar" || b === "recuperar" || b === "duplicar" || b === "lancar-no-athos")) {
+      return m === "POST";
+    }
+    // Colar lista de itens (plano 56-02): analise da lista, so POST.
+    if (a === "lista" && b === "analisar") return m === "POST";
     if (ehUuid(a) && b === "status") return m === "PATCH";
     if (ehUuid(a) && (b === "pdf" || b === "previa")) return m === "GET";
     // Previa de template de proposta (plano 55-15): unica rota de templates liberada, so POST.
@@ -52,6 +61,8 @@ export function rotaPropostaPermitida(metodo: string, segmentos: string[]): bool
 
   if (n === 3) {
     const [a, b, c] = segmentos;
+    // Inclusao de itens em lote (plano 56-02): avaliada antes da regra de item por uuid.
+    if (ehUuid(a) && b === "itens" && c === "lote") return m === "POST";
     if (ehUuid(a) && b === "itens" && ehUuid(c)) return m === "PATCH" || m === "DELETE";
     return false;
   }
@@ -91,7 +102,7 @@ export function montarCaminhoBackend(segmentos: string[], search: string): strin
 }
 
 export type DecisaoProxy =
-  | { ok: true; caminho: string }
+  | { ok: true; caminho: string; exigeAdmin: boolean }
   | { ok: false; status: 401 | 404; mensagem: string };
 
 export interface EntradaProxy {
@@ -102,16 +113,31 @@ export interface EntradaProxy {
 }
 
 /**
- * Decide o acesso ao proxy. ORDEM: sem sessao e SEMPRE 401 (qualquer metodo e qualquer caminho,
- * inclusive nao listado, para nao revelar quais rotas existem); com sessao e combinacao nao
- * listada e 404; com sessao e combinacao listada devolve o caminho do backend.
+ * Rotas que exigem sessao admin (Fase 56, T-56-05): a configuracao (primeiro segmento exatamente `config`;
+ * a lista permitida ja restringe os metodos a GET e PATCH) e a previa de template (`templates` + `preview`).
+ * Todas as demais rotas da lista permitida sao abertas (so a chave interna), como /orcamento e /status.
+ */
+export function exigeAdmin(_metodo: string, segmentos: string[]): boolean {
+  if (segmentos[0] === "config") return true;
+  return segmentos.length === 2 && segmentos[0] === "templates" && segmentos[1] === "preview";
+}
+
+/**
+ * Decide o acesso ao proxy por rota. ORDEM: (1) combinacao fora da lista permitida e SEMPRE 404, com ou
+ * sem sessao (a lista e explicita e nao revela segredo); (2) combinacao listada que exige admin sem
+ * sessao e 401; (3) senao devolve o caminho do backend e se a rota exige a chave admin.
  */
 export function decidirAcessoProxy(entrada: EntradaProxy): DecisaoProxy {
-  if (!entrada.temSessao) {
-    return { ok: false, status: 401, mensagem: "Sessao expirada ou nao autenticada." };
-  }
   if (!rotaPropostaPermitida(entrada.metodo, entrada.segmentos)) {
     return { ok: false, status: 404, mensagem: "Rota de propostas nao encontrada." };
   }
-  return { ok: true, caminho: montarCaminhoBackend(entrada.segmentos, entrada.search) };
+  const admin = exigeAdmin(entrada.metodo, entrada.segmentos);
+  if (admin && !entrada.temSessao) {
+    return { ok: false, status: 401, mensagem: "Sessao expirada ou nao autenticada." };
+  }
+  return {
+    ok: true,
+    caminho: montarCaminhoBackend(entrada.segmentos, entrada.search),
+    exigeAdmin: admin,
+  };
 }

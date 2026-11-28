@@ -174,7 +174,7 @@ describe("PropostasPdfService.capturarSnapshot", () => {
 });
 
 describe("PropostasPdfService.gerarOficial", () => {
-  it("armazena sob propostas/<idorcamento>/ e nunca monta URL publica", async () => {
+  it("legada (Athos): armazena sob propostas/<idorcamento>/ e nunca monta URL publica", async () => {
     const { service, storage } = montar();
     const snap = await service.capturarSnapshot();
 
@@ -259,11 +259,136 @@ describe("PropostasPdfService.gerarOficial", () => {
     expect(storage.armazenarPdf).not.toHaveBeenCalled();
   });
 
-  it("proposta sem numero ou data do Athos gera PDF_INDISPONIVEL", async () => {
-    const { service } = montar();
+  it("proposta sem numero proprio e sem numero ou data do Athos gera PDF_INDISPONIVEL, sem renderizar nem armazenar", async () => {
+    const { service, storage } = montar();
     const snap = await service.capturarSnapshot();
     expect(await codigoDoErro(service.gerarOficial(proposta({ idorcamentoAthos: null }), snap))).toBe("PDF_INDISPONIVEL");
     expect(await codigoDoErro(service.gerarOficial(proposta({ athosData: null }), snap))).toBe("PDF_INDISPONIVEL");
+    expect(
+      await codigoDoErro(service.gerarOficial(proposta({ idorcamentoAthos: null, athosData: null, numeroProposta: null }), snap)),
+    ).toBe("PDF_INDISPONIVEL");
+    expect(storage.renderHtmlFromSource).not.toHaveBeenCalled();
+    expect(storage.renderPdfMultipagina).not.toHaveBeenCalled();
+    expect(storage.armazenarPdf).not.toHaveBeenCalled();
+    expect(storage.resolveLogoDataUri).not.toHaveBeenCalled();
+  });
+
+  describe("proposta numerada (Fase 56)", () => {
+    function numerada(extra: Record<string, unknown> = {}): PropostaParaPdf {
+      return proposta({
+        numeroProposta: 12,
+        enviadaEm: "2026-11-28T02:30:00Z",
+        idorcamentoAthos: null,
+        athosData: null,
+        athosHora: null,
+        ...extra,
+      });
+    }
+
+    it("armazena em propostas/P-0012/Proposta-P-0012.pdf e passa o rodape com P-0012", async () => {
+      const { service, storage } = montar();
+      const snap = await service.capturarSnapshot();
+
+      const r = await service.gerarOficial(numerada(), snap);
+
+      expect(r.objectName).toBe("propostas/P-0012/Proposta-P-0012.pdf");
+      expect(storage.armazenarPdf).toHaveBeenCalledWith("propostas/P-0012/Proposta-P-0012.pdf", expect.any(Buffer));
+      expect(storage.renderPdfMultipagina).toHaveBeenCalledWith(expect.any(String), {
+        rodape: "Proposta comercial nº P-0012 - Empresa Teste Papelaria Ltda",
+      });
+      const ctx = storage.renderHtmlFromSource.mock.calls[0][1];
+      expect(ctx).toMatchObject({ numero: "P-0012", dataEmissao: "27/11/2026", horaEmissao: "23:30", previa: false });
+    });
+
+    it("o caminho novo nunca reusa o prefixo numerico legado do Athos", async () => {
+      const { service } = montar();
+      const snap = await service.capturarSnapshot();
+
+      const nova = await service.gerarOficial(numerada(), snap);
+      // mesmo com idorcamentoAthos preenchido, o numero proprio decide o caminho
+      const comAthos = await service.gerarOficial(numerada({ idorcamentoAthos: 12, athosData: "2026-11-27" }), snap);
+      const legada = await service.gerarOficial(proposta({ idorcamentoAthos: 12 }), snap);
+
+      expect(nova.objectName).toBe("propostas/P-0012/Proposta-P-0012.pdf");
+      expect(comAthos.objectName).toBe("propostas/P-0012/Proposta-P-0012.pdf");
+      expect(legada.objectName).toBe("propostas/12/Proposta-12.pdf");
+      expect(nova.objectName).not.toBe(legada.objectName);
+      expect(nova.objectName).not.toMatch(/^propostas\/\d/);
+    });
+
+    it("sem enviadaEm valido gera PDF_INDISPONIVEL sem renderizar nem armazenar", async () => {
+      const { service, storage } = montar();
+      const snap = await service.capturarSnapshot();
+      for (const enviadaEm of [null, undefined, "lixo", new Date("invalido")]) {
+        expect(await codigoDoErro(service.gerarOficial(numerada({ enviadaEm }), snap))).toBe("PDF_INDISPONIVEL");
+      }
+      expect(await codigoDoErro(service.gerarOficial(numerada({ numeroProposta: 0 }), snap))).toBe("PDF_INDISPONIVEL");
+      expect(await codigoDoErro(service.gerarOficial(numerada({ numeroProposta: 1.5 }), snap))).toBe("PDF_INDISPONIVEL");
+      expect(storage.renderHtmlFromSource).not.toHaveBeenCalled();
+      expect(storage.renderPdfMultipagina).not.toHaveBeenCalled();
+      expect(storage.armazenarPdf).not.toHaveBeenCalled();
+    });
+
+    it("duas chamadas com a mesma proposta numerada e o mesmo snapshot entregam o mesmo HTML (emissao estavel)", async () => {
+      const { service, storage } = montar();
+      const snap = await service.capturarSnapshot();
+
+      jest.useFakeTimers();
+      try {
+        jest.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+        await service.gerarOficial(numerada(), snap);
+        jest.setSystemTime(new Date("2027-05-20T03:00:00Z"));
+        await service.gerarOficial(numerada({ enviadaEm: new Date("2026-11-28T02:30:00Z") }), snap);
+      } finally {
+        jest.useRealTimers();
+      }
+
+      const htmls = storage.renderPdfMultipagina.mock.calls.map((c) => c[0] as string);
+      expect(htmls).toHaveLength(2);
+      expect(htmls[0]).toBe(htmls[1]);
+      expect(htmls[0]).toContain("P-0012");
+      expect(htmls[0]).toContain("27/11/2026");
+    });
+
+    it("o contexto entregue ao render nao contem custo, preco base nem nome do Athos", async () => {
+      const { service, storage } = montar();
+      const snap = await service.capturarSnapshot();
+      await service.gerarOficial(numerada(), snap);
+
+      const ctx = storage.renderHtmlFromSource.mock.calls[0][1];
+      const html = storage.renderPdfMultipagina.mock.calls[0][0] as string;
+      for (const proibido of ["7.777", "7,777", "ORIGINAL ATHOS", "custoUnitario", "precoBase", "nomeAthos"]) {
+        expect(JSON.stringify(ctx)).not.toContain(proibido);
+        expect(html).not.toContain(proibido);
+      }
+    });
+
+    it("item avulso (idproduto nulo) sai com codigo em branco", async () => {
+      const { service, storage } = montar();
+      const snap = await service.capturarSnapshot();
+      const p = numerada();
+      p.itens = [{ sequencia: 1, idproduto: null, nome: "Item avulso", quantidade: "1", precoUnitario: "9.90" }];
+
+      await service.gerarOficial(p, snap);
+
+      const ctx = storage.renderHtmlFromSource.mock.calls[0][1] as { itens: Array<{ codigo: string; unidade: string }> };
+      expect(ctx.itens[0]).toMatchObject({ codigo: "", unidade: "UN" });
+    });
+
+    it("preco zero no oficial vira erro legivel 422", async () => {
+      const { service, storage } = montar();
+      const snap = await service.capturarSnapshot();
+      const p = numerada();
+      p.itens = [{ sequencia: 1, idproduto: null, nome: "Sem preco", quantidade: "1", precoUnitario: "0.00" }];
+      try {
+        await service.gerarOficial(p, snap);
+        throw new Error("deveria falhar");
+      } catch (err) {
+        expect(err).toBeInstanceOf(PropostaError);
+        expect((err as PropostaError).getStatus()).toBe(422);
+      }
+      expect(storage.armazenarPdf).not.toHaveBeenCalled();
+    });
   });
 
   it("o contexto entregue ao render nao contem custo, preco base nem nome do Athos (D-12)", async () => {

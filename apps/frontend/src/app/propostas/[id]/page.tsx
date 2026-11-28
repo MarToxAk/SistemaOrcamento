@@ -2,18 +2,31 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import PasswordGate from "@/components/password-gate";
 import AdminShell from "../../contas-receber/admin-shell";
 import RecursosBootstrap from "../../contas-receber/_shared/recursos-bootstrap";
-import type { Assinante, AssinanteProposta, CamposCabecalho, PropostaDetalhe } from "../_shared/tipos";
+import type {
+  AnaliseLista,
+  Assinante,
+  AssinanteProposta,
+  CamposCabecalho,
+  ItemAvulsoEntrada,
+  PropostaComPulados,
+  PropostaDetalhe,
+  PuladoMargem,
+} from "../_shared/tipos";
 import {
   classeStatus,
   formatarDinheiro,
   mensagemDeErro,
+  nomeClienteProposta,
+  numeroDaProposta,
   podeEditar,
   rotuloStatus,
+  type ItemLote,
 } from "../_shared/formatadores";
 import BuscaProduto from "../_componentes/busca-produto";
+import ColarListaModal from "../_componentes/colar-lista-modal";
+import ItemAvulsoForm from "../_componentes/item-avulso-form";
 import TabelaItens, { type IntencaoItem } from "../_componentes/tabela-itens";
 import ClientePainel from "../_componentes/cliente-painel";
 import OrgaoPainel from "../_componentes/orgao-painel";
@@ -48,7 +61,7 @@ function BannerStatus({ proposta }: { proposta: PropostaDetalhe }) {
   if (proposta.status === "RASCUNHO") {
     return (
       <div className="alert alert-secondary" role="status">
-        Rascunho: ainda não foi lançado no Athos e pode ser editado.
+        Rascunho: ainda não foi gerado e pode ser editado.
       </div>
     );
   }
@@ -59,10 +72,17 @@ function BannerStatus({ proposta }: { proposta: PropostaDetalhe }) {
       </div>
     );
   }
-  const texto =
-    proposta.idorcamentoAthos != null
-      ? `Proposta nº ${proposta.idorcamentoAthos} lançada no Athos. Não pode ser editada; duplique para alterar.`
-      : "Proposta cancelada antes de ser lançada. Não pode ser editada; duplique para alterar.";
+  const numero = numeroDaProposta(proposta);
+  let texto: string;
+  if (numero === null) {
+    texto = "Proposta cancelada antes de ser gerada. Não pode ser editada; duplique para alterar.";
+  } else if (proposta.numeroExibicao && proposta.idorcamentoAthos != null) {
+    texto = `Proposta ${numero} gerada. Não pode ser editada; duplique para alterar. Lançada no Athos: orçamento nº ${proposta.idorcamentoAthos}.`;
+  } else if (proposta.numeroExibicao) {
+    texto = `Proposta ${numero} gerada. Não pode ser editada; duplique para alterar.`;
+  } else {
+    texto = `Proposta nº ${numero} lançada no Athos. Não pode ser editada; duplique para alterar.`;
+  }
   return (
     <div className="alert alert-warning" role="status">
       {texto}
@@ -79,6 +99,7 @@ function DetalheProposta({ id }: { id: string }) {
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const requisicao = useRef(0);
+  const [colando, setColando] = useState(false);
   const [assinante, setAssinante] = useState<Assinante>(ASSINANTE_VAZIO);
   const assinanteIniciado = useRef(false);
   const chaveAssinante = `proposta-assinante:${id}`;
@@ -164,6 +185,47 @@ function DetalheProposta({ id }: { id: string }) {
     [enviar],
   );
 
+  /** Item avulso: so nome, quantidade, unidade e custo; nunca preco (o servidor cria o item sem preco). */
+  const adicionarAvulso = useCallback(
+    (item: ItemAvulsoEntrada) => {
+      const corpo: Record<string, unknown> = { nome: item.nome, quantidade: item.quantidade };
+      if (item.unidade !== undefined && item.unidade !== "") corpo.unidade = item.unidade;
+      if (item.custoUnitario !== undefined) corpo.custoUnitario = item.custoUnitario;
+      return enviar("POST", "/itens", corpo, "Não foi possível adicionar o item.");
+    },
+    [enviar],
+  );
+
+  /** Previa da lista colada: o servidor entende o texto (rota sem id); nada e gravado. */
+  const analisarLista = useCallback(
+    async (texto: string): Promise<{ erro: string | null; analise: AnaliseLista | null }> => {
+      const padrao = "Não foi possível analisar a lista.";
+      try {
+        const res = await fetch("/api/propostas/lista/analisar", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ texto }),
+        });
+        const dados: unknown = await res.json().catch(() => null);
+        if (!res.ok) return { erro: mensagemDeErro(dados, padrao), analise: null };
+        if (dados === null || typeof dados !== "object" || !Array.isArray((dados as AnaliseLista).linhas)) {
+          return { erro: padrao, analise: null };
+        }
+        return { erro: null, analise: dados as AnaliseLista };
+      } catch {
+        return { erro: padrao, analise: null };
+      }
+    },
+    [],
+  );
+
+  /** Cria os itens avulsos da lista colada em uma chamada; so nome, quantidade e unidade (nunca preco nem custo). */
+  const adicionarLote = useCallback(
+    (itens: ItemLote[]) =>
+      enviar("POST", "/itens/lote", { itens }, "Não foi possível adicionar os itens."),
+    [enviar],
+  );
+
   const editarItem = useCallback(
     (itemId: string, intencao: IntencaoItem) =>
       enviar("PATCH", `/itens/${encodeURIComponent(itemId)}`, intencao, "Não foi possível salvar o item."),
@@ -176,10 +238,30 @@ function DetalheProposta({ id }: { id: string }) {
     [enviar],
   );
 
-  const aplicarPercentual = useCallback(
-    (percentual: number) =>
-      enviar("POST", "/aplicar-percentual", { percentual }, "Não foi possível aplicar o percentual."),
-    [enviar],
+  /**
+   * Aplica a mesma margem sobre o custo de todos os itens. A resposta e o detalhe da proposta mais `pulados`
+   * (itens sem custo, que ficaram como estavam): le o corpo uma vez, usa o detalhe como novo estado da tela e
+   * devolve os pulados ao componente.
+   */
+  const aplicarMargem = useCallback(
+    async (margem: number): Promise<{ erro: string | null; pulados: PuladoMargem[] }> => {
+      const padrao = "Não foi possível aplicar a margem.";
+      try {
+        const res = await fetch(`/api/propostas/${encodeURIComponent(id)}/aplicar-margem`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ margem }),
+        });
+        const dados: unknown = await res.json().catch(() => null);
+        if (!res.ok) return { erro: mensagemDeErro(dados, padrao), pulados: [] };
+        const { pulados, ...detalhe } = dados as PropostaComPulados;
+        setProposta(detalhe as PropostaDetalhe);
+        return { erro: null, pulados: Array.isArray(pulados) ? pulados : [] };
+      } catch {
+        return { erro: padrao, pulados: [] };
+      }
+    },
+    [id],
   );
 
   if (carregando && !proposta) {
@@ -203,7 +285,8 @@ function DetalheProposta({ id }: { id: string }) {
     );
   }
 
-  const nomeCliente = proposta.cliente?.razaoSocial ?? proposta.cliente?.nomeFantasia ?? null;
+  const nomeCliente = nomeClienteProposta(proposta);
+  const numeroProposta = numeroDaProposta(proposta);
   // Regra de edicao decidida em um so lugar (D-08) e repassada aos paineis e a tabela.
   const desabilitado = !podeEditar(proposta.status);
 
@@ -213,7 +296,7 @@ function DetalheProposta({ id }: { id: string }) {
         <div className="pa-card-header">
           <div className="d-flex flex-wrap align-items-center gap-2">
             <span className="fw-semibold">
-              {proposta.idorcamentoAthos != null ? `Proposta ${proposta.idorcamentoAthos}` : "Proposta (rascunho)"}
+              {numeroProposta !== null ? `Proposta ${numeroProposta}` : "Proposta (rascunho)"}
             </span>
             <span className={`badge ${classeStatus(proposta.status)}`}>{rotuloStatus(proposta.status)}</span>
           </div>
@@ -222,7 +305,13 @@ function DetalheProposta({ id }: { id: string }) {
           <div className="row g-3">
             <div className="col-md-8">
               <div className="small text-muted">Cliente</div>
-              <div>{nomeCliente ? String(nomeCliente) : "Sem cliente"}</div>
+              <div>{nomeCliente ?? "Sem cliente"}</div>
+              {proposta.numeroExibicao && proposta.idorcamentoAthos != null ? (
+                <div className="small text-muted mt-1">
+                  Athos: orçamento nº {proposta.idorcamentoAthos}
+                  {proposta.senhaBalcao != null ? ` · Senha do balcão: ${proposta.senhaBalcao}` : ""}
+                </div>
+              ) : null}
             </div>
             <div className="col-md-4">
               <div className="small text-muted">Total</div>
@@ -253,10 +342,31 @@ function DetalheProposta({ id }: { id: string }) {
 
       {!desabilitado ? (
         <div className="pa-card mb-3">
+          <div className="pa-card-header">
+            <span className="fw-semibold">Adicionar item</span>
+          </div>
           <div className="pa-card-body">
+            <div className="fw-semibold small mb-2">Buscar produto do Athos</div>
             <BuscaProduto onAdicionar={adicionarItem} />
+            <hr className="my-3" />
+            <div className="fw-semibold small mb-2">Item avulso (sem cadastro no Athos)</div>
+            <ItemAvulsoForm onAdicionar={adicionarAvulso} />
+            <hr className="my-3" />
+            <div className="fw-semibold small mb-2">Lista do pedido</div>
+            <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => setColando(true)}>
+              <i className="bi bi-clipboard me-1" />
+              Colar lista
+            </button>
           </div>
         </div>
+      ) : null}
+
+      {colando && !desabilitado ? (
+        <ColarListaModal
+          onAnalisar={analisarLista}
+          onConfirmar={adicionarLote}
+          onFechar={() => setColando(false)}
+        />
       ) : null}
 
       <div className="pa-card">
@@ -271,7 +381,7 @@ function DetalheProposta({ id }: { id: string }) {
             desabilitado={desabilitado}
             onEditar={editarItem}
             onRemover={removerItem}
-            onAplicarPercentual={aplicarPercentual}
+            onAplicarMargem={aplicarMargem}
           />
         </div>
       </div>
@@ -284,10 +394,7 @@ export default function PropostaPage() {
   const id = params?.id ?? "";
 
   return (
-    <PasswordGate
-      title="Proposta"
-      description="Esta área exibe propostas comerciais com custo e margem. Digite a senha de configurações para continuar."
-    >
+    <>
       <RecursosBootstrap />
       <AdminShell
         activeHref="/propostas"
@@ -302,6 +409,6 @@ export default function PropostaPage() {
       >
         {id ? <DetalheProposta key={id} id={id} /> : null}
       </AdminShell>
-    </PasswordGate>
+    </>
   );
 }

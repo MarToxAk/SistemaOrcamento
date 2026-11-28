@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import PasswordGate from "@/components/password-gate";
 import AdminShell from "../contas-receber/admin-shell";
 import RecursosBootstrap from "../contas-receber/_shared/recursos-bootstrap";
 import {
@@ -110,8 +109,8 @@ function ListaDePropostas() {
             type="search"
             className="form-control form-control-sm ms-auto"
             style={{ maxWidth: 320 }}
-            placeholder="Buscar por número do orçamento ou cliente"
-            aria-label="Buscar por número do orçamento ou cliente"
+            placeholder="Buscar por número (P-0001 ou do Athos) ou cliente"
+            aria-label="Buscar por número (P-0001 ou do Athos) ou cliente"
             value={campoBusca}
             onChange={(e) => setCampoBusca(e.target.value)}
           />
@@ -151,7 +150,12 @@ function ListaDePropostas() {
               <tbody>
                 {lista.itens.map((p) => (
                   <tr key={p.id}>
-                    <td>{p.idorcamentoAthos != null ? p.idorcamentoAthos : "Rascunho"}</td>
+                    <td>
+                      {p.numeroExibicao ?? "Rascunho"}
+                      {p.numeroProposta != null && p.idorcamentoAthos != null && (
+                        <div className="small text-muted">Athos nº {p.idorcamentoAthos}</div>
+                      )}
+                    </td>
                     <td>{p.clienteNome ?? "Sem cliente"}</td>
                     <td className="text-end">{p.total}</td>
                     <td>
@@ -228,10 +232,7 @@ export default function PropostasPage() {
   }
 
   return (
-    <PasswordGate
-      title="Propostas"
-      description="Esta área exibe propostas comerciais com custo e margem. Digite a senha de configurações para continuar."
-    >
+    <>
       <RecursosBootstrap />
       <AdminShell
         activeHref="/propostas"
@@ -251,6 +252,6 @@ export default function PropostasPage() {
         )}
         <ListaDePropostas />
       </AdminShell>
-    </PasswordGate>
+    </>
   );
 }

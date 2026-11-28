@@ -1,7 +1,10 @@
 import { Transform, Type } from "class-transformer";
 import { PropostaStatus } from "@prisma/client";
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
   Equals,
+  IsArray,
   IsEnum,
   IsIn,
   IsInt,
@@ -66,12 +69,30 @@ export class CreatePropostaDto {
   clienteOverride?: ClienteOverrideDto | null;
 }
 
-/** Adicionar item: o servidor busca preco e custo no Athos (D-01). */
+/**
+ * Adicionar item. Com `idproduto` o servidor busca nome, unidade, custo e preco no Athos (D-01). Sem `idproduto`
+ * o item e AVULSO (Fase 56): nome, unidade e custo digitados, sem preco ate o vendedor definir margem ou valor.
+ * Nenhum campo de preco final e aceito (T-55-20, T-56-19): o servidor sempre recalcula.
+ */
 export class AddItemPropostaDto {
+  @IsOptional()
   @IsInt()
   @Min(1)
   @Max(INT4_MAX)
-  idproduto!: number;
+  idproduto?: number;
+
+  /** So item avulso. */
+  @IsOptional() @IsString() @MaxLength(200) nome?: string;
+
+  /** So item avulso; padrao "UN". */
+  @IsOptional() @IsString() @MaxLength(10) unidade?: string;
+
+  /** So item avulso: custo unitario em reais (ate 3 casas). */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  @Max(1000000)
+  custoUnitario?: number;
 
   @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0.001)
@@ -79,25 +100,62 @@ export class AddItemPropostaDto {
   quantidade!: number;
 }
 
+/**
+ * Um item da colagem em lote (Fase 56, "Colar lista"): sempre avulso, sem custo e sem preco. Nenhum campo de preco
+ * ou custo e aceito (T-55-20, T-56-19): o custo vem depois, linha a linha.
+ */
+export class ItemLoteDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  nome!: string;
+
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0.001)
+  @Max(10000)
+  quantidade!: number;
+
+  /** Padrao "UN" quando vazio ou ausente. */
+  @IsOptional() @IsString() @MaxLength(10) unidade?: string;
+}
+
+/** Criar varios itens avulsos de uma vez (ate 200, em transacao unica; T-56-23, T-56-24). */
+export class AddItensLoteDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => ItemLoteDto)
+  itens!: ItemLoteDto[];
+}
+
+/** Texto colado para a previa da colagem (Fase 56). Vazio e aceito (devolve lista vazia); ate 20000 caracteres (T-56-23). */
+export class AnalisarListaDto {
+  @IsString()
+  @MaxLength(20000)
+  texto!: string;
+}
+
 /** Atualizacao parcial do cabecalho (rascunho): mesmos campos da criacao; null limpa o campo. */
 export class UpdatePropostaDto extends CreatePropostaDto {}
 
 /**
- * Ajuste de preco de um item. PERCENTUAL: porcentagem sobre o preco base (-99.999 a 1000). VALOR: o novo preco
- * unitario final em reais (substitui o preco base, nao e acrescimo, D-02a). MARGEM: margem % sobre o CUSTO do
- * produto, maior que -100 (o teto de 100000 e aplicado no util; D-31). NENHUM: volta ao preco base.
+ * Ajuste de preco de um item. VALOR: o novo preco unitario final em reais (substitui o preco base, nao e
+ * acrescimo, D-02a). MARGEM: margem % sobre o CUSTO do item, maior que -100 (o teto de 100000 e aplicado no
+ * util; D-31). NENHUM: item do Athos volta ao preco do cadastro; item avulso volta a "sem preco". O ajuste
+ * PERCENTUAL foi removido da entrada (Fase 56): existe so como leitura de item legado e responde 400 aqui.
  */
 export class AjusteItemDto {
-  @IsIn(["PERCENTUAL", "VALOR", "MARGEM", "NENHUM"])
-  tipo!: "PERCENTUAL" | "VALOR" | "MARGEM" | "NENHUM";
+  @IsIn(["VALOR", "MARGEM", "NENHUM"])
+  tipo!: "VALOR" | "MARGEM" | "NENHUM";
 
   @IsOptional()
   @IsNumber(
     { maxDecimalPlaces: 3 },
-    { message: "valor deve ser numero: percentual (ate 3 casas) ou preco unitario em reais (ate 2 casas)" },
+    { message: "valor deve ser numero: margem (ate 3 casas) ou preco unitario em reais (ate 2 casas)" },
   )
-  @Min(-99.999, { message: "valor abaixo do minimo: percentual maior que -100 ou preco unitario maior que zero" })
-  @Max(1000000, { message: "valor acima do maximo aceito para percentual ou preco unitario" })
+  @Min(-99.999, { message: "valor abaixo do minimo: margem maior que -100 ou preco unitario maior que zero" })
+  @Max(1000000, { message: "valor acima do maximo aceito para margem ou preco unitario" })
   valor?: number;
 }
 
@@ -121,18 +179,34 @@ export class UpdateItemPropostaDto {
   @MaxLength(300)
   descricaoCurta?: string | null;
 
+  /** Custo unitario em reais (ate 3 casas); zero deixa a margem indisponivel para o item. */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  @Max(1000000)
+  custoUnitario?: number;
+
+  /** Vazio ou null limpa a unidade. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  unidade?: string | null;
+
   @IsOptional()
   @ValidateNested()
   @Type(() => AjusteItemDto)
   ajuste?: AjusteItemDto;
 }
 
-/** Aplicar a mesma porcentagem ao preco base de todos os itens (D-11). 0 limpa os ajustes. */
-export class AplicarPercentualDto {
+/**
+ * Aplicar a mesma margem % sobre o CUSTO de cada item com custo (Fase 56, substitui "Aplicar % em todos").
+ * Maior que -100; margem 0 = preco igual ao custo (nao limpa o ajuste). Itens sem custo sao pulados.
+ */
+export class AplicarMargemDto {
   @IsNumber({ maxDecimalPlaces: 3 })
   @Min(-99.999)
-  @Max(1000)
-  percentual!: number;
+  @Max(100000)
+  margem!: number;
 }
 
 /** Filtros da listagem (paginada, tamanho maximo 100). */
@@ -141,7 +215,7 @@ export class ListarPropostasQueryDto {
   @IsEnum(PropostaStatus)
   status?: PropostaStatus;
 
-  /** Numero do orcamento (numerico) ou nome do cliente. */
+  /** Numero da proposta (P-0001), numero do orcamento do Athos ou nome do cliente. */
   @IsOptional()
   @IsString()
   @MaxLength(100)
@@ -177,8 +251,8 @@ export class AtualizarStatusPropostaDto {
 }
 
 /**
- * Gerar a proposta (lancar no Athos + PDF oficial, D-07). `confirmar` e a confirmacao explicita do botao
- * "Gerar proposta e lancar no Athos" e tambem e exigida no servidor. Assinante do documento (D-19).
+ * Gerar a proposta: emite o PDF oficial com numero proprio, sem Athos (D-07 revisado). `confirmar` e a
+ * confirmacao explicita do botao de gerar e tambem e exigida no servidor. Assinante do documento (D-19).
  */
 export class GerarPropostaDto {
   @IsString()
@@ -189,7 +263,18 @@ export class GerarPropostaDto {
   @IsOptional() @IsString() @MaxLength(120) assinanteCargo?: string;
   @IsOptional() @IsString() @MaxLength(20) assinanteCpf?: string;
 
-  @Equals(true, { message: "confirmar deve ser true: a geracao lanca o orcamento no Athos e nao pode ser desfeita" })
+  @Equals(true, { message: "confirmar deve ser true: gerar emite o PDF oficial com numero proprio e nao pode ser desfeito" })
+  confirmar!: boolean;
+}
+
+/**
+ * Lancar no Athos (Fase 56, plano 08): acao opcional posterior a gerar. `confirmar` e a caixa de ciencia da
+ * tela e tambem e exigida no servidor, porque o lancamento cria um orcamento real no Athos de producao.
+ */
+export class LancarNoAthosDto {
+  @Equals(true, {
+    message: "confirmar deve ser true: lancar cria um orcamento real no Athos de producao e nao pode ser desfeito",
+  })
   confirmar!: boolean;
 }
 

@@ -75,21 +75,24 @@ export function temCusto(custoUnitario: string | null | undefined): boolean {
   return /[1-9]/.test(d.inteiro) || /[1-9]/.test(d.fracao) ? !d.negativo : false;
 }
 
-export type TipoAjusteTela = "NENHUM" | "PERCENTUAL" | "VALOR" | "MARGEM";
+export type TipoAjusteTela = "NENHUM" | "VALOR" | "MARGEM";
 
-/** Tipos de ajuste oferecidos no seletor, em ordem fixa; MARGEM so quando o item tem custo (D-31). */
+/**
+ * Tipos de ajuste oferecidos no seletor, em ordem fixa; MARGEM so quando o item tem custo (D-31). PERCENTUAL nao
+ * e mais oferecido (Fase 56): so existe como rotulo somente leitura de item legado.
+ */
 export function tiposDeAjuste(custoUnitario: string | null | undefined): TipoAjusteTela[] {
-  const base: TipoAjusteTela[] = ["NENHUM", "PERCENTUAL", "VALOR"];
+  const base: TipoAjusteTela[] = ["NENHUM", "VALOR"];
   return temCusto(custoUnitario) ? [...base, "MARGEM"] : base;
 }
 
-/** Rotulo do tipo de ajuste no seletor; tipo desconhecido volta como veio. */
+/** Rotulo do tipo de ajuste; PERCENTUAL e somente leitura (item legado, fora do seletor). Desconhecido volta como veio. */
 export function rotuloAjuste(tipo: string): string {
   switch (tipo) {
     case "NENHUM":
       return "Nenhum";
     case "PERCENTUAL":
-      return "Percentual %";
+      return "Percentual % (legado)";
     case "VALOR":
       return "Preço final R$";
     case "MARGEM":
@@ -149,19 +152,117 @@ export function podeEditar(status: string | null | undefined): boolean {
   return status === "RASCUNHO";
 }
 
+/** Item avulso (sem produto do Athos): a flag do servidor ou o `idproduto` nulo. */
+export function ehItemAvulso(item: { avulso?: boolean | null; idproduto?: number | null }): boolean {
+  return item.avulso === true || item.idproduto === null;
+}
+
+/** Codigo exibido na tabela: o `idproduto` como texto, ou "—" para item avulso. */
+export function codigoItem(item: { avulso?: boolean | null; idproduto?: number | null }): string {
+  if (ehItemAvulso(item) || item.idproduto === undefined) return SEM_VALOR;
+  return String(item.idproduto);
+}
+
 /**
- * Apresentacao da linha do item. A decisao vem do servidor (`abaixoDoCusto`, calculada por `calcularMargem`);
- * esta funcao NAO compara preco, custo ou margem e nunca indica bloqueio (D-13): so destaca.
+ * Aviso dos itens que "Aplicar margem em todos" nao tocou por falta de custo, em pt-BR:
+ * "2 itens pulados por falta de custo: linha 2 (Caneta), linha 5 (Papel)". Lista vazia ou invalida = "".
  */
-export function linhaEstado(item: { abaixoDoCusto?: boolean | null }): { classe: string; alerta: string | null } {
+export function resumoPulados(pulados: unknown): string {
+  if (!Array.isArray(pulados)) return "";
+  const validos = pulados.filter(
+    (p): p is { sequencia: number; nome: string } =>
+      p !== null &&
+      typeof p === "object" &&
+      Number.isInteger((p as { sequencia?: unknown }).sequencia) &&
+      typeof (p as { nome?: unknown }).nome === "string",
+  );
+  if (validos.length === 0) return "";
+  const n = validos.length;
+  const cabecalho = `${n} ${n === 1 ? "item pulado" : "itens pulados"} por falta de custo`;
+  return `${cabecalho}: ${validos.map((p) => `linha ${p.sequencia} (${p.nome})`).join(", ")}`;
+}
+
+/**
+ * Apresentacao da linha do item. A decisao vem do servidor (`abaixoDoCusto`, calculada por `calcularMargem`, e
+ * `semPreco`); esta funcao NAO compara preco, custo ou margem e nunca indica bloqueio (D-13): so destaca.
+ * `abaixoDoCusto` tem prioridade sobre `semPreco`.
+ */
+export function linhaEstado(item: {
+  abaixoDoCusto?: boolean | null;
+  semPreco?: boolean | null;
+}): { classe: string; alerta: string | null } {
   if (item.abaixoDoCusto === true) {
     return { classe: "table-danger", alerta: "Preço abaixo do custo" };
+  }
+  if (item.semPreco === true) {
+    return { classe: "table-warning", alerta: "Sem preço: informe o preço final ou aplique a margem" };
   }
   return { classe: "", alerta: null };
 }
 
 /**
- * Habilitacao do botao que lanca a proposta no Athos (acao one-way, D-07): exige a ciencia do operador, o
+ * Numero exibido da proposta: o numero proprio ("P-0001", pronto do servidor) ou, em proposta legada sem numero
+ * proprio, o numero do orcamento do Athos como texto. Sem nenhum dos dois = null (rascunho).
+ */
+export function numeroDaProposta(proposta: {
+  numeroExibicao?: string | null;
+  idorcamentoAthos?: number | null;
+}): string | null {
+  const proprio = proposta?.numeroExibicao;
+  if (typeof proprio === "string" && proprio.trim() !== "") return proprio.trim();
+  const athos = proposta?.idorcamentoAthos;
+  if (typeof athos === "number" && Number.isInteger(athos)) return String(athos);
+  return null;
+}
+
+function textoPreenchido(valor: unknown): string | null {
+  if (typeof valor !== "string") return null;
+  const limpo = valor.trim();
+  return limpo === "" ? null : limpo;
+}
+
+/**
+ * Nome do cliente da proposta: o digitado (`clienteOverride.razaoSocial`) vence; senao a razao social do Athos,
+ * senao o nome fantasia. Texto vazio ou so de espacos conta como ausente. Sem nome = null.
+ */
+export function nomeClienteProposta(proposta: {
+  cliente?: { razaoSocial?: string | null; nomeFantasia?: string | null } | null;
+  clienteOverride?: { razaoSocial?: string | null } | null;
+}): string | null {
+  return (
+    textoPreenchido(proposta?.clienteOverride?.razaoSocial) ??
+    textoPreenchido(proposta?.cliente?.razaoSocial) ??
+    textoPreenchido(proposta?.cliente?.nomeFantasia)
+  );
+}
+
+/**
+ * O que falta para gerar, em frases pt-BR e na ordem do servidor (cliente, itens, linhas sem preco). Lista vazia =
+ * pode gerar. E so explicacao: quem decide e o servidor, que recusa o mesmo.
+ */
+export function bloqueiosParaGerar(entrada: {
+  itens: ReadonlyArray<{ sequencia: number; semPreco?: boolean | null }>;
+  clienteNome: string | null | undefined;
+}): string[] {
+  const bloqueios: string[] = [];
+  if (textoPreenchido(entrada?.clienteNome) === null) {
+    bloqueios.push("Informe o cliente da proposta (do Athos ou digitado).");
+  }
+  const itens = Array.isArray(entrada?.itens) ? entrada.itens : [];
+  if (itens.length === 0) {
+    bloqueios.push("Adicione pelo menos um item.");
+  }
+  const semPreco = itens.filter((i) => i?.semPreco === true).map((i) => i.sequencia);
+  if (semPreco.length > 0) {
+    bloqueios.push(
+      `Itens sem preço: ${semPreco.length === 1 ? "linha" : "linhas"} ${semPreco.join(", ")}. Informe o preço final ou aplique a margem.`,
+    );
+  }
+  return bloqueios;
+}
+
+/**
+ * Habilitacao do botao que gera a proposta (acao one-way, D-07): exige a ciencia do operador, o
  * nome do assinante com ao menos um caractere nao espaco e nenhuma chamada pendente (sem duplo disparo).
  */
 export function podeGerar(entrada: { ciencia: boolean; assinanteNome: string; pendente: boolean }): boolean {
@@ -174,22 +275,216 @@ export function podeGerar(entrada: { ciencia: boolean; assinanteNome: string; pe
 }
 
 /**
- * Acoes que a tela oferece por status, na ordem de exibicao. "gerar" (one-way) so existe em RASCUNHO; "pdf" so
- * quando o servidor informa PDF disponivel; status desconhecido ou fora do formato exato = nenhuma acao.
+ * Habilitacao do botao que lanca a proposta no Athos (acao one-way e opcional): exige a ciencia do operador e
+ * nenhuma chamada pendente (sem duplo disparo). Se o lancamento e possivel quem decide e o servidor.
  */
-export function acoesDisponiveis(status: string | null | undefined, pdfDisponivel: boolean): string[] {
-  const pdf = pdfDisponivel === true ? ["pdf"] : [];
+export function podeLancar(entrada: { ciencia: boolean; pendente: boolean }): boolean {
+  return entrada.ciencia === true && entrada.pendente === false;
+}
+
+/** Estado da proposta que muda as acoes de uma proposta ENVIADA (so existe a partir da Fase 56). */
+export interface OpcoesAcoes {
+  /** A proposta ja tem orcamento no Athos: "lancar" some. */
+  jaLancada?: boolean;
+  /** Reserva do lancamento no Athos presa: oferece "recuperar". */
+  lancamentoAthosEmAndamento?: boolean;
+  /**
+   * A proposta ja foi emitida (tem numero). O servidor regenera o PDF a partir do retrato da emissao quando o arquivo
+   * nao foi gravado, entao "pdf" fica disponivel mesmo com `pdfDisponivel` falso (WR-02).
+   */
+  emitida?: boolean;
+}
+
+/**
+ * Acoes que a tela oferece por status, na ordem de exibicao. "gerar" (one-way) so existe em RASCUNHO; "pdf" so
+ * quando o servidor informa PDF disponivel (ou a proposta ja foi emitida, `opcoes.emitida`); status desconhecido ou fora do formato exato = nenhuma acao.
+ * Sem `opcoes` o resultado e o da Fase 55; com `opcoes`, ENVIADA ganha "lancar" (so quando ainda nao lancada) e
+ * "recuperar" (so com reserva presa). FECHADA e CANCELADA nunca oferecem "lancar".
+ */
+export function acoesDisponiveis(
+  status: string | null | undefined,
+  pdfDisponivel: boolean,
+  opcoes?: OpcoesAcoes,
+): string[] {
+  const pdf = pdfDisponivel === true || opcoes?.emitida === true ? ["pdf"] : [];
   switch (status) {
     case "RASCUNHO":
       return ["previa", "gerar", "cancelar"];
     case "LANCANDO":
       return ["recuperar"];
-    case "ENVIADA":
-      return [...pdf, "duplicar", "fechar", "cancelar"];
+    case "ENVIADA": {
+      if (!opcoes) return [...pdf, "duplicar", "fechar", "cancelar"];
+      const lancar = opcoes.jaLancada === true ? [] : ["lancar"];
+      const recuperar = opcoes.lancamentoAthosEmAndamento === true ? ["recuperar"] : [];
+      return [...pdf, ...lancar, ...recuperar, "duplicar", "fechar", "cancelar"];
+    }
     case "FECHADA":
     case "CANCELADA":
       return [...pdf, "duplicar"];
     default:
       return [];
   }
+}
+
+const QUANTIDADE_MINIMA_LOTE = 0.001;
+const QUANTIDADE_MAXIMA_LOTE = 10000;
+
+/**
+ * Le a quantidade de UM campo de formulario (virgula ou ponto, ate 3 casas, de 0,001 a 10.000) e devolve o numero ou
+ * null. E validacao de campo, NAO parser do formato da colagem: quem entende o texto colado e o servidor.
+ */
+export function lerQuantidadeLote(texto: unknown): number | null {
+  if (typeof texto === "number") {
+    if (!Number.isFinite(texto)) return null;
+    return lerQuantidadeLote(String(texto));
+  }
+  if (typeof texto !== "string") return null;
+  const limpo = texto.trim().replace(",", ".");
+  if (!/^\d{1,5}(\.\d{1,3})?$/.test(limpo)) return null;
+  const valor = Number(limpo);
+  if (!(valor >= QUANTIDADE_MINIMA_LOTE) || valor > QUANTIDADE_MAXIMA_LOTE) return null;
+  return valor;
+}
+
+/**
+ * Linha da previa como a tela a mantem. `quantidade` aceita o numero devolvido pelo servidor ou o texto digitado na
+ * correcao. `erro` e a mensagem original do servidor; `corrigida` indica que o operador mexeu na linha (so entao uma
+ * linha marcada com erro passa a valer); `removida` tira a linha da confirmacao.
+ */
+export interface LinhaPrevia {
+  linha?: number;
+  textoOriginal?: string;
+  nome?: string;
+  quantidade?: number | string;
+  unidade?: string;
+  erro?: string;
+  ignorada?: boolean;
+  corrigida?: boolean;
+  removida?: boolean;
+}
+
+export interface ItemLote {
+  nome: string;
+  quantidade: number;
+  unidade?: string;
+}
+
+/** Converte a linha em item do lote, ou null quando ainda nao vale (ignorada, removida, com erro nao corrigido, ilegivel). */
+function itemDaLinha(linha: LinhaPrevia | null | undefined): ItemLote | null {
+  if (linha === null || typeof linha !== "object") return null;
+  if (linha.ignorada === true || linha.removida === true) return null;
+  if (typeof linha.erro === "string" && linha.erro !== "" && linha.corrigida !== true) return null;
+  if (typeof linha.nome !== "string") return null;
+  const nome = linha.nome.trim();
+  if (nome === "" || nome.length > 200) return null;
+  const quantidade = lerQuantidadeLote(linha.quantidade);
+  if (quantidade === null) return null;
+  const item: ItemLote = { nome, quantidade };
+  if (typeof linha.unidade === "string") {
+    const unidade = linha.unidade.trim();
+    if (unidade !== "") {
+      if (unidade.length > 10) return null;
+      item.unidade = unidade;
+    }
+  }
+  return item;
+}
+
+/**
+ * Corpo de `POST /itens/lote`: so as linhas validas, na ordem original, com apenas `nome`, `quantidade` e `unidade`
+ * (nunca preco nem custo). Entrada que nao e lista = lista vazia.
+ */
+export function montarItensLote(linhas: ReadonlyArray<LinhaPrevia> | null | undefined): ItemLote[] {
+  if (!Array.isArray(linhas)) return [];
+  const itens: ItemLote[] = [];
+  for (const linha of linhas) {
+    const item = itemDaLinha(linha);
+    if (item) itens.push(item);
+  }
+  return itens;
+}
+
+/** Contagem da previa agora (apos correcoes e remocoes): validas, para corrigir e ignoradas. Removidas nao contam. */
+export function contarPrevia(
+  linhas: ReadonlyArray<LinhaPrevia> | null | undefined,
+): { validas: number; invalidas: number; ignoradas: number } {
+  const contagem = { validas: 0, invalidas: 0, ignoradas: 0 };
+  if (!Array.isArray(linhas)) return contagem;
+  for (const linha of linhas) {
+    if (linha === null || typeof linha !== "object" || linha.removida === true) continue;
+    if (linha.ignorada === true) contagem.ignoradas += 1;
+    else if (itemDaLinha(linha)) contagem.validas += 1;
+    else contagem.invalidas += 1;
+  }
+  return contagem;
+}
+
+function contagemValida(n: unknown): n is number {
+  return typeof n === "number" && Number.isInteger(n) && n >= 0;
+}
+
+/**
+ * Resumo da previa em pt-BR: "12 linhas lidas, 1 ignorada, 2 para corrigir" (partes zeradas omitidas, plural correto,
+ * "Nenhuma linha lida" quando nada foi lido). Entrada invalida = "".
+ */
+export function resumoAnalise(analise: unknown): string {
+  if (analise === null || typeof analise !== "object") return "";
+  const { validas, invalidas, ignoradas } = analise as { validas?: unknown; invalidas?: unknown; ignoradas?: unknown };
+  if (!contagemValida(validas) || !contagemValida(invalidas) || !contagemValida(ignoradas)) return "";
+  const partes: string[] = [];
+  partes.push(validas === 0 ? "Nenhuma linha lida" : `${validas} ${validas === 1 ? "linha lida" : "linhas lidas"}`);
+  if (ignoradas > 0) partes.push(`${ignoradas} ${ignoradas === 1 ? "ignorada" : "ignoradas"}`);
+  if (invalidas > 0) partes.push(`${invalidas} para corrigir`);
+  return partes.join(", ");
+}
+
+export const LIMITE_CARACTERES_COLAGEM = 20000;
+export const LIMITE_LINHAS_COLAGEM = 200;
+
+/**
+ * Checagem de tamanho ANTES de chamar o servidor (o servidor recusa o mesmo: 20.000 caracteres e 200 linhas).
+ * Devolve a mensagem em pt-BR ou null quando pode enviar. Nao interpreta o formato do texto.
+ */
+export function validarTextoColado(texto: unknown): string | null {
+  if (typeof texto !== "string" || texto.trim() === "") return "Cole a lista antes de analisar.";
+  if (texto.length > LIMITE_CARACTERES_COLAGEM) return "O texto passa de 20.000 caracteres. Cole a lista em partes menores.";
+  const linhas = texto.split(/\r\n|\r|\n/).filter((l) => l.trim() !== "").length;
+  if (linhas > LIMITE_LINHAS_COLAGEM) return "A lista passa de 200 linhas. Cole em partes menores.";
+  return null;
+}
+
+/**
+ * Previa editavel a partir da resposta do servidor: nome, quantidade (em texto, para o campo) e unidade. Linhas com
+ * erro mantem a mensagem do servidor e so valem depois de corrigidas pelo operador.
+ */
+export function linhasDaAnalise(analise: unknown): LinhaPrevia[] {
+  if (analise === null || typeof analise !== "object") return [];
+  const linhas = (analise as { linhas?: unknown }).linhas;
+  if (!Array.isArray(linhas)) return [];
+  const resultado: LinhaPrevia[] = [];
+  for (const l of linhas) {
+    if (l === null || typeof l !== "object") continue;
+    const o = l as Record<string, unknown>;
+    const linha: LinhaPrevia = {
+      linha: typeof o.linha === "number" ? o.linha : resultado.length + 1,
+      textoOriginal: typeof o.textoOriginal === "string" ? o.textoOriginal : "",
+      nome: typeof o.nome === "string" ? o.nome : "",
+      quantidade:
+        typeof o.quantidade === "string"
+          ? o.quantidade.replace(".", ",")
+          : typeof o.quantidade === "number"
+            ? String(o.quantidade).replace(".", ",")
+            : "",
+      unidade: typeof o.unidade === "string" ? o.unidade : "",
+    };
+    if (typeof o.erro === "string" && o.erro !== "") linha.erro = o.erro;
+    if (o.ignorada === true) linha.ignorada = true;
+    resultado.push(linha);
+  }
+  return resultado;
+}
+
+/** O botao de confirmar o lote so habilita com ao menos 1 item e nenhuma chamada pendente (sem duplo disparo). */
+export function podeConfirmarLote(entrada: { itens: ReadonlyArray<unknown>; pendente: boolean }): boolean {
+  return Array.isArray(entrada.itens) && entrada.itens.length >= 1 && entrada.pendente === false;
 }

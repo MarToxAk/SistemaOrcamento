@@ -24,3 +24,10 @@ Decisoes (2026-11-27, respostas do usuario):
 - Promocao: usar o preco promocional so se valida; `precovendaproduto` ja confere promocaostatus e o periodo de datas.
 - Validado: o Balcao do Athos grava preco alterado como `valoritem` com desconto 0 (captura Frida 2026-11-27) e o clone aceitou o insert (teste com ROLLBACK). Rules DO ALSO em `orcamento` impedem INSERT em CTE.
 - Docs do Athos (RAR no Drive do usuario) copiadas em `.planning/phases/55-.../referencia/`.
+
+**Mudanca de rumo (2026-11-28, Fase 56):** o usuario reverteu "produto precisa existir no Athos" e "fechar = lancar no Athos".
+A proposta passa a ser montada toda no sistema: itens avulsos (nome, unidade, quantidade, custo; preco por margem ou digitado),
+busca no Athos so como atalho editavel, "colar lista" para pedidos de orgao publico (ex.: Secretaria de Educacao), PDF com
+numeracao propria (P-0001) sem tocar o Athos, e "Lancar no Athos" apenas opcional depois (so com todos os itens e cliente do Athos).
+**Why:** cadastrar no Athos antes de orcar demora demais; muitos itens do pedido estao desatualizados ou sem cadastro.
+**How to apply:** nao reintroduzir dependencia do cadastro do Athos para montar ou emitir proposta. Detalhes em 56-CONTEXT.md.
