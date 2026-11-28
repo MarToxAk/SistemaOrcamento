@@ -479,7 +479,7 @@ Plans:
 **Goal:** Assinar digitalmente (padrao PAdES, ICP-Brasil) o PDF OFICIAL da proposta comercial da Fase 55 com o certificado A1 ja configurado no servidor (o mesmo da NFS-e Nacional), para o orgao publico validar em validar.iti.gov.br ou no leitor de PDF. Escolha do usuario em 2026-11-28 (opcao 2: so a assinatura digital da empresa, sem imagem de assinatura).
 
 **Pontos a decidir na discussao:** confirmar se o A1 do servidor e o e-CNPJ da Bom Custo; assinatura visivel ou so no arquivo; carimbo de tempo (TSA) ou nao; o que acontece com propostas ja emitidas (PDF guardado sem assinatura) e com a previa (nunca assinada); falha na assinatura nao pode relancar no Athos.
-**Requirements**: TBD
+**Requirements**: P57-S1, P57-S2, P57-S3, P57-S4, P57-S5, P57-S6, P57-S7
 **Depends on:** Phase 56
 **Plans:** 0 plans
 
