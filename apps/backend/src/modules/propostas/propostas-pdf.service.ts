@@ -11,6 +11,7 @@ import { PdfTemplatesRepository } from "../pdf-templates/pdf-templates.repositor
 import { QuotesPdfStorageService } from "../quotes/quotes-pdf-storage.service";
 import { PropostaError } from "./propostas.errors";
 import { CalcPropostaError } from "./propostas-calc.util";
+import { formatarNumeroProposta } from "./propostas-numero.util";
 import {
   ContextoPropostaPdf,
   EntradaContextoProposta,
@@ -150,13 +151,14 @@ export class PropostasPdfService {
   /**
    * Gera e armazena o PDF OFICIAL. Usa SOMENTE `snapshot`: nunca consulta configuracao bancaria,
    * EMPRESA_* nem o template ativo. Mesmo proposta + mesmo snapshot = mesmo documento.
+   *
+   * Numeracao (Fase 56, revisa D-17): com `numeroProposta` o numero de exibicao e "P-NNNN", a emissao vem
+   * de `enviadaEm` e o objeto fica em `propostas/P-NNNN/Proposta-P-NNNN.pdf`. Sem ele vale a regra legada
+   * da Fase 55 (numero e data do Athos) e o caminho numerico `propostas/<idorcamento>/` fica intacto.
    */
   async gerarOficial(proposta: PropostaParaPdf, snapshot: PdfSnapshotProposta): Promise<{ objectName: string }> {
     const valido = validarSnapshot(snapshot);
-    if (proposta.idorcamentoAthos == null || !textoNaoVazio(proposta.athosData)) {
-      throw pdfIndisponivel("A proposta ainda nao tem numero e data do Athos; o PDF oficial nao pode ser gerado.");
-    }
-    const numero = proposta.idorcamentoAthos;
+    const numero = this.numeroDeExibicao(proposta);
 
     const logoDataUri = await this.storage.resolveLogoDataUri(valido.empresa.logoUrl);
     const contexto = this.montarContexto({
@@ -222,6 +224,30 @@ export class PropostasPdfService {
 
   existeOficial(objectName: string): Promise<boolean> {
     return this.storage.objectExists(objectName);
+  }
+
+  /**
+   * Numero de exibicao do PDF oficial, ou PDF_INDISPONIVEL. O nome do objeto no bucket deriva SOMENTE
+   * deste valor (inteiro formatado), nunca de texto do usuario, e o prefixo "P-" nunca coincide com um
+   * numero do Athos (T-56-12).
+   */
+  private numeroDeExibicao(proposta: PropostaParaPdf): string {
+    if (proposta.numeroProposta !== null && proposta.numeroProposta !== undefined) {
+      if (!Number.isSafeInteger(proposta.numeroProposta) || proposta.numeroProposta < 1) {
+        throw pdfIndisponivel("O numero proprio da proposta e invalido; o PDF oficial nao pode ser gerado.");
+      }
+      const emissao = proposta.enviadaEm;
+      if (emissao === null || emissao === undefined || Number.isNaN(new Date(emissao).getTime())) {
+        throw pdfIndisponivel("A proposta numerada ainda nao tem data de emissao valida; o PDF oficial nao pode ser gerado.");
+      }
+      return formatarNumeroProposta(proposta.numeroProposta);
+    }
+    if (proposta.idorcamentoAthos == null || !textoNaoVazio(proposta.athosData)) {
+      throw pdfIndisponivel(
+        "A proposta nao tem numero proprio nem numero e data do Athos; o PDF oficial nao pode ser gerado.",
+      );
+    }
+    return String(proposta.idorcamentoAthos);
   }
 
   private montarContexto(entrada: EntradaContextoProposta): ContextoPropostaPdf {
