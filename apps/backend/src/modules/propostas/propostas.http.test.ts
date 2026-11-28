@@ -99,9 +99,9 @@ describe("PropostasController (HTTP, tracer 55-06)", () => {
     });
   });
 
-  it("sem a chave admin -> 401 e nada e criado", async () => {
+  it("so com a chave interna (sem admin) -> 201: a rota esta aberta desde a Fase 56", async () => {
     const r = await chamar("POST", "/propostas", {}, { interna: CHAVE_INTERNA, admin: null });
-    expect(r.status).toBe(401);
+    expect(r.status).toBe(201);
   });
 
   it("sem a chave interna -> 401", async () => {
@@ -187,9 +187,10 @@ describe("PropostasController (HTTP, tracer 55-06)", () => {
     expect((await chamar("GET", "/propostas?tamanho=101")).status).toBe(400);
     expect((await chamar("GET", "/propostas?status=INEXISTENTE")).status).toBe(400);
 
-    // Todas exigem a chave admin.
+    // Abertas com so a chave interna (Fase 56); sem a interna continuam 401.
     for (const caminho of ["/propostas/produtos?q=x", "/propostas/assinantes", "/propostas/clientes/5", "/propostas"]) {
-      expect((await chamar("GET", caminho, undefined, { interna: CHAVE_INTERNA, admin: null })).status).toBe(401);
+      expect((await chamar("GET", caminho, undefined, { interna: CHAVE_INTERNA, admin: null })).status).toBe(200);
+      expect((await chamar("GET", caminho, undefined, { interna: null, admin: CHAVE_ADMIN })).status).toBe(401);
     }
   });
 
@@ -431,12 +432,13 @@ describe("PropostasController (HTTP): gerar e recuperar (plano 55-17)", () => {
       expect(criarOrcamentoProposta).not.toHaveBeenCalled();
     });
 
-    it("sem as chaves responde 401 e nao chama o servico", async () => {
+    it("sem a chave interna responde 401 e nao chama o servico; so com a interna segue o fluxo (404 para id inexistente)", async () => {
       const gerar = jest.spyOn(propostasService, "gerar");
-      expect((await chamar("POST", `/propostas/${UUID_INEXISTENTE}/gerar`, CORPO_GERAR, { interna: CHAVE_INTERNA, admin: null })).status).toBe(401);
       expect((await chamar("POST", `/propostas/${UUID_INEXISTENTE}/gerar`, CORPO_GERAR, { interna: null, admin: CHAVE_ADMIN })).status).toBe(401);
       expect((await chamar("POST", `/propostas/${UUID_INEXISTENTE}/gerar`, CORPO_GERAR, { interna: null, admin: null })).status).toBe(401);
       expect(gerar).not.toHaveBeenCalled();
+      expect((await chamar("POST", `/propostas/${UUID_INEXISTENTE}/gerar`, CORPO_GERAR, { interna: CHAVE_INTERNA, admin: null })).status).toBe(404);
+      expect(gerar).toHaveBeenCalledTimes(1);
     });
 
     it("id fora do formato UUID responde 400 e nao chama o servico", async () => {
@@ -511,11 +513,12 @@ describe("PropostasController (HTTP): gerar e recuperar (plano 55-17)", () => {
       expect(recuperar).toHaveBeenCalledWith(UUID_INEXISTENTE);
     });
 
-    it("sem as chaves responde 401 e nao chama o servico", async () => {
+    it("sem a chave interna responde 401 e nao chama o servico; so com a interna segue o fluxo", async () => {
       const recuperar = jest.spyOn(propostasService, "recuperarLancamento");
-      expect((await chamar("POST", `/propostas/${UUID_INEXISTENTE}/recuperar`, undefined, { interna: CHAVE_INTERNA, admin: null })).status).toBe(401);
       expect((await chamar("POST", `/propostas/${UUID_INEXISTENTE}/recuperar`, undefined, { interna: null, admin: CHAVE_ADMIN })).status).toBe(401);
       expect(recuperar).not.toHaveBeenCalled();
+      expect((await chamar("POST", `/propostas/${UUID_INEXISTENTE}/recuperar`, undefined, { interna: CHAVE_INTERNA, admin: null })).status).not.toBe(401);
+      expect(recuperar).toHaveBeenCalledTimes(1);
     });
 
     it("id fora do formato UUID responde 400 e nao chama o servico", async () => {
@@ -725,11 +728,11 @@ describe("PropostasController (HTTP): pdf, previa, duplicar e status (plano 55-1
       expect(r.json.codigo).toBe("PDF_INDISPONIVEL");
     });
 
-    it("inexistente 404, UUID invalido 400 e sem a chave admin 401", async () => {
+    it("inexistente 404, UUID invalido 400, so com a chave interna 200 e sem a interna 401", async () => {
       expect((await chamar("GET", `/propostas/${UUID_INEXISTENTE}/pdf`)).status).toBe(404);
       expect((await chamar("GET", "/propostas/nao-e-uuid/pdf")).status).toBe(400);
       const id = await semearLancada();
-      expect((await chamar("GET", `/propostas/${id}/pdf`, undefined, { interna: CHAVE_INTERNA, admin: null })).status).toBe(401);
+      expect((await chamar("GET", `/propostas/${id}/pdf`, undefined, { interna: CHAVE_INTERNA, admin: null })).status).not.toBe(401);
       expect((await chamar("GET", `/propostas/${id}/pdf`, undefined, { interna: null, admin: CHAVE_ADMIN })).status).toBe(401);
     });
   });
@@ -765,12 +768,13 @@ describe("PropostasController (HTTP): pdf, previa, duplicar e status (plano 55-1
       expect(gerarOficial).not.toHaveBeenCalled();
     });
 
-    it("inexistente 404, UUID invalido 400 e sem a chave admin 401", async () => {
+    it("inexistente 404, UUID invalido 400, so com a chave interna 200 e sem a interna 401", async () => {
       expect((await chamar("GET", `/propostas/${UUID_INEXISTENTE}/previa`)).status).toBe(404);
       expect((await chamar("GET", "/propostas/nao-e-uuid/previa")).status).toBe(400);
       const id = await semearLancada({ status: "RASCUNHO" });
-      expect((await chamar("GET", `/propostas/${id}/previa`, undefined, { interna: CHAVE_INTERNA, admin: null })).status).toBe(401);
+      expect((await chamar("GET", `/propostas/${id}/previa`, undefined, { interna: null, admin: CHAVE_ADMIN })).status).toBe(401);
       expect(gerarPrevia).not.toHaveBeenCalled();
+      expect((await chamar("GET", `/propostas/${id}/previa`, undefined, { interna: CHAVE_INTERNA, admin: null })).status).toBe(200);
     });
   });
 
@@ -794,13 +798,15 @@ describe("PropostasController (HTTP): pdf, previa, duplicar e status (plano 55-1
       expect(original.json).toMatchObject({ status: "ENVIADA", idorcamentoAthos: 5151 });
     });
 
-    it("inexistente 404, UUID invalido 400 e sem a chave admin 401", async () => {
+    it("inexistente 404, UUID invalido 400, sem a chave interna 401 e so com a interna 201", async () => {
       expect((await chamar("POST", `/propostas/${UUID_INEXISTENTE}/duplicar`)).status).toBe(404);
       expect((await chamar("POST", "/propostas/nao-e-uuid/duplicar")).status).toBe(400);
       const id = await semearLancada();
       const antes = prisma._propostas.length;
-      expect((await chamar("POST", `/propostas/${id}/duplicar`, undefined, { interna: CHAVE_INTERNA, admin: null })).status).toBe(401);
+      expect((await chamar("POST", `/propostas/${id}/duplicar`, undefined, { interna: null, admin: CHAVE_ADMIN })).status).toBe(401);
       expect(prisma._propostas.length).toBe(antes);
+      expect((await chamar("POST", `/propostas/${id}/duplicar`, undefined, { interna: CHAVE_INTERNA, admin: null })).status).toBe(201);
+      expect(prisma._propostas.length).toBe(antes + 1);
     });
   });
 
@@ -840,10 +846,12 @@ describe("PropostasController (HTTP): pdf, previa, duplicar e status (plano 55-1
       expect(prisma._propostas.find((p) => p.id === id)!.status).toBe("ENVIADA");
     });
 
-    it("sem a chave admin 401 e id fora do formato UUID 400", async () => {
+    it("sem a chave interna 401, so com a interna 200 e id fora do formato UUID 400", async () => {
       const id = await semearLancada();
-      expect((await chamar("PATCH", `/propostas/${id}/status`, { status: "FECHADA" }, { interna: CHAVE_INTERNA, admin: null })).status).toBe(401);
+      expect((await chamar("PATCH", `/propostas/${id}/status`, { status: "FECHADA" }, { interna: null, admin: CHAVE_ADMIN })).status).toBe(401);
       expect(prisma._propostas.find((p) => p.id === id)!.status).toBe("ENVIADA");
+      expect((await chamar("PATCH", `/propostas/${id}/status`, { status: "FECHADA" }, { interna: CHAVE_INTERNA, admin: null })).status).toBe(200);
+      expect(prisma._propostas.find((p) => p.id === id)!.status).toBe("FECHADA");
       expect((await chamar("PATCH", "/propostas/nao-e-uuid/status", { status: "FECHADA" })).status).toBe(400);
     });
   });
@@ -938,5 +946,181 @@ describe("PropostasController (HTTP): pdf, previa, duplicar e status (plano 55-1
       expect(r.status).not.toBe(404);
       expect(r.status).toBe(200);
     });
+  });
+});
+
+describe("PropostasController (HTTP): acesso (Fase 56)", () => {
+  let app: INestApplication;
+  let base = "";
+  const envAnterior: Record<string, string | undefined> = {};
+  // A config bancaria vive em outra tabela; o fake de proposta nao a emula, entao entra um stub minimo.
+  const prisma = Object.assign(criarPrismaPropostaFake(), {
+    propostaConfig: {
+      findUnique: async () => null,
+      upsert: async ({ create }: { create: Record<string, unknown> }) => ({ ...create, atualizadoEm: new Date("2026-11-28T10:00:00Z") }),
+    },
+  });
+  const CONFIG_VALIDA = {
+    bancoNome: "Banco Exemplo",
+    agencia: "1234",
+    conta: "98765-4",
+    titular: "Empresa Ficticia Ltda",
+    documentoTitular: "11.222.333/0001-81",
+  };
+  const buscarProdutosProposta = jest.fn();
+
+  async function chamar(
+    metodo: string,
+    caminho: string,
+    corpo?: unknown,
+    chaves: { interna?: string | null; admin?: string | null } = { interna: CHAVE_INTERNA, admin: null },
+  ) {
+    const h: Record<string, string> = { "content-type": "application/json" };
+    if (chaves.interna) h["x-internal-api-key"] = chaves.interna;
+    if (chaves.admin) h["x-admin-api-key"] = chaves.admin;
+    const res = await fetch(`${base}/api${caminho}`, {
+      method: metodo,
+      headers: h,
+      body: corpo === undefined ? undefined : JSON.stringify(corpo),
+    });
+    let json: any = {};
+    try {
+      json = await res.json();
+    } catch {
+      json = {};
+    }
+    return { status: res.status, json };
+  }
+
+  /** Proposta lancada legada (numero do Athos 777, senha do balcao 4321) com 1 item com custo, semeada no fake. */
+  async function semear(): Promise<string> {
+    const criada: any = await prisma.proposta.create({
+      data: {
+        status: "ENVIADA",
+        idclienteAthos: 5,
+        clienteSnapshot: { idcliente: 5, razaoSocial: "MUNICIPIO DE TESTE" },
+        totalValor: "7.00",
+        idorcamentoAthos: 777,
+        senhaBalcao: 4321,
+        athosData: "2026-11-27",
+        athosHora: "10:20:30",
+        enviadaEm: new Date(),
+      },
+    });
+    await prisma.propostaItem.create({
+      data: {
+        propostaId: criada.id,
+        sequencia: 1,
+        idproduto: 60,
+        nomeAthos: "CANETA",
+        nome: "Caneta",
+        quantidade: "2.000",
+        precoBase: "3.500",
+        precoUnitario: "3.50",
+        totalLinha: "7.00",
+        custoUnitario: "1.000",
+      },
+    });
+    return criada.id as string;
+  }
+
+  beforeAll(async () => {
+    for (const k of ["INTERNAL_API_KEY", "ADMIN_API_KEY"]) envAnterior[k] = process.env[k];
+    process.env.INTERNAL_API_KEY = CHAVE_INTERNA;
+    process.env.ADMIN_API_KEY = CHAVE_ADMIN;
+    const modulo = await Test.createTestingModule({
+      controllers: [PropostasController],
+      providers: [
+        PropostasService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: AthosOrcamentoService, useValue: { obterProdutoProposta: jest.fn(), buscarProdutosProposta } },
+        { provide: AthosService, useValue: { buscarClienteParaProposta: jest.fn() } },
+        { provide: PropostasPdfService, useValue: { capturarSnapshot: jest.fn(), gerarOficial: jest.fn(), gerarPreviaTemplate: jest.fn() } },
+        { provide: PdfTemplatesService, useValue: { validateUpload: (raw: string) => raw, getFamilia: jest.fn(), getSource: jest.fn() } },
+        { provide: ConfigService, useValue: { get: (k: string) => process.env[k] } },
+        { provide: APP_GUARD, useClass: InternalAuthGuard },
+      ],
+    }).compile();
+    app = modulo.createNestApplication();
+    app.setGlobalPrefix("api");
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }));
+    await app.listen(0, "127.0.0.1");
+    base = (await app.getUrl()).replace("[::1]", "127.0.0.1");
+  });
+
+  afterAll(async () => {
+    if (app) await app.close();
+    for (const [k, v] of Object.entries(envAnterior)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  beforeEach(() => {
+    buscarProdutosProposta.mockReset().mockResolvedValue([]);
+  });
+
+  it("(a) POST /propostas so com a chave interna responde 201; sem a interna 401", async () => {
+    expect((await chamar("POST", "/propostas", {})).status).toBe(201);
+    expect((await chamar("POST", "/propostas", {}, { interna: null, admin: CHAVE_ADMIN })).status).toBe(401);
+    expect((await chamar("POST", "/propostas", {}, { interna: null, admin: null })).status).toBe(401);
+  });
+
+  it("(b) GET e PATCH config: sem admin 401, com admin 200", async () => {
+    expect((await chamar("GET", "/propostas/config")).status).toBe(401);
+    expect((await chamar("GET", "/propostas/config", undefined, { interna: CHAVE_INTERNA, admin: CHAVE_ADMIN })).status).toBe(200);
+    expect((await chamar("PATCH", "/propostas/config", CONFIG_VALIDA)).status).toBe(401);
+    expect((await chamar("PATCH", "/propostas/config", CONFIG_VALIDA, { interna: CHAVE_INTERNA, admin: CHAVE_ADMIN })).status).toBe(200);
+  });
+
+  it("(c) POST templates/preview sem admin responde 401", async () => {
+    expect((await chamar("POST", "/propostas/templates/preview", { source: "<html></html>" })).status).toBe(401);
+  });
+
+  it("(d) GET assinantes e GET produtos abertas com a chave interna", async () => {
+    expect((await chamar("GET", "/propostas/assinantes")).status).toBe(200);
+    expect((await chamar("GET", "/propostas/produtos?q=caneta")).status).toBe(200);
+    expect((await chamar("GET", "/propostas/assinantes", undefined, { interna: null, admin: CHAVE_ADMIN })).status).toBe(401);
+  });
+
+  it("(e) senhaBalcao no detalhe e na lista: null sem admin, 4321 com admin", async () => {
+    const id = await semear();
+
+    const semAdmin = await chamar("GET", `/propostas/${id}`);
+    expect(semAdmin.status).toBe(200);
+    expect(semAdmin.json.senhaBalcao).toBeNull();
+    expect(semAdmin.json.idorcamentoAthos).toBe(777);
+
+    const comAdmin = await chamar("GET", `/propostas/${id}`, undefined, { interna: CHAVE_INTERNA, admin: CHAVE_ADMIN });
+    expect(comAdmin.status).toBe(200);
+    expect(comAdmin.json.senhaBalcao).toBe(4321);
+
+    const listaSem = await chamar("GET", "/propostas?q=777");
+    expect(listaSem.status).toBe(200);
+    expect(listaSem.json.itens.length).toBeGreaterThan(0);
+    for (const linha of listaSem.json.itens) expect(linha.senhaBalcao).toBeNull();
+    expect(JSON.stringify(listaSem.json)).not.toContain("4321");
+
+    const listaCom = await chamar("GET", "/propostas?q=777", undefined, { interna: CHAVE_INTERNA, admin: CHAVE_ADMIN });
+    expect(listaCom.json.itens.find((l: any) => l.id === id).senhaBalcao).toBe(4321);
+  });
+
+  it("(f) custoUnitario e margemPercentual aparecem no detalhe sem chave admin (decisao do usuario)", async () => {
+    const id = await semear();
+    const r = await chamar("GET", `/propostas/${id}`);
+    expect(r.status).toBe(200);
+    expect(r.json.itens[0].custoUnitario).toBe("1.000");
+    expect(r.json.itens[0].margemPercentual).toBe("250.000");
+  });
+
+  it("(g) chave admin invalida conta como sem admin: senhaBalcao null e rotas admin 401", async () => {
+    const id = await semear();
+    const errada = { interna: CHAVE_INTERNA, admin: "chave-admin-errada" };
+    const r = await chamar("GET", `/propostas/${id}`, undefined, errada);
+    expect(r.status).toBe(200);
+    expect(r.json.senhaBalcao).toBeNull();
+    expect((await chamar("GET", "/propostas/config", undefined, errada)).status).toBe(401);
+    expect((await chamar("PATCH", "/propostas/config", CONFIG_VALIDA, errada)).status).toBe(401);
+    expect((await chamar("POST", "/propostas/templates/preview", { source: "<html></html>" }, errada)).status).toBe(401);
   });
 });
