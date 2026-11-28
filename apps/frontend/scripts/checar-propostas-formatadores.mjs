@@ -414,6 +414,80 @@ for (const [entrada, esperado] of resumos) {
   });
 }
 
+// Correcao e remocao na previa (Task 2): o operador mexe na linha e ela passa a valer
+const analiseServidor = {
+  linhas: [
+    { linha: 1, textoOriginal: "Item;Qtd", ignorada: true },
+    { linha: 2, textoOriginal: "Caneta; 10; CX", nome: "Caneta azul", quantidade: 10, unidade: "CX" },
+    { linha: 3, textoOriginal: "???", erro: "Quantidade nao encontrada" },
+    { linha: 4, textoOriginal: "Papel; 2,5", nome: "Papel A4", quantidade: 2.5 },
+    { linha: 5, textoOriginal: "so texto", nome: "so texto", erro: "Quantidade nao encontrada" },
+  ],
+  validas: 2,
+  invalidas: 2,
+  ignoradas: 1,
+};
+caso("linhasDaAnalise converte a resposta do servidor em linhas editaveis", () => {
+  const linhas = f.linhasDaAnalise(analiseServidor);
+  assert.equal(linhas.length, 5);
+  assert.equal(linhas[1].quantidade, "10");
+  assert.equal(linhas[3].quantidade, "2,5");
+  assert.equal(linhas[2].nome, "");
+  assert.equal(linhas[2].quantidade, "");
+  assert.equal(linhas[2].erro, "Quantidade nao encontrada");
+  assert.equal(linhas[0].ignorada, true);
+  assert.deepEqual(f.linhasDaAnalise(null), []);
+  assert.deepEqual(f.linhasDaAnalise({ linhas: "x" }), []);
+});
+caso("montarItensLote sem correcao omite as linhas com erro e usa o texto das quantidades", () => {
+  assert.deepEqual(f.montarItensLote(f.linhasDaAnalise(analiseServidor)), [
+    { nome: "Caneta azul", quantidade: 10, unidade: "CX" },
+    { nome: "Papel A4", quantidade: 2.5 },
+  ]);
+});
+caso("montarItensLote com linha corrigida (quantidade '2,5' vira 2.5, nome corrigido) inclui a linha na ordem", () => {
+  const linhas = f.linhasDaAnalise(analiseServidor);
+  linhas[2] = { ...linhas[2], nome: "  Cola bastao ", quantidade: "2,5", unidade: "UN", corrigida: true };
+  assert.deepEqual(f.montarItensLote(linhas), [
+    { nome: "Caneta azul", quantidade: 10, unidade: "CX" },
+    { nome: "Cola bastao", quantidade: 2.5, unidade: "UN" },
+    { nome: "Papel A4", quantidade: 2.5 },
+  ]);
+});
+caso("montarItensLote omite linha removida e linha corrigida que ainda esta invalida", () => {
+  const linhas = f.linhasDaAnalise(analiseServidor);
+  linhas[1] = { ...linhas[1], removida: true };
+  linhas[2] = { ...linhas[2], nome: "Cola", quantidade: "abc", corrigida: true };
+  linhas[4] = { ...linhas[4], quantidade: "", corrigida: true };
+  assert.deepEqual(f.montarItensLote(linhas), [{ nome: "Papel A4", quantidade: 2.5 }]);
+});
+caso("contarPrevia e resumoAnalise acompanham correcoes e remocoes", () => {
+  const linhas = f.linhasDaAnalise(analiseServidor);
+  assert.deepEqual(f.contarPrevia(linhas), { validas: 2, invalidas: 2, ignoradas: 1 });
+  assert.equal(f.resumoAnalise(f.contarPrevia(linhas)), "2 linhas lidas, 1 ignorada, 2 para corrigir");
+  linhas[2] = { ...linhas[2], nome: "Cola", quantidade: "3", corrigida: true };
+  assert.equal(f.resumoAnalise(f.contarPrevia(linhas)), "3 linhas lidas, 1 ignorada, 1 para corrigir");
+  linhas[4] = { ...linhas[4], removida: true };
+  assert.equal(f.resumoAnalise(f.contarPrevia(linhas)), "3 linhas lidas, 1 ignorada");
+  assert.deepEqual(f.contarPrevia(null), { validas: 0, invalidas: 0, ignoradas: 0 });
+});
+
+// validarTextoColado: protecao antes de chamar o servidor (T-56-33)
+caso("validarTextoColado recusa vazio, so espacos, mais de 20.000 caracteres e mais de 200 linhas", () => {
+  assert.ok(f.validarTextoColado(""));
+  assert.ok(f.validarTextoColado("   \n  "));
+  assert.ok(f.validarTextoColado(undefined));
+  assert.match(f.validarTextoColado("a".repeat(20001)), /20\.000/);
+  assert.match(f.validarTextoColado(Array.from({ length: 201 }, (_, i) => `Item ${i}; 1`).join("\n")), /200 linhas/);
+});
+caso("validarTextoColado aceita ate 20.000 caracteres e 200 linhas nao vazias", () => {
+  assert.equal(f.validarTextoColado("a".repeat(20000)), null);
+  const duzentas = Array.from({ length: 200 }, (_, i) => `Item ${i}; 1`).join("\n");
+  assert.equal(f.validarTextoColado(duzentas), null);
+  assert.equal(f.validarTextoColado(`${duzentas}\n\n   \n`), null);
+  assert.equal(f.validarTextoColado("Caneta; 2"), null);
+});
+
 // podeConfirmarLote
 caso("podeConfirmarLote so com ao menos 1 item e sem chamada pendente", () => {
   assert.equal(f.podeConfirmarLote({ itens: [{ nome: "A", quantidade: 1 }], pendente: false }), true);

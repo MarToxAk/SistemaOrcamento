@@ -2,8 +2,15 @@
 
 import { useEffect, useId, useState } from "react";
 import type { AnaliseLista } from "../_shared/tipos";
-import { formatarQuantidade, montarItensLote, podeConfirmarLote, resumoAnalise } from "../_shared/formatadores";
-import type { ItemLote } from "../_shared/formatadores";
+import {
+  contarPrevia,
+  linhasDaAnalise,
+  montarItensLote,
+  podeConfirmarLote,
+  resumoAnalise,
+  validarTextoColado,
+} from "../_shared/formatadores";
+import type { ItemLote, LinhaPrevia } from "../_shared/formatadores";
 
 interface ColarListaModalProps {
   /** Pede a previa ao servidor (nunca ha parser de colagem no navegador). `erro` e a mensagem original do servidor. */
@@ -14,13 +21,14 @@ interface ColarListaModalProps {
 }
 
 /**
- * "Colar lista": cola o pedido do orgao, ve a previa do que o servidor entendeu e cria os itens avulsos com uma
- * confirmacao. Todo texto (colado ou vindo da API) e renderizado como texto React.
+ * "Colar lista": cola o pedido do orgao, ve a previa do que o servidor entendeu, corrige ou remove as linhas
+ * marcadas e cria os itens avulsos com uma confirmacao. A previa e exatamente o que o servidor devolveu; o navegador
+ * so deixa o operador corrigir campos. Todo texto (colado ou vindo da API) e renderizado como texto React.
  */
 export default function ColarListaModal({ onAnalisar, onConfirmar, onFechar }: ColarListaModalProps) {
   const titulo = useId();
   const [texto, setTexto] = useState("");
-  const [analise, setAnalise] = useState<AnaliseLista | null>(null);
+  const [linhas, setLinhas] = useState<LinhaPrevia[] | null>(null);
   const [pendente, setPendente] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -34,6 +42,11 @@ export default function ColarListaModal({ onAnalisar, onConfirmar, onFechar }: C
 
   async function analisar() {
     if (pendente) return;
+    const recusa = validarTextoColado(texto);
+    if (recusa) {
+      setErro(recusa);
+      return;
+    }
     setPendente(true);
     setErro(null);
     const resposta = await onAnalisar(texto);
@@ -42,11 +55,22 @@ export default function ColarListaModal({ onAnalisar, onConfirmar, onFechar }: C
       setErro(resposta.erro ?? "Não foi possível analisar a lista.");
       return;
     }
-    setAnalise(resposta.analise);
+    // Nova analise substitui a previa (e as correcoes) anterior.
+    setLinhas(linhasDaAnalise(resposta.analise));
   }
 
-  const linhas = analise?.linhas ?? [];
+  function alterar(indice: number, campos: Partial<LinhaPrevia>) {
+    setLinhas((atual) =>
+      atual ? atual.map((l, i) => (i === indice ? { ...l, ...campos, corrigida: true } : l)) : atual,
+    );
+  }
+
+  function remover(indice: number) {
+    setLinhas((atual) => (atual ? atual.map((l, i) => (i === indice ? { ...l, removida: true } : l)) : atual));
+  }
+
   const itens = montarItensLote(linhas);
+  const contagem = contarPrevia(linhas);
 
   async function confirmar() {
     if (!podeConfirmarLote({ itens, pendente })) return;
@@ -55,11 +79,12 @@ export default function ColarListaModal({ onAnalisar, onConfirmar, onFechar }: C
     const mensagem = await onConfirmar(itens);
     setPendente(false);
     if (mensagem) {
+      // O servidor recusou (inclusive limite de itens): nada mudou, a previa continua para o operador ajustar.
       setErro(mensagem);
       return;
     }
     setTexto("");
-    setAnalise(null);
+    setLinhas(null);
     onFechar();
   }
 
@@ -67,7 +92,7 @@ export default function ColarListaModal({ onAnalisar, onConfirmar, onFechar }: C
     <>
       <div className="modal-backdrop show" />
       <div className="modal d-block" tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titulo}>
-        <div className="modal-dialog modal-lg modal-dialog-scrollable">
+        <div className="modal-dialog modal-xl modal-dialog-scrollable">
           <div className="modal-content">
             <div className="modal-header">
               <h5 className="modal-title" id={titulo}>
@@ -99,9 +124,9 @@ export default function ColarListaModal({ onAnalisar, onConfirmar, onFechar }: C
                 {pendente ? "Aguarde..." : "Analisar"}
               </button>
 
-              {analise ? (
+              {linhas ? (
                 <>
-                  <div className="small text-muted mb-2">{resumoAnalise(analise)}</div>
+                  <div className="small text-muted mb-2">{resumoAnalise(contagem)}</div>
                   <div className="table-responsive">
                     <table className="table table-sm align-middle">
                       <thead>
@@ -110,27 +135,75 @@ export default function ColarListaModal({ onAnalisar, onConfirmar, onFechar }: C
                           <th scope="col">Nome</th>
                           <th scope="col">Quantidade</th>
                           <th scope="col">Unidade</th>
+                          <th scope="col">
+                            <span className="visually-hidden">Ações</span>
+                          </th>
                         </tr>
                       </thead>
                       <tbody>
-                        {linhas.map((l) => (
-                          <tr key={l.linha} className={l.erro ? "table-warning" : l.ignorada ? "text-muted" : ""}>
-                            <td>{l.linha}</td>
-                            {l.ignorada ? (
-                              <td colSpan={3}>Cabeçalho ignorado: {l.textoOriginal}</td>
-                            ) : l.erro ? (
-                              <td colSpan={3}>
-                                {l.textoOriginal} — {l.erro}
+                        {linhas.map((l, i) => {
+                          if (l.removida) return null;
+                          if (l.ignorada) {
+                            return (
+                              <tr key={i} className="text-muted">
+                                <td>{l.linha}</td>
+                                <td colSpan={4}>Cabeçalho ignorado: {l.textoOriginal}</td>
+                              </tr>
+                            );
+                          }
+                          const pendenteDeCorrecao = !!l.erro && l.corrigida !== true;
+                          return (
+                            <tr key={i} className={pendenteDeCorrecao ? "table-warning" : ""}>
+                              <td>{l.linha}</td>
+                              <td>
+                                <input
+                                  type="text"
+                                  className="form-control form-control-sm"
+                                  aria-label={`Nome da linha ${l.linha}`}
+                                  maxLength={200}
+                                  value={l.nome ?? ""}
+                                  disabled={pendente}
+                                  onChange={(e) => alterar(i, { nome: e.target.value })}
+                                />
+                                {l.erro ? <div className="small text-danger mt-1">{l.erro}</div> : null}
                               </td>
-                            ) : (
-                              <>
-                                <td>{l.nome}</td>
-                                <td>{l.quantidade !== undefined ? formatarQuantidade(String(l.quantidade)) : ""}</td>
-                                <td>{l.unidade ?? "UN"}</td>
-                              </>
-                            )}
-                          </tr>
-                        ))}
+                              <td style={{ width: "9rem" }}>
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  className="form-control form-control-sm"
+                                  aria-label={`Quantidade da linha ${l.linha}`}
+                                  maxLength={10}
+                                  value={String(l.quantidade ?? "")}
+                                  disabled={pendente}
+                                  onChange={(e) => alterar(i, { quantidade: e.target.value })}
+                                />
+                              </td>
+                              <td style={{ width: "6rem" }}>
+                                <input
+                                  type="text"
+                                  className="form-control form-control-sm"
+                                  aria-label={`Unidade da linha ${l.linha}`}
+                                  maxLength={10}
+                                  placeholder="UN"
+                                  value={l.unidade ?? ""}
+                                  disabled={pendente}
+                                  onChange={(e) => alterar(i, { unidade: e.target.value })}
+                                />
+                              </td>
+                              <td className="text-end">
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline-danger"
+                                  disabled={pendente}
+                                  onClick={() => remover(i)}
+                                >
+                                  Remover linha
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

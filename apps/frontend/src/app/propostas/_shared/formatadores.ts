@@ -346,6 +346,47 @@ export function resumoAnalise(analise: unknown): string {
   return partes.join(", ");
 }
 
+export const LIMITE_CARACTERES_COLAGEM = 20000;
+export const LIMITE_LINHAS_COLAGEM = 200;
+
+/**
+ * Checagem de tamanho ANTES de chamar o servidor (o servidor recusa o mesmo: 20.000 caracteres e 200 linhas).
+ * Devolve a mensagem em pt-BR ou null quando pode enviar. Nao interpreta o formato do texto.
+ */
+export function validarTextoColado(texto: unknown): string | null {
+  if (typeof texto !== "string" || texto.trim() === "") return "Cole a lista antes de analisar.";
+  if (texto.length > LIMITE_CARACTERES_COLAGEM) return "O texto passa de 20.000 caracteres. Cole a lista em partes menores.";
+  const linhas = texto.split(/\r\n|\r|\n/).filter((l) => l.trim() !== "").length;
+  if (linhas > LIMITE_LINHAS_COLAGEM) return "A lista passa de 200 linhas. Cole em partes menores.";
+  return null;
+}
+
+/**
+ * Previa editavel a partir da resposta do servidor: nome, quantidade (em texto, para o campo) e unidade. Linhas com
+ * erro mantem a mensagem do servidor e so valem depois de corrigidas pelo operador.
+ */
+export function linhasDaAnalise(analise: unknown): LinhaPrevia[] {
+  if (analise === null || typeof analise !== "object") return [];
+  const linhas = (analise as { linhas?: unknown }).linhas;
+  if (!Array.isArray(linhas)) return [];
+  const resultado: LinhaPrevia[] = [];
+  for (const l of linhas) {
+    if (l === null || typeof l !== "object") continue;
+    const o = l as Record<string, unknown>;
+    const linha: LinhaPrevia = {
+      linha: typeof o.linha === "number" ? o.linha : resultado.length + 1,
+      textoOriginal: typeof o.textoOriginal === "string" ? o.textoOriginal : "",
+      nome: typeof o.nome === "string" ? o.nome : "",
+      quantidade: typeof o.quantidade === "number" ? String(o.quantidade).replace(".", ",") : "",
+      unidade: typeof o.unidade === "string" ? o.unidade : "",
+    };
+    if (typeof o.erro === "string" && o.erro !== "") linha.erro = o.erro;
+    if (o.ignorada === true) linha.ignorada = true;
+    resultado.push(linha);
+  }
+  return resultado;
+}
+
 /** O botao de confirmar o lote so habilita com ao menos 1 item e nenhuma chamada pendente (sem duplo disparo). */
 export function podeConfirmarLote(entrada: { itens: ReadonlyArray<unknown>; pendente: boolean }): boolean {
   return Array.isArray(entrada.itens) && entrada.itens.length >= 1 && entrada.pendente === false;
