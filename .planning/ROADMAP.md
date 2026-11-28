@@ -449,7 +449,7 @@ Plans:
    senha - pendencia 2026-11-28-senha-de-propostas-para-funcionario.
 4. Padronizar o visual de outras paginas no mesmo padrao das paginas novas de Propostas e de Contas a receber
    (AdminShell, pa-card, tipografia e componentes da skill bom-custo-design), usando a skill ui-ux-pro-max no
-   planejamento (UI-SPEC via /gsd-ui-phase 57). Paginas a padronizar: A CONFIRMAR COM O USUARIO (pedido de 2026-11-28).
+   planejamento (UI-SPEC via /gsd-ui-phase 57). Paginas a padronizar: TODAS as paginas do frontend (decisao do usuario em 2026-11-28) - auditar cada rota de apps/frontend/src/app e alinhar as que fogem do padrao (ex.: /orcamento, /orcamento/novo, /orcamento/[id], /status, /cupons, Configuracoes, pesquisa publica), sem mudar comportamento.
 **Depende de:** PR #87 (ajuste MARGEM) mergeado na main.
 **Requirements**: TBD
 **Depends on:** Phase 56
