@@ -557,15 +557,19 @@ Nao e fase de rename/refactor/migracao de strings. Unico estado persistido novo:
 
 **Todos os demais fatos tem fonte [VERIFIED]/[CITED] nas secoes acima.**
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Qual perfil o VALIDAR aceita com o e-CNPJ real?**
    - Sabemos: crypto/estrutura corretas; cartilha ITI exige DocMDP para nao ficar "indeterminada"; AD-RB exige signingCertificateV2 + sigPolicyId e proibe signingTime; normas citam Filter/SubFilter PBAD como padrao.
    - Incerto: se o VALIDAR reprova Filter `Adobe.PPKLite` quando a politica esta presente (a politica lista Type=Sig, Filter=PBAD_PAdES, SubFilter=PBAD.PAdES em `br_ext_mandatedPdfSigDicEntries`).
    - Recomendacao: plano inclui UAT: com `PROPOSTA_ASSINATURA_ATIVA=true` e o certificado real, assinar uma proposta de teste e subir em validar.iti.gov.br; se nao for "validas", trocar `PROPOSTA_ASSINATURA_PERFIL` (`padrao` -> `sem-politica` -> `pbad`) e repetir; registrar o perfil vencedor como novo default.
+   - **RESOLVED:** por mecanismo (seletor `PROPOSTA_ASSINATURA_PERFIL`, CONTEXT D-12) + UAT humano obrigatorio com o certificado real (D-16, human-check do plano 57-07).
 2. **Download com falha persistente: erro 503 ou servir sem assinatura?** (A5) Recomendacao: erro 503 com a mensagem de causa; confirmar com o usuario.
+   - **RESOLVED:** 503 PDF_INDISPONIVEL com mensagem fixa; nunca serve sem assinatura com a flag ligada (CONTEXT D-08 e D-14).
 3. **O PEM de producao inclui a cadeia?** Nao verificado (segredo). O logger.warn do Pitfall 6 e a env de cadeia cobrem; UAT revela.
+   - **RESOLVED:** env opcional `PROPOSTA_ASSINATURA_CADEIA_PEM`/`_PATH` + aviso no log quando so a folha (CONTEXT D-13); confirmado no UAT (D-16).
 4. **Quem aciona a regeneracao quando a flag e ligada para propostas emitidas sem assinatura?** D-07 diz "ficam como estao"; sem acao. Observacao: se o arquivo guardado sumir, a regeneracao passa a sair assinada (aceitavel).
+   - **RESOLVED:** propostas antigas ficam como estao (CONTEXT D-07).
 
 ## Environment Availability
 

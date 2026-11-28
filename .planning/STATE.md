@@ -3,17 +3,17 @@ gsd_state_version: "1.0"
 milestone: v2.5
 milestone_name: API de Produtos Compostos (Kits) no Athos
 current_phase: 56
-current_phase_name: "Proposta dinamica sem Athos: itens avulsos, colar lista, margem em todos e acesso sem senha"
+current_phase_name: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1
 status: executing
 stopped_at: context exhaustion at 75% (2026-11-28)
-last_updated: "2026-11-28T21:17:06.818Z"
+last_updated: "2026-11-28T23:42:39.607Z"
 last_activity: 2026-11-28
 last_activity_desc: Phase 56 execution started
-state_head: fb30306c4c58c6dc4f4dea15e8cc95d4c7a5af6c
+state_head: 86156edd8e6d5eaa1a2d29ba61213531fab4d42d
 progress:
   total_phases: 20
   completed_phases: 4
-  total_plans: 108
+  total_plans: 115
   completed_plans: 104
   percent: 20
 ---
@@ -28,7 +28,7 @@ Milestone: v2.5 — API de Produtos Compostos (Kits) no Athos
 
 ## Current Position
 
-Phase: 56 (Proposta dinamica sem Athos: itens avulsos, colar lista, margem em todos e acesso sem senha) — EXECUTING
+Phase: 57 (Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1) — READY TO EXECUTE
 Plan: 13 of 14
 Status: Ready to execute
 Last activity: 2026-11-28 — Phase 56 execution started
