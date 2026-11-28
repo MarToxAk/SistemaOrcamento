@@ -233,6 +233,7 @@ Current focus: v2.5 — API de Produtos Compostos (Kits) no Athos (Fases 39-40)
 | 261122-rlb | Variar por IA (anti-spam) os textos da pesquisa: link, cupom e convite do Google | 2026-11-22 | 9be4ac8 | [261122-rlb-variar-por-ia-os-textos-da-pesquisa-fase](./quick/261122-rlb-variar-por-ia-os-textos-da-pesquisa-fase/) |
 | 261123-ot3 | Fechamento Chatwoot: webhook sem pesquisa e pesquisa só para pedido entregue/enviado | 2026-11-23 | c07eb74 | [261123-ot3-fechamento-chatwoot-webhook-sem-pesquisa](./quick/261123-ot3-fechamento-chatwoot-webhook-sem-pesquisa/) |
 | 261128-ffd | Custo da proposta = valorcustounitario do Athos e ajuste por Margem % sobre o custo (markup) | 2026-11-28 | quick/custo-e-margem-da-proposta | [261128-ffd](./quick/261128-ffd-custo-e-margem-da-proposta-custo-valorcu/) |
+| 261128-g1i | Template base com instrucoes para IA para download (orcamento e proposta) | 2026-11-28 | quick/template-base-para-ia | [261128-g1i](./quick/261128-g1i-template-base-com-instrucoes-para-ia-par/) |
 
 ---
 
