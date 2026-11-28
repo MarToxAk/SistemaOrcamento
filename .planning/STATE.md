@@ -2,38 +2,38 @@
 gsd_state_version: "1.0"
 milestone: v2.5
 milestone_name: API de Produtos Compostos (Kits) no Athos
-current_phase: 52
-current_phase_name: Chatwoot CSAT com recompensa e convite do Google
+current_phase: 55
+current_phase_name: Proposta comercial atacado e revenda para orgaos publicos
 status: executing
-stopped_at: Phase 52 UI-SPEC approved
-last_updated: "2026-11-22T23:13:37.257Z"
-last_activity: 2026-11-22
-last_activity_desc: Phase 52 execution started
-state_head: 9be4ac8baa2d5dfea231fad6107a28b68bce51ab
+stopped_at: "Phase 55: plano 55-19 retroativo registrado; aguardando deploy-ok do 55-11"
+last_updated: "2026-11-27T21:04:32.044Z"
+last_activity: 2026-11-27
+last_activity_desc: Phase 55 execution started
+state_head: 11002192bd471cfc7aacb449a8782e3a727663cf
 progress:
-  total_phases: 14
+  total_phases: 17
   completed_phases: 4
-  total_plans: 63
-  completed_plans: 62
-  percent: 29
+  total_plans: 97
+  completed_plans: 93
+  percent: 24
 ---
 
 # STATE.md - Sistema de Orcamento BomCusto
 
 Last updated: 2026-09-04 — Fase 40 verificada retroativamente (código já implementado em commit 5d5270d); milestone v2.5 completo
-Current phase: 52
+Current phase: 55
 Milestone: v2.5 — API de Produtos Compostos (Kits) no Athos
 
 ---
 
 ## Current Position
 
-Phase: 52 (Chatwoot CSAT com recompensa e convite do Google) — EXECUTING
-Plan: 13 of 13
-Status: Executing Phase 52
-Last activity: 2026-11-22 — Phase 52 execution started
+Phase: 55 (Proposta comercial atacado e revenda para orgaos publicos) — EXECUTING
+Plan: 17 of 18
+Status: Ready to execute
+Last activity: 2026-11-27 — Phase 55 execution started
 
-Progress: [███░░░░░░░] 29% (2/2 phases complete)
+Progress: [██░░░░░░░░] 24% (2/2 phases complete)
 
 ## Planning Gate Overrides
 
@@ -289,6 +289,10 @@ Motivo do deferimento: pertencem ao ciclo v2.2 (não ao v2.3 White-Label). São 
 
 ### Roadmap Evolution
 
+- Phase 55 added (2026-11-27): Proposta comercial atacado e revenda para orgaos publicos (produtos do Athos com nome/preco ajustaveis so na proposta, ajuste nao e desconto, PDF institucional por template, fechamento lanca orcamento no Athos).
+- Phase 54 execucao (2026-11-25): planos 54-01..54-10 concluidos e mesclados (ondas 1-3); gate backend 1951 testes verdes, tsc backend/frontend limpos. Pendentes: 54-11 e 54-12 (checkpoints humanos: NFSE_OVERRIDE_PASSWORD no deploy, escopo gn.receipts.read na EFI, nota privada no Chatwoot de producao, reconciliacao #26809, UAT NFS-e).
+- Phase 54 added (2026-11-25): Pagamento PIX efetivo considerando desconto (caso #26809), comprovante EFI na conversa privada do Chatwoot e emissao de NFS-e no orcamento (so pagamento integral; sem confirmacao exige senha).
+- Phase 53 added (2026-11-23): Lançamento automático da venda no caixa do Athos com desconto do cupom (investigação e planejamento a partir das capturas Frida do PDV; escrita só no clone athos-teste).
 - Phase 52 added (2026-11-22): Chatwoot CSAT com recompensa (cupom unico por cliente, % com teto), pagina propria de pesquisa, convite do Google sem recompensa, config por empresa em /configuracoes, suporte a dois Chatwoots (Box e Bom Custo).
 - Phase 51 added (2026-11-21): Chatwoot — etiqueta da fase atual do orcamento na conversa, etiqueta cliente-frequente, ao resolver deixa so finalizado (+cliente-frequente) e atraso aleatorio humano antes da mensagem de encerramento. Box e Bom Custo.
 - Phase 50 added (2026-11-17): Contas a receber — boleto atualizado com juros (0,99% a.m.) e multa (2%) calculados desde o vencimento original; novo vencimento so hoje ou amanha; taxas padrao configuraveis em tela.
@@ -336,9 +340,9 @@ Motivo do deferimento: pertencem ao ciclo v2.2 (não ao v2.3 White-Label). São 
 
 ## Session
 
-**Last session:** 2026-11-22T13:21:22.320Z
-**Stopped at:** Phase 52 UI-SPEC approved
-**Resume file:** .planning/phases/52-chatwoot-csat-com-recompensa-e-convite-do-google/52-UI-SPEC.md
+**Last session:** 2026-11-27T21:04:30.654Z
+**Stopped at:** Phase 55: plano 55-19 retroativo registrado; aguardando deploy-ok do 55-11
+**Resume file:** .planning/phases/55-proposta-comercial-atacado-e-revenda-para-orgaos-publicos/55-ROTEIRO-ATIVACAO.md
 
 ## Decisions
 
