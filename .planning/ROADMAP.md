@@ -441,7 +441,7 @@ Fora: importar orcamento do Athos (volta para pendencias).
 **Depende de:** PR #87 (ajuste MARGEM) mergeado na main.
 **Requirements**: P56-D1, P56-D2, P56-D3, P56-D4, P56-D5, P56-L1, P56-L2, P56-G1, P56-G2, P56-G3, P56-G4, P56-G5, P56-M1, P56-M2, P56-M3, P56-M4, P56-M5, P56-A1, P56-A2, P56-A3, P56-A4
 **Depends on:** Phase 55
-**Plans:** 4/14 plans executed
+**Plans:** 6/14 plans executed
 
 Plans:
 **Wave 1**
@@ -453,8 +453,8 @@ Plans:
 - [x] 56-14-PLAN.md — Migrar os testes legados do gerar (HTTP, lancamento legado, ciclo) e cobrir o util de numero; suite completa volta a ficar verde (Wave 2)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 56-04-PLAN.md — PDF oficial com numero proprio, data e hora de Brasilia de enviadaEm, caminho propostas/P-NNNN, codigo em branco do avulso, previa sem preco (Wave 3)
-- [ ] 56-05-PLAN.md — Backend aberto com chave interna (AdminOnly so em config e templates/preview), senhaBalcao oculta sem admin, lista e busca por P-0001, numero do Athos e cliente digitado (Wave 3)
+- [x] 56-04-PLAN.md — PDF oficial com numero proprio, data e hora de Brasilia de enviadaEm, caminho propostas/P-NNNN, codigo em branco do avulso, previa sem preco (Wave 3)
+- [x] 56-05-PLAN.md — Backend aberto com chave interna (AdminOnly so em config e templates/preview), senhaBalcao oculta sem admin, lista e busca por P-0001, numero do Athos e cliente digitado (Wave 3)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 56-06-PLAN.md — Itens dinamicos no backend: item avulso, custo editavel, ajuste so por margem ou preco, aplicar margem em todos (rota aplicar-margem) (Wave 4)
