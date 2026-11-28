@@ -68,7 +68,9 @@ export default function ClientePainel({ proposta, desabilitado, onSalvar }: Clie
   const [modo, setModo] = useState<ModoCliente>(temDigitado ? "digitado" : "athos");
 
   async function selecionar(escolhido: TomadorAthosCliente) {
-    const mensagem = await salvar({ idclienteAthos: escolhido.idcliente });
+    // Escolher um cliente do Athos descarta o cliente digitado: do contrario ele ficaria invisivel e venceria o
+    // cadastro no PDF e na lista (WR-01). Edicoes intencionais de PDF continuam possiveis pela API (D-16).
+    const mensagem = await salvar({ idclienteAthos: escolhido.idcliente, clienteOverride: null });
     if (!mensagem) setTrocando(false);
   }
 
