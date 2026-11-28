@@ -43,6 +43,9 @@ Detalhes completos de cada milestone arquivados em `.planning/milestones/v{X.Y}-
 - [x] **Phase 50: Contas a receber: boleto atualizado com juros e multa** (completed 2026-11-17)
 - [ ] **Phase 51: Chatwoot: etiquetas por fase, cliente frequente e delay humano no fechamento**
 - [ ] **Phase 52: Chatwoot CSAT com recompensa e convite do Google**
+- [ ] **Phase 53: Lançamento automático da venda no caixa do Athos com desconto do cupom**
+- [ ] **Phase 54: Pagamento PIX efetivo, comprovante EFI e NFS-e no orcamento**
+- [ ] **Phase 55: Proposta comercial atacado e revenda para orgaos publicos**
 
 ### Phase Details
 
@@ -321,6 +324,98 @@ Plans:
 
 **Gap closure (pós-verificação)*
 - [x] 52-13-PLAN.md — corrige CR-01 (verdade 15): placeholders aceitos em caixa alta (`{LINK}`, `{CODIGO}`, `{LINK_GOOGLE}`) renderizam o valor real na mensagem enviada, com paridade comprovada contra a prévia
+
+### Phase 53: Lançamento automático da venda no caixa do Athos com desconto do cupom
+
+**Goal:** Investigar e planejar o lançamento automático da venda no caixa do Athos (PDV) a partir do orçamento, aplicando o desconto do cupom da pesquisa. Base: capturas Frida do PDV (venda à vista, venda com 5% de desconto rateado nos itens, cancelamento). Restrições: Athos é produção (PostgreSQL 9.0.5) e nunca recebe escrita de teste; escrita só no clone athos-teste (127.0.0.1:5440); transação única com RETURNING idvenda; estoque relativo; NFC-e emitida por serviço externo (sfNFCe=1). Lacunas a resolver na discussão: PIX/dinheiro/troco/pagamento misto, cancelamento da NFC-e, senha_pdv/triggers, arredondamento do rateio, IDs estranhos de orçamento (#793/#78) e a alternativa mais segura de aplicar o desconto no orçamento para o atendente finalizar no PDV.
+**Requirements**: TBD
+**Depends on:** Phase 52
+**Plans:** 3 plans
+
+Plans:
+- [x] 53-01-PLAN.md — montarVenda puro (tracer): rateio do cupom e valores das capturas
+- [x] 53-02-PLAN.md — AthosVendaService: transacao unica, simulacao, travas, teste no athos-teste
+- [x] 53-03-PLAN.md — endpoint admin (simulacao por padrao) e flag de deploy desligada
+
+### Phase 54: Pagamento PIX efetivo, comprovante EFI e NFS-e no orcamento
+
+**Goal:** Ao receber PIX (webhook EFI) o sistema considera o pagamento efetivo levando em conta o desconto de pagamento (ex.: orcamento #26809, pago R$ 164,35 de R$ 173,00 com desconto nao deve ficar como parcial/restante R$ 8,65); envia o comprovante de pagamento do EFI como nota privada na conversa do Chatwoot (verificar na documentacao EFI se ha comprovante; senao gerar layout proprio); e permite emitir NFS-e na pagina do orcamento identificando o pagamento feito, liberando somente com pagamento integral (50% nao libera); sem confirmacao de pagamento exige senha.
+**Requirements**: P54-PAG, P54-CMP, P54-NFS, P54-IIB, P54-REC
+**Depends on:** Phase 53
+**Plans:** 12 plans
+
+Plans:
+- [x] 54-01-PLAN.md — util puro de quitacao em centavos (tolerancia R$ 0,02), situacao de pagamento do orcamento e fixtures (Wave 0)
+- [x] 54-02-PLAN.md — webhook PIX: tracer #26809 quitado com desconto, entrada 50% sem desconto, PIX 50/50 sem desconto (D-13)
+- [x] 54-03-PLAN.md — pecas do comprovante: sendAttachment privado com texto, texto da nota sanitizado, PNG de layout proprio
+- [x] 54-04-PLAN.md — comprovante no webhook: oficial da EFI, fallback proprio, so texto; nota privada pos-commit sem derrubar o webhook
+- [x] 54-05-PLAN.md — NFS-e: tabela de auditoria NfseLiberacao (migration aditiva), senha em tempo constante, limitador e DTO
+- [x] 54-06-PLAN.md — NFS-e: trava de pagamento integral, teto do valor, liberacao por senha com auditoria e GET de pagamento
+- [x] 54-07-PLAN.md — frontend orcamento/[id]: pagamento identificado, valor pre-preenchido e campo de senha
+- [x] 54-08-PLAN.md — limpeza iiBrasil (codigo): token fora do boot, /health sem sonda, dependencia soap removida
+- [x] 54-09-PLAN.md — limpeza iiBrasil (deploy e docs): NFSE_OVERRIDE_PASSWORD vazia nos composes e exemplos, memoria atualizada
+- [x] 54-10-PLAN.md — script de reconciliacao dos orcamentos antigos (dry-run por padrao; nao executar em producao)
+- [ ] 54-11-PLAN.md — checkpoints humanos: deploy e senha na stack, escopo gn.receipts.read, nota privada no Chatwoot de producao
+- [ ] 54-12-PLAN.md — checkpoints humanos: aprovar reconciliacao e UAT da NFS-e na pagina do orcamento
+
+### Phase 55: Proposta comercial atacado e revenda para orgaos publicos
+
+**Goal:** Modulo separado do fluxo da grafica para montar propostas de atacado/revenda aceitas por orgaos publicos: buscar produtos do cadastro do Athos, ajustar nome/descricao e preco so na proposta, associar o cliente, gerar PDF institucional por template e, ao fechar, lancar como orcamento no Athos.
+
+**Decisoes ja tomadas com o usuario (2026-11-27):**
+- Preco base = preco padrao do Athos (`precovendaproduto(idproduto)`, o mesmo da busca da Fase 44); sem tabelas separadas de atacado/revenda.
+- Ajuste de preco por % (sempre arredonda para CIMA no centavo) ou digitado. O ajuste NAO e desconto: valor unitario do item = preco ajustado, desconto 0 (no PDF e no Athos). Nao usar a regra D-04 da Fase 44 (preco abaixo do cadastro vira desconto implicito).
+- Nome e descricao curta editaveis so na proposta: o Athos recebe o nome original; o PDF mostra o nome alterado + codigo do produto.
+- Produto precisa existir no Athos (sem item avulso); se faltar, cadastrar pela tela de produto existente.
+- Cliente associado (Athos ou cadastro local) com dados de orgao publico todos opcionais (CNPJ, razao social, endereco, setor/responsavel, numero do processo/pregao).
+- Ao fechar: lanca como orcamento no Athos (reaproveitar a escrita/idempotencia da Fase 44; testar so no clone athos-teste).
+- PDF institucional serio via `pdf-templates`, com prazo de entrega, dados bancarios, assinatura do responsavel e validade da proposta.
+- Promocao: usar o preco promocional so quando valida - `precovendaproduto` ja faz isso (promocaostatus + data atual entre iniciopromocao e terminopromocao; senao usa o preco de `precousado`).
+- Validado (2026-11-27): a captura do Balcao (referencia/athos-orcamento.md, captura 2) mostra que o proprio Athos grava preco alterado na linha como `valoritem` com `valordesconto = 0` e `orcamentoDesconto = 0`. Teste no clone athos-teste (com ROLLBACK): orcamento com produto 60 a 2,90 (cadastro 3,30), desconto 0, aceito sem erro. `orcamento` tem rules DO ALSO (atualizardatahora*): nao usar INSERT dentro de CTE, usar RETURNING em statement separado.
+- Referencias do Athos copiadas para `referencia/` (orcamento e cadastro de produto). Lacunas da captura: cliente, validade e obs no orcamento do Athos, e conversao do orcamento em venda.
+**Requirements**: P55-PRECO, P55-MONT, P55-CLI, P55-CICLO, P55-ATHOS, P55-PDF
+**Depends on:** Phase 54
+**Plans:** 16/18 plans executed
+
+Plans:
+**Wave 1**
+- [x] 55-01-PLAN.md — util puro de preco da proposta em BigInt: preco base com ceil, ajuste por % ou valor digitado, linhas sem desconto, custo e margem (Wave 1)
+- [x] 55-02-PLAN.md — [BLOCKING] schema: coluna familia em PdfTemplate e tabelas Proposta, PropostaItem e PropostaConfig; snapshot de emissao do PDF (pdfSnapshot) e migrations idempotentes validadas em Postgres descartavel (Wave 1)
+- [x] 55-03-PLAN.md — leituras do Athos: produto com preco base e custo corrigido (COALESCE por termo) e cliente com razao social real e endereco sem fallback (Wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [x] 55-04-PLAN.md — escrita no Athos: criarOrcamentoProposta (preco final sem desconto, cliente obrigatorio, idempotencia por ref, kill-switch PROPOSTA_ESCRITA_ATIVA), IT no clone e regressao da Fase 44 (Wave 2)
+- [x] 55-05-PLAN.md — templates de PDF por familia (ORCAMENTO | PROPOSTA): ativacao isolada, resolucao por familia e seed com isActive so no create (Wave 2)
+- [x] 55-06-PLAN.md — modulo backend de propostas: rascunho, itens com snapshot, ajuste e aplicar % em todos, cabecalho com cliente do Athos e dados de orgao, rotas AdminOnly (Wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [x] 55-07-PLAN.md — PDF institucional: contexto por lista branca (sem custo), template proposta-institucional, render multipagina hardened, MinIO, snapshot de emissao e previa (servico) (Wave 3)
+- [x] 55-09-PLAN.md — frontend: proxy com lista permitida (rotas do 55-06), menu, lista, nova proposta e tela da proposta (Wave 3)
+- [x] 55-16-PLAN.md — deploy: PROPOSTA_ESCRITA_ATIVA desligada por padrao nos exemplos de env e nos dois compose, com teste de contrato (Wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [x] 55-08-PLAN.md — tracer do lancamento no Athos: gerar com snapshot de PDF capturado antes da reserva, compare-and-set e PDF oficial; IT HTTP no clone (Wave 4)
+- [x] 55-14-PLAN.md — frontend: montagem de itens (busca de produto, ajuste por item, aplicar %, custo e margem, desabilitado fora de rascunho) (Wave 4)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [x] 55-10-PLAN.md — frontend: cabecalho da proposta (cliente do Athos, orgao, condicoes e assinante), desabilitado fora de rascunho (Wave 5)
+- [x] 55-17-PLAN.md — backend: expansao do lancamento: erro definitivo e ambiguo do Athos, recuperacao de orfao (rota recuperar), concorrencia, ordem do snapshot e falha de PDF sem relancar (Wave 5)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [x] 55-13-PLAN.md — backend: PDF oficial armazenado ou regenerado do snapshot, previa, preview de template, duplicar, fechar e cancelar local; regressao ampla (Wave 6)
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [x] 55-18-PLAN.md — frontend: acoes da proposta: previa, gerar com confirmacao explicita, PDF oficial, duplicar, fechar, cancelar e recuperar; libera as rotas de ciclo de vida no proxy (Wave 7)
+- [x] 55-19-PLAN.md — (retroativo) dados bancarios fora do repositorio publico e pagina Configuracoes > Dados bancarios (propostas)
+
+**Wave 8** *(blocked on Wave 7 completion)*
+- [x] 55-15-PLAN.md — frontend: galeria de templates por familia (Orcamento | Proposta) e previa de template de proposta (Wave 8)
+
+**Wave 9** *(blocked on Wave 8 completion)*
+- [ ] 55-11-PLAN.md — regressao completa, roteiro de ativacao e checkpoints humanos: deploy com escrita desligada e verificacao visual (Wave 9)
+
+**Wave 10** *(blocked on Wave 9 completion)*
+- [ ] 55-12-PLAN.md — checkpoints humanos: decisao one-way de ligar PROPOSTA_ESCRITA_ATIVA e conferencia do primeiro lancamento no Balcao (Wave 10)
 
 ---
 
