@@ -29,6 +29,13 @@ Fora: assinatura de orcamentos da grafica, NFS-e, previa (nunca assinada), assin
 - **D-09:** Certificado vencido ou a vencer em menos de 30 dias: log de aviso; vencido = trata como falha da D-08 com mensagem clara "certificado A1 vencido".
 - **D-10:** Tela da proposta e lista mostram selo "Assinado digitalmente" quando o PDF oficial guardado esta assinado.
 
+- **D-11 [Pos-pesquisa]:** Signer proprio (subclasse de Signer do @signpdf com forge.asn1 + node:crypto) com atributos contentType, messageDigest, signingCertificateV2 e sigPolicyId (AD-RB PAdES v1.1, OID 2.16.76.1.7.1.11.1.1); SEM signingTime no CMS (hora em /M). Placeholder proprio com DocMDP P=1 e /Perms (sem DocMDP o VALIDAR pode dar "indeterminada"); 32768 hex; useObjectStreams:false.
+- **D-12 [Pos-pesquisa]:** Seletor `PROPOSTA_ASSINATURA_PERFIL` = `padrao` (ETSI.CAdES.detached + politica AD-RB v1.1, default) | `sem-politica` | `pbad` (Filter PBAD_PAdES/SubFilter PBAD.PAdES), para trocar por env sem codigo se o VALIDAR recusar.
+- **D-13 [Pos-pesquisa]:** Cadeia: env opcional `PROPOSTA_ASSINATURA_CADEIA_PEM`/`_PATH` com intermediarios ICP (publicos); aviso no log quando so a folha estiver presente. Export aditivo `carregarParPemNfseNacional` no util de certificado (nao exige o CNPJ da NFS-e).
+- **D-14 [Pos-pesquisa]:** D-06 = mesmo conteudo do mesmo snapshot (byte-identico e impossivel com Chromium). O arquivo assinado guardado e servido; so re-assina quando o arquivo falta. Coluna `Proposta.pdfAssinado Boolean @default(false)` (migration idempotente); motivo calculado na leitura. Falha ao assinar no download = 503 PDF_INDISPONIVEL com mensagem fixa (nunca serve sem assinatura com a flag ligada, nunca vaza PEM).
+- **D-15 [Pos-pesquisa]:** Pacotes com versao exata: @signpdf/signpdf@3.3.0, @signpdf/utils@3.3.0 (4.x exige Node 22; producao/CI usam Node 20), pdf-lib@1.17.1, node-forge@^1.4.0 e devDependency @types/node-forge. Legitimidade conferida pelo orquestrador em 2026-11-28 com `npm view` (repositorios oficiais vbuch/node-signpdf, Hopding/pdf-lib, digitalbazaar/forge; versoes publicadas em 2025-12, 2021-11 e 2026-03) — sem checkpoint humano de instalacao.
+- **D-16 [Pos-pesquisa]:** UAT obrigatorio com o certificado real: subir o PDF assinado em validar.iti.gov.br; se nao aprovar, trocar o perfil (D-12).
+
 ### Decided autonomously
 - [Visivel] Q: "Assinatura visivel ou so no arquivo" → Selected: "visivel discreta em texto no rodape + campo no arquivo" — o orgao ve sem abrir o painel de assinaturas.
 - [TSA] Q: "Carimbo de tempo" → Selected: "sem TSA nesta fase" — evita custo e dependencia externa; adiado.
