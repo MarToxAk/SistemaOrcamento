@@ -132,7 +132,7 @@ export interface ProdutoOrcamentoResultado {
 }
 
 /**
- * Produto lido para a montagem da proposta comercial (Fase 55, D-01, D-12, D-24). Inclui custo unitario:
+ * Produto lido para a montagem da proposta comercial (Fase 55, D-01, D-12 revisado). Inclui custo unitario:
  * so e exposto por rotas AdminOnly (plano 55-06), nunca pela rota da IA. numeric como texto.
  */
 export interface ProdutoPropostaResultado {
@@ -149,8 +149,8 @@ export interface ProdutoPropostaResultado {
   estoqueDeposito: string;
   permiteFracionar: boolean;
   unidade: string | null;
-  /** Custo unitario com COALESCE por termo (3 casas). */
-  custoUnitario: string;
+  /** Campo valorcustounitario do produto (3 casas); null quando NULL ou menor ou igual a zero (sem custo). */
+  custoUnitario: string | null;
 }
 
 /** Item da proposta a gravar no Athos (Fase 55). Todos em texto decimal: quantidade ate 3 casas, preco ate 2, custo ate 3. */
@@ -297,16 +297,15 @@ const SQL_BUSCA_PRODUTOS_SELECT = `SELECT p.idproduto, p.descricaoproduto, pm.no
  WHERE p.statusproduto = true AND COALESCE(p.vendeproduto, true) = true`;
 
 // Leitura de produto para a proposta comercial (Fase 55, plano 55-03). Mesmos JOINs e filtros da busca da IA,
-// mas com descricaocurta e custo unitario com COALESCE em CADA termo (D-24): a formula de SQL_LER_PRODUTOS
-// (Fase 44) zera o custo quando qualquer imposto e NULL. Somente parametros $n; PostgreSQL 9.0.5.
+// mas com descricaocurta e o custo unitario lido DIRETO do campo valorcustounitario do produto (Custo unit. da
+// tela de produto do Athos, numeric(9,3)): D-12 revisado em 2026-11-28, sem formula de caixa/quantidade nem
+// impostos. A Fase 44 segue com a formula propria de SQL_LER_PRODUTOS. Somente parametros $n; PostgreSQL 9.0.5.
 const SQL_PROPOSTA_PRODUTOS_SELECT = `SELECT p.idproduto, p.descricaoproduto, p.descricaocurta, pm.nome AS marca, p.referencia, p.codigobarra1,
        precovendaproduto(p.idproduto) AS preco, estanapromocao(p.idproduto) AS empromocao,
        COALESCE(p.estoqueloja, 0) AS estoqueloja, COALESCE(p.estoquedeposito, 0) AS estoquedeposito,
        COALESCE(p.permitefracionar, true) AS permitefracionar,
        pu.sigla AS unidade,
-       round(COALESCE(CASE WHEN p.quantidadecaixa > 0
-         THEN (p.valorcustocaixa / p.quantidadecaixa) * (1 + (COALESCE(p.imposto, 0) + COALESCE(p.ipi, 0) + COALESCE(p.frete, 0) + COALESCE(p.outroimposto, 0)) / 100)
-         ELSE p.valorcustocaixa * (1 + (COALESCE(p.imposto, 0) + COALESCE(p.ipi, 0) + COALESCE(p.frete, 0) + COALESCE(p.outroimposto, 0)) / 100) END, 0), 3) AS valorcustounitario
+       p.valorcustounitario
   FROM produto p
   LEFT JOIN produto_marca pm ON pm.idmarca = p.idmarca
   LEFT JOIN produto_unidade pu ON pu.idunidade = p.idunidade
@@ -345,6 +344,21 @@ function textoOuNull(valor: unknown): string | null {
 
 function textoNumerico(valor: unknown, padrao: string): string {
   return valor === null || valor === undefined ? padrao : String(valor);
+}
+
+/**
+ * Custo unitario lido do campo valorcustounitario (numeric(9,3)) em texto de 3 casas. NULL, valor menor ou
+ * igual a zero ou texto nao numerico = null (produto sem custo; D-12 revisado).
+ */
+function custoDoCampo(valor: unknown): string | null {
+  if (valor === null || valor === undefined) return null;
+  try {
+    const milli = paraMilli(typeof valor === "number" ? valor : String(valor));
+    return milli > 0n ? milliParaTexto(milli) : null;
+  } catch (err) {
+    if (err instanceof CalcOrcamentoError) return null;
+    throw err;
+  }
 }
 
 function inteiroPositivoEnv(env: NodeJS.ProcessEnv, nome: string, padrao?: number): number {
@@ -1182,7 +1196,7 @@ export class AthosOrcamentoService implements OnModuleDestroy {
       estoqueDeposito: textoNumerico(l.estoquedeposito, "0"),
       permiteFracionar: l.permitefracionar !== false,
       unidade: textoOuNull(l.unidade),
-      custoUnitario: textoNumerico(l.valorcustounitario, "0"),
+      custoUnitario: custoDoCampo(l.valorcustounitario),
     };
   }
 

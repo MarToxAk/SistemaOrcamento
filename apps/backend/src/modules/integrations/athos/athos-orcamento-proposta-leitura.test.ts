@@ -66,15 +66,15 @@ describe("AthosOrcamentoService leituras para a proposta (Fase 55)", () => {
     process.env = { ...env };
   });
 
-  it("emite SQL com COALESCE por termo do custo e preco base precovendaproduto", async () => {
+  it("emite SQL com o custo direto de valorcustounitario e preco base precovendaproduto", async () => {
     prepararPg([linha()]);
     await service.buscarProdutosProposta("caderno");
     const { sql } = selectEmitido();
-    expect(sql).toContain("COALESCE(p.imposto, 0)");
-    expect(sql).toContain("COALESCE(p.ipi, 0)");
-    expect(sql).toContain("COALESCE(p.frete, 0)");
-    expect(sql).toContain("COALESCE(p.outroimposto, 0)");
+    expect(sql).toContain("p.valorcustounitario");
     expect(sql).toContain("precovendaproduto(p.idproduto)");
+    // Sem a formula antiga de caixa/quantidade e impostos (D-12 revisado).
+    expect(sql).not.toMatch(/COALESCE\(p\.(imposto|ipi|frete|outroimposto)/);
+    expect(sql).not.toMatch(/valorcustocaixa|quantidadecaixa/);
     expect(sql).not.toMatch(/\bLATERAL\b|\bFILTER\b|jsonb|ON CONFLICT/i);
   });
 
@@ -153,11 +153,31 @@ describe("AthosOrcamentoService leituras para a proposta (Fase 55)", () => {
     expect(typeof r?.custoUnitario).toBe("string");
   });
 
-  it("preco nulo e descricaocurta nula viram null", async () => {
+  it("preco nulo e descricaocurta nula viram null e custo NULL vira null (sem custo)", async () => {
     prepararPg([linha({ preco: null, descricaocurta: null, valorcustounitario: null })]);
     const r = await service.obterProdutoProposta(7);
     expect(r?.preco).toBeNull();
     expect(r?.descricaoCurta).toBeNull();
-    expect(r?.custoUnitario).toBe("0");
+    expect(r?.custoUnitario).toBeNull();
+  });
+
+  it.each([
+    ["15.600", "15.600"],
+    ["15.6", "15.600"],
+    ["0.001", "0.001"],
+    [15.6, "15.600"],
+    [null, null],
+    [undefined, null],
+    ["0.000", null],
+    ["0", null],
+    ["-1.000", null],
+    ["abc", null],
+    ["", null],
+  ])("custo do campo %p vira %p (via obterProdutoProposta e buscarProdutosProposta)", async (campo, esperado) => {
+    prepararPg([linha({ valorcustounitario: campo })]);
+    const r = await service.obterProdutoProposta(7);
+    expect(r?.custoUnitario).toBe(esperado);
+    const lista = await service.buscarProdutosProposta("caderno");
+    expect(lista[0].custoUnitario).toBe(esperado);
   });
 });

@@ -193,6 +193,24 @@ describe("PropostasService.gerar - entrada enviada ao Athos (D-04)", () => {
     }
     expect(entrada.itens[0]).toEqual({ idproduto: 1, quantidade: "2.000", precoUnitario: "3.50", custoUnitario: "1.000" });
   });
+
+  it("item com ajuste MARGEM chega ao Athos so com o preco final e o custo, sem desconto nem ajuste (D-03, D-31)", async () => {
+    const ctx = criarContexto();
+    const criada = await ctx.service.criarRascunho({ idclienteAthos: 5 });
+    ctx.athosOrcamento.obterProdutoProposta.mockResolvedValueOnce(produto({ preco: "20.000", custoUnitario: "15.600" }));
+    const det = await ctx.service.adicionarItem(criada.id, { idproduto: 1, quantidade: 1 });
+    await ctx.service.atualizarItem(criada.id, det.itens[0].id, { ajuste: { tipo: "MARGEM", valor: 350 } });
+
+    await ctx.service.gerar(criada.id, DTO_GERAR);
+
+    const entrada = ctx.athosOrcamento.criarOrcamentoProposta.mock.calls[0][0];
+    expect(entrada.itens).toHaveLength(1);
+    expect(Object.keys(entrada.itens[0]).sort()).toEqual(["custoUnitario", "idproduto", "precoUnitario", "quantidade"]);
+    expect(entrada.itens[0]).toEqual({ idproduto: 1, quantidade: "1.000", precoUnitario: "70.20", custoUnitario: "15.600" });
+    for (const chave of ["desconto", "ajuste", "ajusteTipo", "ajusteValor", "margem", "margemPercentual"]) {
+      expect(entrada.itens[0]).not.toHaveProperty(chave);
+    }
+  });
 });
 
 describe("PropostasService.gerar - erro definitivo do Athos (T-55-33)", () => {
