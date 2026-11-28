@@ -8,6 +8,9 @@
  * Somente as rotas que o backend ja tem estao liberadas: as do plano 55-06 (cabecalho e itens) e, a partir do
  * plano 55-18, as de ciclo de vida e PDF (gerar do 55-08, recuperar do 55-17, duplicar, status, pdf e previa do
  * 55-13). A de templates/preview entra no plano 55-15 (somente POST templates/preview).
+ *
+ * Plano 56-02: rotas novas, todas somente POST: `:id/aplicar-margem` (substitui `:id/aplicar-percentual`,
+ * que deixa de existir), `:id/lancar-no-athos`, `:id/itens/lote` e `lista/analisar`.
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -41,9 +44,14 @@ export function rotaPropostaPermitida(metodo: string, segmentos: string[]): bool
     const [a, b] = segmentos;
     if (a === "clientes") return m === "GET" && ehInteiro(b);
     if (ehUuid(a) && b === "itens") return m === "POST";
-    if (ehUuid(a) && b === "aplicar-percentual") return m === "POST";
-    // Ciclo de vida da proposta (plano 55-18): cada rota com UM metodo.
-    if (ehUuid(a) && (b === "gerar" || b === "recuperar" || b === "duplicar")) return m === "POST";
+    // Margem em todos os itens (plano 56-02): substitui a antiga rota de aplicar percentual.
+    if (ehUuid(a) && b === "aplicar-margem") return m === "POST";
+    // Ciclo de vida da proposta (plano 55-18; lancar-no-athos no plano 56-02): cada rota com UM metodo.
+    if (ehUuid(a) && (b === "gerar" || b === "recuperar" || b === "duplicar" || b === "lancar-no-athos")) {
+      return m === "POST";
+    }
+    // Colar lista de itens (plano 56-02): analise da lista, so POST.
+    if (a === "lista" && b === "analisar") return m === "POST";
     if (ehUuid(a) && b === "status") return m === "PATCH";
     if (ehUuid(a) && (b === "pdf" || b === "previa")) return m === "GET";
     // Previa de template de proposta (plano 55-15): unica rota de templates liberada, so POST.
@@ -53,6 +61,8 @@ export function rotaPropostaPermitida(metodo: string, segmentos: string[]): bool
 
   if (n === 3) {
     const [a, b, c] = segmentos;
+    // Inclusao de itens em lote (plano 56-02): avaliada antes da regra de item por uuid.
+    if (ehUuid(a) && b === "itens" && c === "lote") return m === "POST";
     if (ehUuid(a) && b === "itens" && ehUuid(c)) return m === "PATCH" || m === "DELETE";
     return false;
   }
