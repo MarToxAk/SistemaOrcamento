@@ -1,3 +1,4 @@
+import { createPrivateKey } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -6,10 +7,12 @@ import { ConfigService } from "@nestjs/config";
 import { PdfTemplateFamilia } from "@prisma/client";
 
 import { CalcOrcamentoError } from "../integrations/athos/athos-orcamento-calc.util";
+import { carregarParPemNfseNacional } from "../integrations/nfse/nfse-nacional-cert.util";
 import { PrismaService } from "../database/prisma.service";
 import { PdfTemplatesRepository } from "../pdf-templates/pdf-templates.repository";
 import { QuotesPdfStorageService } from "../quotes/quotes-pdf-storage.service";
 import { PropostaError } from "./propostas.errors";
+import { CadesPemSigner, PERFIS, assinarPdf, separarCertificadosPem } from "./propostas-assinatura.util";
 import { CalcPropostaError } from "./propostas-calc.util";
 import { formatarNumeroProposta } from "./propostas-numero.util";
 import {
@@ -156,7 +159,10 @@ export class PropostasPdfService {
    * de `enviadaEm` e o objeto fica em `propostas/P-NNNN/Proposta-P-NNNN.pdf`. Sem ele vale a regra legada
    * da Fase 55 (numero e data do Athos) e o caminho numerico `propostas/<idorcamento>/` fica intacto.
    */
-  async gerarOficial(proposta: PropostaParaPdf, snapshot: PdfSnapshotProposta): Promise<{ objectName: string }> {
+  async gerarOficial(
+    proposta: PropostaParaPdf,
+    snapshot: PdfSnapshotProposta,
+  ): Promise<{ objectName: string; assinado?: boolean }> {
     const valido = validarSnapshot(snapshot);
     const numero = this.numeroDeExibicao(proposta);
 
@@ -180,10 +186,52 @@ export class PropostasPdfService {
       rodape: `Proposta comercial nº ${numero} - ${valido.empresa.nome}`,
     });
 
+    // Assina ANTES de guardar: o arquivo no bucket ja e o assinado (D-06).
+    const final = await this.assinarSeAtivo(pdf, {
+      empresa: valido.empresa.nome,
+      cnpj: valido.empresa.cnpj,
+      numero,
+    });
+
     const objectName = `${PREFIXO_OBJETO}/${numero}/Proposta-${numero}.pdf`;
-    await this.storage.armazenarPdf(objectName, pdf);
-    this.logger.log(`PDF oficial da proposta ${numero} armazenado (${pdf.length} bytes)`);
-    return { objectName };
+    await this.storage.armazenarPdf(objectName, final.buffer);
+    this.logger.log(
+      `PDF oficial da proposta ${numero} armazenado (${final.buffer.length} bytes, assinado=${final.assinado})`,
+    );
+    return { objectName, assinado: final.assinado };
+  }
+
+  /**
+   * Assinatura digital PAdES do PDF oficial (Fase 57). So assina com PROPOSTA_ASSINATURA_ATIVA
+   * exatamente "true" E o par PEM do A1 da NFS-e Nacional configurado (D-01, D-02, D-03); senao
+   * devolve o PDF intacto. Falha ao assinar vira PDF_INDISPONIVEL e o log leva so o nome do erro:
+   * nunca PEM, chave, caminho ou mensagem de biblioteca (T-57-01).
+   */
+  private async assinarSeAtivo(
+    pdf: Buffer,
+    dados: { empresa: string; cnpj: string; numero: string },
+  ): Promise<{ buffer: Buffer; assinado: boolean }> {
+    if (this.configService.get<string>("PROPOSTA_ASSINATURA_ATIVA") !== "true") {
+      return { buffer: pdf, assinado: false };
+    }
+    const par = carregarParPemNfseNacional(this.configService);
+    if (!par) return { buffer: pdf, assinado: false };
+
+    try {
+      const chave = createPrivateKey(par.keyPem);
+      const certificados = separarCertificadosPem(par.certPem);
+      const signer = new CadesPemSigner(chave, certificados, PERFIS.padrao.politica ?? undefined);
+      const assinado = await assinarPdf(pdf, signer, PERFIS.padrao, {
+        empresa: dados.empresa,
+        cnpj: dados.cnpj,
+        motivo: `Proposta comercial ${dados.numero}`,
+        quando: new Date(),
+      });
+      return { buffer: assinado, assinado: true };
+    } catch (err) {
+      this.logger.error(`Falha ao assinar o PDF da proposta ${dados.numero}: ${err instanceof Error ? err.name : "erro"}`);
+      throw pdfIndisponivel("Nao foi possivel assinar digitalmente o PDF da proposta.");
+    }
   }
 
   /**

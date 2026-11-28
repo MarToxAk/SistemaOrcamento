@@ -204,7 +204,11 @@ describe("PropostasPdfService.gerarOficial", () => {
 
     expect(prisma.propostaConfig.findUnique).toHaveBeenCalledTimes(0);
     expect(repo.getActiveSource).toHaveBeenCalledTimes(0);
-    expect(config.get).toHaveBeenCalledTimes(0);
+    // Fase 57: a unica leitura de configuracao permitida no oficial e a da assinatura digital
+    // (flag e par PEM da NFS-e); nada de EMPRESA_* nem de dados do snapshot.
+    const chavesLidas = config.get.mock.calls.map(([k]: [string]) => k);
+    expect(chavesLidas.filter((k: string) => k.startsWith("EMPRESA_"))).toEqual([]);
+    expect(chavesLidas.filter((k: string) => k !== "PROPOSTA_ASSINATURA_ATIVA" && !k.startsWith("NFSE_NACIONAL_"))).toEqual([]);
 
     const [source, ctx] = storage.renderHtmlFromSource.mock.calls[0];
     expect(source).toBe(snap.template.source);
