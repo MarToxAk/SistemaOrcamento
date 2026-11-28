@@ -307,6 +307,12 @@ function DetalheProposta({ id }: { id: string }) {
             <div className="col-md-8">
               <div className="small text-muted">Cliente</div>
               <div>{nomeCliente ?? "Sem cliente"}</div>
+              {proposta.numeroExibicao && proposta.idorcamentoAthos != null ? (
+                <div className="small text-muted mt-1">
+                  Athos: orçamento nº {proposta.idorcamentoAthos}
+                  {proposta.senhaBalcao != null ? ` · Senha do balcão: ${proposta.senhaBalcao}` : ""}
+                </div>
+              ) : null}
             </div>
             <div className="col-md-4">
               <div className="small text-muted">Total</div>

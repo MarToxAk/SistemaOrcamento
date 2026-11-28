@@ -11,6 +11,7 @@ import {
   numeroDaProposta,
 } from "../_shared/formatadores";
 import ConfirmarLancamento from "./confirmar-lancamento";
+import ConfirmarLancarAthos from "./confirmar-lancar-athos";
 
 interface AcoesPropostaProps {
   proposta: PropostaDetalhe;
@@ -37,6 +38,8 @@ interface Resposta {
 interface DadosAcao {
   status?: string;
   idorcamentoAthos?: number;
+  senhaBalcao?: number;
+  liberada?: boolean;
   numeroExibicao?: string;
   aviso?: string;
   mensagem?: string;
@@ -69,6 +72,8 @@ export default function AcoesProposta({ proposta, assinante, onAssinanteChange, 
   const [mensagem, setMensagem] = useState<Mensagem | null>(null);
   const [modalAberto, setModalAberto] = useState(false);
   const [erroModal, setErroModal] = useState<string | null>(null);
+  const [lancarAberto, setLancarAberto] = useState(false);
+  const [erroLancar, setErroLancar] = useState<string | null>(null);
 
   /** Executa uma acao de cada vez: o segundo disparo enquanto ha uma em curso e ignorado. */
   const executar = useCallback(async (rotulo: string, acao: () => Promise<void>) => {
@@ -195,6 +200,29 @@ export default function AcoesProposta({ proposta, assinante, onAssinanteChange, 
     });
   }
 
+  /** Lancamento OPCIONAL no Athos (one-way): so depois da ciencia no modal; o servidor decide se e possivel. */
+  function lancarNoAthos() {
+    void executar("lancar", async () => {
+      setErroLancar(null);
+      const r = await chamar("POST", "/lancar-no-athos", { confirmar: true });
+      const dados = comoAcao(r.dados);
+      if (!r.ok) {
+        const falha = mensagemDeErro(r.dados, "Não foi possível lançar a proposta no Athos.");
+        setErroLancar(falha);
+        setMensagem({ tom: "danger", texto: falha });
+        // Um erro ambiguo pode deixar a reserva presa: a tela passa a oferecer "Recuperar lançamento".
+        await recarregar();
+        return;
+      }
+      setLancarAberto(false);
+      const lancada = dados.idorcamentoAthos != null ? `Orçamento nº ${dados.idorcamentoAthos} lançado no Athos.` : "Proposta lançada no Athos.";
+      const senha = typeof dados.senhaBalcao === "number" ? ` Senha do balcão: ${dados.senhaBalcao}.` : "";
+      const aviso = dados.aviso ? ` ${dados.aviso}` : "";
+      setMensagem({ tom: dados.aviso ? "warning" : "success", texto: `${lancada}${senha}${aviso}` });
+      await recarregar();
+    });
+  }
+
   function recuperar() {
     void executar("recuperar", async () => {
       setMensagem(null);
@@ -205,11 +233,17 @@ export default function AcoesProposta({ proposta, assinante, onAssinanteChange, 
         await recarregar();
         return;
       }
-      const texto =
-        dados.status === "ENVIADA"
-          ? `Lançamento recuperado: proposta nº ${dados.idorcamentoAthos ?? ""} lançada no Athos.${dados.aviso ? ` ${dados.aviso}` : ""}`
-          : dados.mensagem || "O Athos não tem o orçamento desta proposta; ela voltou a rascunho.";
-      setMensagem({ tom: dados.status === "ENVIADA" ? (dados.aviso ? "warning" : "success") : "info", texto });
+      if (dados.liberada === true) {
+        setMensagem({ tom: "info", texto: dados.mensagem || "A reserva foi liberada; você pode lançar de novo." });
+      } else if (dados.status === "ENVIADA" && dados.idorcamentoAthos != null) {
+        const aviso = dados.aviso ? ` ${dados.aviso}` : "";
+        setMensagem({
+          tom: dados.aviso ? "warning" : "success",
+          texto: `Lançamento recuperado: orçamento nº ${dados.idorcamentoAthos}.${aviso}`,
+        });
+      } else {
+        setMensagem({ tom: "info", texto: dados.mensagem || "O Athos não tem o orçamento desta proposta; ela voltou a rascunho." });
+      }
       await recarregar();
     });
   }
@@ -287,6 +321,33 @@ export default function AcoesProposta({ proposta, assinante, onAssinanteChange, 
             Gerar proposta
           </button>
         );
+      case "lancar": {
+        const disponivel = proposta.lancarNoAthos.disponivel === true;
+        const motivos = proposta.lancarNoAthos.motivos ?? [];
+        return (
+          <div key={id} className="d-flex flex-column">
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-danger"
+              disabled={ocupado || !disponivel}
+              onClick={() => {
+                setErroLancar(null);
+                setLancarAberto(true);
+              }}
+            >
+              <i className="bi bi-box-arrow-up-right me-1" />
+              Lançar no Athos
+            </button>
+            {!disponivel && motivos.length > 0 ? (
+              <ul className="small text-muted mb-0 mt-1 ps-3">
+                {motivos.map((m) => (
+                  <li key={m}>{m}</li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        );
+      }
       case "recuperar":
         return (
           <button key={id} type="button" className="btn btn-sm btn-warning" disabled={ocupado} onClick={recuperar}>
@@ -333,7 +394,10 @@ export default function AcoesProposta({ proposta, assinante, onAssinanteChange, 
     }
   }
 
-  const acoes = acoesDisponiveis(proposta.status, proposta.pdfDisponivel);
+  const acoes = acoesDisponiveis(proposta.status, proposta.pdfDisponivel, {
+    jaLancada: proposta.idorcamentoAthos != null,
+    lancamentoAthosEmAndamento: proposta.lancamentoAthosEmAndamento,
+  });
   const clienteNome = nomeClienteProposta(proposta);
   const bloqueios = bloqueiosParaGerar({ itens: proposta.itens, clienteNome });
 
@@ -345,12 +409,34 @@ export default function AcoesProposta({ proposta, assinante, onAssinanteChange, 
         </div>
       ) : null}
 
+      {proposta.status === "ENVIADA" && proposta.lancamentoAthosEmAndamento ? (
+        <div className="alert alert-warning" role="status">
+          O lançamento no Athos está em andamento ou foi interrompido. Se ele não terminar sozinho, use &quot;Recuperar
+          lançamento&quot;.
+        </div>
+      ) : null}
+
       {acoes.length > 0 ? <div className="d-flex flex-wrap gap-2">{acoes.map((id) => botao(id))}</div> : null}
 
       {mensagem ? (
         <div className={`alert alert-${mensagem.tom} mt-3 mb-0`} role="status">
           {mensagem.texto}
         </div>
+      ) : null}
+
+      {lancarAberto && acoes.includes("lancar") ? (
+        <ConfirmarLancarAthos
+          resumo={{
+            cliente: nomeClienteProposta({ cliente: proposta.cliente }) ?? "Sem cliente",
+            numero,
+            quantidadeItens: proposta.itens.length,
+            total: proposta.total,
+          }}
+          pendente={pendente === "lancar"}
+          erro={erroLancar}
+          onCancelar={() => setLancarAberto(false)}
+          onConfirmar={lancarNoAthos}
+        />
       ) : null}
 
       {modalAberto && acoes.includes("gerar") ? (

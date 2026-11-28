@@ -377,6 +377,48 @@ for (const s of ["OUTRO", "", null, undefined, "rascunho", "Rascunho", " RASCUNH
     assert.deepEqual(f.acoesDisponiveis(s, false), []);
   });
 }
+// acoesDisponiveis com opcoes (lancamento opcional no Athos) e podeLancar
+caso("acoesDisponiveis ENVIADA sem opcoes continua sem lancar", () => {
+  assert.deepEqual(f.acoesDisponiveis("ENVIADA", true), ["pdf", "duplicar", "fechar", "cancelar"]);
+});
+caso("acoesDisponiveis ENVIADA ainda nao lancada oferece lancar depois do pdf", () => {
+  assert.deepEqual(f.acoesDisponiveis("ENVIADA", true, { jaLancada: false }), ["pdf", "lancar", "duplicar", "fechar", "cancelar"]);
+  assert.deepEqual(f.acoesDisponiveis("ENVIADA", false, { jaLancada: false }), ["lancar", "duplicar", "fechar", "cancelar"]);
+});
+caso("acoesDisponiveis ENVIADA ja lancada nao oferece lancar", () => {
+  assert.deepEqual(f.acoesDisponiveis("ENVIADA", true, { jaLancada: true }), ["pdf", "duplicar", "fechar", "cancelar"]);
+});
+caso("acoesDisponiveis ENVIADA com reserva presa oferece recuperar", () => {
+  assert.deepEqual(
+    f.acoesDisponiveis("ENVIADA", true, { jaLancada: false, lancamentoAthosEmAndamento: true }),
+    ["pdf", "lancar", "recuperar", "duplicar", "fechar", "cancelar"],
+  );
+  assert.deepEqual(
+    f.acoesDisponiveis("ENVIADA", true, { jaLancada: false, lancamentoAthosEmAndamento: false }).includes("recuperar"),
+    false,
+  );
+});
+caso("acoesDisponiveis FECHADA e CANCELADA nunca oferecem lancar", () => {
+  for (const s of ["FECHADA", "CANCELADA"]) {
+    assert.deepEqual(f.acoesDisponiveis(s, true, { jaLancada: false }), ["pdf", "duplicar"]);
+    assert.deepEqual(f.acoesDisponiveis(s, false, { jaLancada: false, lancamentoAthosEmAndamento: true }), ["duplicar"]);
+  }
+});
+caso("acoesDisponiveis status desconhecido com opcoes = lista vazia", () => {
+  for (const s of ["enviada", "X", "", null, undefined]) {
+    assert.deepEqual(f.acoesDisponiveis(s, true, { jaLancada: false, lancamentoAthosEmAndamento: true }), []);
+  }
+});
+caso("acoesDisponiveis RASCUNHO e LANCANDO nao mudam com opcoes", () => {
+  assert.deepEqual(f.acoesDisponiveis("RASCUNHO", true, { jaLancada: false }), ["previa", "gerar", "cancelar"]);
+  assert.deepEqual(f.acoesDisponiveis("LANCANDO", false, { lancamentoAthosEmAndamento: true }), ["recuperar"]);
+});
+caso("podeLancar so com ciencia e sem chamada pendente", () => {
+  assert.equal(f.podeLancar({ ciencia: true, pendente: false }), true);
+  assert.equal(f.podeLancar({ ciencia: false, pendente: false }), false);
+  assert.equal(f.podeLancar({ ciencia: true, pendente: true }), false);
+  assert.equal(f.podeLancar({ ciencia: false, pendente: true }), false);
+});
 caso("acoesDisponiveis: gerar nao esta em nenhum status alem de RASCUNHO", () => {
   for (const s of ["LANCANDO", "ENVIADA", "FECHADA", "CANCELADA", "OUTRO", "", null, undefined, "rascunho"]) {
     for (const pdf of [true, false]) {

@@ -275,18 +275,44 @@ export function podeGerar(entrada: { ciencia: boolean; assinanteNome: string; pe
 }
 
 /**
+ * Habilitacao do botao que lanca a proposta no Athos (acao one-way e opcional): exige a ciencia do operador e
+ * nenhuma chamada pendente (sem duplo disparo). Se o lancamento e possivel quem decide e o servidor.
+ */
+export function podeLancar(entrada: { ciencia: boolean; pendente: boolean }): boolean {
+  return entrada.ciencia === true && entrada.pendente === false;
+}
+
+/** Estado da proposta que muda as acoes de uma proposta ENVIADA (so existe a partir da Fase 56). */
+export interface OpcoesAcoes {
+  /** A proposta ja tem orcamento no Athos: "lancar" some. */
+  jaLancada?: boolean;
+  /** Reserva do lancamento no Athos presa: oferece "recuperar". */
+  lancamentoAthosEmAndamento?: boolean;
+}
+
+/**
  * Acoes que a tela oferece por status, na ordem de exibicao. "gerar" (one-way) so existe em RASCUNHO; "pdf" so
  * quando o servidor informa PDF disponivel; status desconhecido ou fora do formato exato = nenhuma acao.
+ * Sem `opcoes` o resultado e o da Fase 55; com `opcoes`, ENVIADA ganha "lancar" (so quando ainda nao lancada) e
+ * "recuperar" (so com reserva presa). FECHADA e CANCELADA nunca oferecem "lancar".
  */
-export function acoesDisponiveis(status: string | null | undefined, pdfDisponivel: boolean): string[] {
+export function acoesDisponiveis(
+  status: string | null | undefined,
+  pdfDisponivel: boolean,
+  opcoes?: OpcoesAcoes,
+): string[] {
   const pdf = pdfDisponivel === true ? ["pdf"] : [];
   switch (status) {
     case "RASCUNHO":
       return ["previa", "gerar", "cancelar"];
     case "LANCANDO":
       return ["recuperar"];
-    case "ENVIADA":
-      return [...pdf, "duplicar", "fechar", "cancelar"];
+    case "ENVIADA": {
+      if (!opcoes) return [...pdf, "duplicar", "fechar", "cancelar"];
+      const lancar = opcoes.jaLancada === true ? [] : ["lancar"];
+      const recuperar = opcoes.lancamentoAthosEmAndamento === true ? ["recuperar"] : [];
+      return [...pdf, ...lancar, ...recuperar, "duplicar", "fechar", "cancelar"];
+    }
     case "FECHADA":
     case "CANCELADA":
       return [...pdf, "duplicar"];
