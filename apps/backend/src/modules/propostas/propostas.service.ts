@@ -1584,12 +1584,25 @@ export class PropostasService {
       );
     }
 
+    // Lancamento no Athos em andamento (reserva presa ou ativa): fechar/cancelar agora deixaria o orcamento criado no
+    // Athos sem vinculo (a finalizacao exige ENVIADA e a recuperacao recusa outros status). Aguarda o fim ou a recuperacao.
+    const msgLancando =
+      "Ha um lancamento no Athos em andamento para esta proposta. Aguarde terminar (ou use a recuperacao do lancamento) antes de fechar ou cancelar.";
+    if (proposta.lancandoAthosEm !== null && proposta.lancandoAthosEm !== undefined) {
+      throw new PropostaError("LANCAMENTO_EM_ANDAMENTO", msgLancando, 409);
+    }
+
     const agora = new Date();
+    // A condicao `lancandoAthosEm: null` torna a checagem atomica com a reserva do lancamento.
     const resultado = await this.prisma.proposta.updateMany({
-      where: { id, status: proposta.status },
+      where: { id, status: proposta.status, lancandoAthosEm: null },
       data: status === "FECHADA" ? { status, fechadaEm: agora } : { status, canceladaEm: agora },
     });
     if (resultado.count !== 1) {
+      const atual = await this.carregar(id);
+      if (atual.lancandoAthosEm !== null && atual.lancandoAthosEm !== undefined) {
+        throw new PropostaError("LANCAMENTO_EM_ANDAMENTO", msgLancando, 409);
+      }
       throw new PropostaError("TRANSICAO_INVALIDA", "O status da proposta mudou durante a operacao. Atualize a pagina e tente novamente.", 409);
     }
 

@@ -524,6 +524,41 @@ describe("PropostasService.atualizarStatus (55-13, D-06, D-10, D-28)", () => {
     expect(chamadasAoAthos(ctx)).toBe(0);
   });
 
+  it.each(["FECHADA", "CANCELADA"] as const)(
+    "%s com lancamento no Athos em andamento responde 409 LANCAMENTO_EM_ANDAMENTO e nada muda (WR-03)",
+    async (destino) => {
+      const ctx = criarContexto();
+      const id = await semear(ctx, { status: "ENVIADA", idorcamentoAthos: null });
+      linha(ctx, id).lancandoAthosEm = new Date();
+
+      await esperarErro(ctx.service.atualizarStatus(id, destino), "LANCAMENTO_EM_ANDAMENTO", 409);
+
+      expect(linha(ctx, id).status).toBe("ENVIADA");
+      expect(linha(ctx, id).fechadaEm).toBeNull();
+      expect(linha(ctx, id).canceladaEm).toBeNull();
+      expect(chamadasAoAthos(ctx)).toBe(0);
+    },
+  );
+
+  it("a reserva do lancamento aparecendo entre a leitura e a gravacao tambem e recusada (CAS atomico, WR-03)", async () => {
+    const ctx = criarContexto();
+    const id = await semear(ctx, { status: "ENVIADA", idorcamentoAthos: null });
+    const original = ctx.prisma.proposta.findUnique;
+    let leituras = 0;
+    // A primeira leitura ainda nao ve a reserva; ela e gravada logo depois (corrida com lancarNoAthos).
+    ctx.prisma.proposta.findUnique = (async (args: any) => {
+      const r = await original(args);
+      leituras += 1;
+      if (leituras === 1) linha(ctx, id).lancandoAthosEm = new Date();
+      return r;
+    }) as any;
+
+    await esperarErro(ctx.service.atualizarStatus(id, "CANCELADA"), "LANCAMENTO_EM_ANDAMENTO", 409);
+
+    expect(linha(ctx, id).status).toBe("ENVIADA");
+    expect(linha(ctx, id).canceladaEm).toBeNull();
+  });
+
   it("cancelar RASCUNHO preenche canceladaEm e nao traz aviso", async () => {
     const ctx = criarContexto();
     const id = await semear(ctx, { status: "RASCUNHO" });
