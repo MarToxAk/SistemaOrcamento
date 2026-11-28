@@ -206,6 +206,12 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
     if (novo === "NENHUM") {
       setValorAjuste("");
       if (item.ajuste) void enviar({ ajuste: { tipo: "NENHUM" } });
+    } else if (novo === tipoDoSeletor(item.ajuste?.tipo)) {
+      // Voltou ao tipo gravado: restaura o valor gravado.
+      setValorAjuste(paraCampo(item.ajuste?.valor, item.ajuste?.tipo === "VALOR" ? 2 : 0));
+    } else {
+      // Outro tipo: o texto antigo seria lido na unidade errada (R$ virar %, ou o contrario), entao limpa o campo.
+      setValorAjuste("");
     }
   }
 
