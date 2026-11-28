@@ -233,3 +233,161 @@ export function acoesDisponiveis(status: string | null | undefined, pdfDisponive
       return [];
   }
 }
+
+const QUANTIDADE_MINIMA_LOTE = 0.001;
+const QUANTIDADE_MAXIMA_LOTE = 10000;
+
+/**
+ * Le a quantidade de UM campo de formulario (virgula ou ponto, ate 3 casas, de 0,001 a 10.000) e devolve o numero ou
+ * null. E validacao de campo, NAO parser do formato da colagem: quem entende o texto colado e o servidor.
+ */
+export function lerQuantidadeLote(texto: unknown): number | null {
+  if (typeof texto === "number") {
+    if (!Number.isFinite(texto)) return null;
+    return lerQuantidadeLote(String(texto));
+  }
+  if (typeof texto !== "string") return null;
+  const limpo = texto.trim().replace(",", ".");
+  if (!/^\d{1,5}(\.\d{1,3})?$/.test(limpo)) return null;
+  const valor = Number(limpo);
+  if (!(valor >= QUANTIDADE_MINIMA_LOTE) || valor > QUANTIDADE_MAXIMA_LOTE) return null;
+  return valor;
+}
+
+/**
+ * Linha da previa como a tela a mantem. `quantidade` aceita o numero devolvido pelo servidor ou o texto digitado na
+ * correcao. `erro` e a mensagem original do servidor; `corrigida` indica que o operador mexeu na linha (so entao uma
+ * linha marcada com erro passa a valer); `removida` tira a linha da confirmacao.
+ */
+export interface LinhaPrevia {
+  linha?: number;
+  textoOriginal?: string;
+  nome?: string;
+  quantidade?: number | string;
+  unidade?: string;
+  erro?: string;
+  ignorada?: boolean;
+  corrigida?: boolean;
+  removida?: boolean;
+}
+
+export interface ItemLote {
+  nome: string;
+  quantidade: number;
+  unidade?: string;
+}
+
+/** Converte a linha em item do lote, ou null quando ainda nao vale (ignorada, removida, com erro nao corrigido, ilegivel). */
+function itemDaLinha(linha: LinhaPrevia | null | undefined): ItemLote | null {
+  if (linha === null || typeof linha !== "object") return null;
+  if (linha.ignorada === true || linha.removida === true) return null;
+  if (typeof linha.erro === "string" && linha.erro !== "" && linha.corrigida !== true) return null;
+  if (typeof linha.nome !== "string") return null;
+  const nome = linha.nome.trim();
+  if (nome === "" || nome.length > 200) return null;
+  const quantidade = lerQuantidadeLote(linha.quantidade);
+  if (quantidade === null) return null;
+  const item: ItemLote = { nome, quantidade };
+  if (typeof linha.unidade === "string") {
+    const unidade = linha.unidade.trim();
+    if (unidade !== "") {
+      if (unidade.length > 10) return null;
+      item.unidade = unidade;
+    }
+  }
+  return item;
+}
+
+/**
+ * Corpo de `POST /itens/lote`: so as linhas validas, na ordem original, com apenas `nome`, `quantidade` e `unidade`
+ * (nunca preco nem custo). Entrada que nao e lista = lista vazia.
+ */
+export function montarItensLote(linhas: ReadonlyArray<LinhaPrevia> | null | undefined): ItemLote[] {
+  if (!Array.isArray(linhas)) return [];
+  const itens: ItemLote[] = [];
+  for (const linha of linhas) {
+    const item = itemDaLinha(linha);
+    if (item) itens.push(item);
+  }
+  return itens;
+}
+
+/** Contagem da previa agora (apos correcoes e remocoes): validas, para corrigir e ignoradas. Removidas nao contam. */
+export function contarPrevia(
+  linhas: ReadonlyArray<LinhaPrevia> | null | undefined,
+): { validas: number; invalidas: number; ignoradas: number } {
+  const contagem = { validas: 0, invalidas: 0, ignoradas: 0 };
+  if (!Array.isArray(linhas)) return contagem;
+  for (const linha of linhas) {
+    if (linha === null || typeof linha !== "object" || linha.removida === true) continue;
+    if (linha.ignorada === true) contagem.ignoradas += 1;
+    else if (itemDaLinha(linha)) contagem.validas += 1;
+    else contagem.invalidas += 1;
+  }
+  return contagem;
+}
+
+function contagemValida(n: unknown): n is number {
+  return typeof n === "number" && Number.isInteger(n) && n >= 0;
+}
+
+/**
+ * Resumo da previa em pt-BR: "12 linhas lidas, 1 ignorada, 2 para corrigir" (partes zeradas omitidas, plural correto,
+ * "Nenhuma linha lida" quando nada foi lido). Entrada invalida = "".
+ */
+export function resumoAnalise(analise: unknown): string {
+  if (analise === null || typeof analise !== "object") return "";
+  const { validas, invalidas, ignoradas } = analise as { validas?: unknown; invalidas?: unknown; ignoradas?: unknown };
+  if (!contagemValida(validas) || !contagemValida(invalidas) || !contagemValida(ignoradas)) return "";
+  const partes: string[] = [];
+  partes.push(validas === 0 ? "Nenhuma linha lida" : `${validas} ${validas === 1 ? "linha lida" : "linhas lidas"}`);
+  if (ignoradas > 0) partes.push(`${ignoradas} ${ignoradas === 1 ? "ignorada" : "ignoradas"}`);
+  if (invalidas > 0) partes.push(`${invalidas} para corrigir`);
+  return partes.join(", ");
+}
+
+export const LIMITE_CARACTERES_COLAGEM = 20000;
+export const LIMITE_LINHAS_COLAGEM = 200;
+
+/**
+ * Checagem de tamanho ANTES de chamar o servidor (o servidor recusa o mesmo: 20.000 caracteres e 200 linhas).
+ * Devolve a mensagem em pt-BR ou null quando pode enviar. Nao interpreta o formato do texto.
+ */
+export function validarTextoColado(texto: unknown): string | null {
+  if (typeof texto !== "string" || texto.trim() === "") return "Cole a lista antes de analisar.";
+  if (texto.length > LIMITE_CARACTERES_COLAGEM) return "O texto passa de 20.000 caracteres. Cole a lista em partes menores.";
+  const linhas = texto.split(/\r\n|\r|\n/).filter((l) => l.trim() !== "").length;
+  if (linhas > LIMITE_LINHAS_COLAGEM) return "A lista passa de 200 linhas. Cole em partes menores.";
+  return null;
+}
+
+/**
+ * Previa editavel a partir da resposta do servidor: nome, quantidade (em texto, para o campo) e unidade. Linhas com
+ * erro mantem a mensagem do servidor e so valem depois de corrigidas pelo operador.
+ */
+export function linhasDaAnalise(analise: unknown): LinhaPrevia[] {
+  if (analise === null || typeof analise !== "object") return [];
+  const linhas = (analise as { linhas?: unknown }).linhas;
+  if (!Array.isArray(linhas)) return [];
+  const resultado: LinhaPrevia[] = [];
+  for (const l of linhas) {
+    if (l === null || typeof l !== "object") continue;
+    const o = l as Record<string, unknown>;
+    const linha: LinhaPrevia = {
+      linha: typeof o.linha === "number" ? o.linha : resultado.length + 1,
+      textoOriginal: typeof o.textoOriginal === "string" ? o.textoOriginal : "",
+      nome: typeof o.nome === "string" ? o.nome : "",
+      quantidade: typeof o.quantidade === "number" ? String(o.quantidade).replace(".", ",") : "",
+      unidade: typeof o.unidade === "string" ? o.unidade : "",
+    };
+    if (typeof o.erro === "string" && o.erro !== "") linha.erro = o.erro;
+    if (o.ignorada === true) linha.ignorada = true;
+    resultado.push(linha);
+  }
+  return resultado;
+}
+
+/** O botao de confirmar o lote so habilita com ao menos 1 item e nenhuma chamada pendente (sem duplo disparo). */
+export function podeConfirmarLote(entrada: { itens: ReadonlyArray<unknown>; pendente: boolean }): boolean {
+  return Array.isArray(entrada.itens) && entrada.itens.length >= 1 && entrada.pendente === false;
+}

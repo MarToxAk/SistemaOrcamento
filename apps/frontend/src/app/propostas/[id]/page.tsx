@@ -6,6 +6,7 @@ import PasswordGate from "@/components/password-gate";
 import AdminShell from "../../contas-receber/admin-shell";
 import RecursosBootstrap from "../../contas-receber/_shared/recursos-bootstrap";
 import type {
+  AnaliseLista,
   Assinante,
   AssinanteProposta,
   CamposCabecalho,
@@ -20,8 +21,10 @@ import {
   mensagemDeErro,
   podeEditar,
   rotuloStatus,
+  type ItemLote,
 } from "../_shared/formatadores";
 import BuscaProduto from "../_componentes/busca-produto";
+import ColarListaModal from "../_componentes/colar-lista-modal";
 import ItemAvulsoForm from "../_componentes/item-avulso-form";
 import TabelaItens, { type IntencaoItem } from "../_componentes/tabela-itens";
 import ClientePainel from "../_componentes/cliente-painel";
@@ -88,6 +91,7 @@ function DetalheProposta({ id }: { id: string }) {
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const requisicao = useRef(0);
+  const [colando, setColando] = useState(false);
   const [assinante, setAssinante] = useState<Assinante>(ASSINANTE_VAZIO);
   const assinanteIniciado = useRef(false);
   const chaveAssinante = `proposta-assinante:${id}`;
@@ -181,6 +185,36 @@ function DetalheProposta({ id }: { id: string }) {
       if (item.custoUnitario !== undefined) corpo.custoUnitario = item.custoUnitario;
       return enviar("POST", "/itens", corpo, "Não foi possível adicionar o item.");
     },
+    [enviar],
+  );
+
+  /** Previa da lista colada: o servidor entende o texto (rota sem id); nada e gravado. */
+  const analisarLista = useCallback(
+    async (texto: string): Promise<{ erro: string | null; analise: AnaliseLista | null }> => {
+      const padrao = "Não foi possível analisar a lista.";
+      try {
+        const res = await fetch("/api/propostas/lista/analisar", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ texto }),
+        });
+        const dados: unknown = await res.json().catch(() => null);
+        if (!res.ok) return { erro: mensagemDeErro(dados, padrao), analise: null };
+        if (dados === null || typeof dados !== "object" || !Array.isArray((dados as AnaliseLista).linhas)) {
+          return { erro: padrao, analise: null };
+        }
+        return { erro: null, analise: dados as AnaliseLista };
+      } catch {
+        return { erro: padrao, analise: null };
+      }
+    },
+    [],
+  );
+
+  /** Cria os itens avulsos da lista colada em uma chamada; so nome, quantidade e unidade (nunca preco nem custo). */
+  const adicionarLote = useCallback(
+    (itens: ItemLote[]) =>
+      enviar("POST", "/itens/lote", { itens }, "Não foi possível adicionar os itens."),
     [enviar],
   );
 
@@ -302,8 +336,22 @@ function DetalheProposta({ id }: { id: string }) {
             <hr className="my-3" />
             <div className="fw-semibold small mb-2">Item avulso (sem cadastro no Athos)</div>
             <ItemAvulsoForm onAdicionar={adicionarAvulso} />
+            <hr className="my-3" />
+            <div className="fw-semibold small mb-2">Lista do pedido</div>
+            <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => setColando(true)}>
+              <i className="bi bi-clipboard me-1" />
+              Colar lista
+            </button>
           </div>
         </div>
+      ) : null}
+
+      {colando && !desabilitado ? (
+        <ColarListaModal
+          onAnalisar={analisarLista}
+          onConfirmar={adicionarLote}
+          onFechar={() => setColando(false)}
+        />
       ) : null}
 
       <div className="pa-card">

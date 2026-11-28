@@ -316,3 +316,182 @@ caso("acoesDisponiveis: gerar nao esta em nenhum status alem de RASCUNHO", () =>
   }
   assert.equal(f.acoesDisponiveis("RASCUNHO", false).includes("gerar"), true);
 });
+
+// lerQuantidadeLote: validacao de campo (virgula ou ponto, 3 casas, 0,001 a 10.000), nao parser de colagem
+const quantidadesLote = [
+  ["2", 2],
+  ["2,5", 2.5],
+  ["2.5", 2.5],
+  [" 0,001 ", 0.001],
+  ["10000", 10000],
+  ["1,234", 1.234],
+  [2.5, 2.5],
+  ["0", null],
+  ["0,0005", null],
+  ["10000,001", null],
+  ["10001", null],
+  ["1,2345", null],
+  ["-1", null],
+  ["1e3", null],
+  ["1.000,5", null],
+  ["abc", null],
+  ["", null],
+  [null, null],
+  [undefined, null],
+  [Number.NaN, null],
+  [Infinity, null],
+  [1e-7, null],
+];
+for (const [entrada, esperado] of quantidadesLote) {
+  caso(`lerQuantidadeLote ${String(entrada)} = ${esperado}`, () => {
+    assert.equal(f.lerQuantidadeLote(entrada), esperado);
+  });
+}
+
+// montarItensLote: so linhas validas, ordem original, sem campos extras (nada de preco ou custo)
+const analisadas = [
+  { linha: 1, textoOriginal: "Item;Qtd", ignorada: true },
+  { linha: 2, textoOriginal: "Caneta; 10; CX", nome: "Caneta azul", quantidade: 10, unidade: "CX" },
+  { linha: 3, textoOriginal: "???", erro: "Quantidade nao encontrada" },
+  { linha: 4, textoOriginal: "Papel; 2,5", nome: "Papel A4", quantidade: 2.5 },
+  { linha: 5, textoOriginal: "Grampo; 0", nome: "Grampo", quantidade: 0, erro: "Quantidade invalida" },
+  { linha: 6, textoOriginal: "Lapis; 3; ", nome: "Lapis", quantidade: 3, unidade: "  ", preco: 9, custoUnitario: 4 },
+];
+caso("montarItensLote devolve so as linhas validas na ordem original", () => {
+  assert.deepEqual(f.montarItensLote(analisadas), [
+    { nome: "Caneta azul", quantidade: 10, unidade: "CX" },
+    { nome: "Papel A4", quantidade: 2.5 },
+    { nome: "Lapis", quantidade: 3 },
+  ]);
+});
+caso("montarItensLote nunca carrega preco, custo nem outros campos", () => {
+  for (const item of f.montarItensLote(analisadas)) {
+    for (const chave of Object.keys(item)) assert.ok(["nome", "quantidade", "unidade"].includes(chave), chave);
+    assert.equal(typeof item.quantidade, "number");
+  }
+});
+caso("montarItensLote ignora linha ignorada, com erro, sem nome ou sem quantidade legivel", () => {
+  assert.deepEqual(
+    f.montarItensLote([
+      { ignorada: true, nome: "X", quantidade: 1 },
+      { erro: "ruim", nome: "X", quantidade: 1 },
+      { nome: "   ", quantidade: 1 },
+      { nome: "Sem qtd" },
+      { nome: "Qtd ruim", quantidade: 20000 },
+      { nome: "A".repeat(201), quantidade: 1 },
+      { nome: "Unidade longa", quantidade: 1, unidade: "ABCDEFGHIJK" },
+      null,
+    ]),
+    [],
+  );
+});
+caso("montarItensLote com entrada que nao e lista devolve lista vazia", () => {
+  assert.deepEqual(f.montarItensLote(null), []);
+  assert.deepEqual(f.montarItensLote(undefined), []);
+  assert.deepEqual(f.montarItensLote("texto"), []);
+  assert.deepEqual(f.montarItensLote([]), []);
+});
+
+// resumoAnalise
+const resumos = [
+  [{ validas: 12, invalidas: 2, ignoradas: 1 }, "12 linhas lidas, 1 ignorada, 2 para corrigir"],
+  [{ validas: 1, invalidas: 1, ignoradas: 2 }, "1 linha lida, 2 ignoradas, 1 para corrigir"],
+  [{ validas: 5, invalidas: 0, ignoradas: 0 }, "5 linhas lidas"],
+  [{ validas: 0, invalidas: 3, ignoradas: 0 }, "Nenhuma linha lida, 3 para corrigir"],
+  [{ validas: 0, invalidas: 0, ignoradas: 0 }, "Nenhuma linha lida"],
+  [{ linhas: [], validas: 2, invalidas: 0, ignoradas: 0 }, "2 linhas lidas"],
+  [null, ""],
+  [undefined, ""],
+  ["texto", ""],
+  [{}, ""],
+  [{ validas: "2", invalidas: 0, ignoradas: 0 }, ""],
+  [{ validas: -1, invalidas: 0, ignoradas: 0 }, ""],
+  [{ validas: 1.5, invalidas: 0, ignoradas: 0 }, ""],
+];
+for (const [entrada, esperado] of resumos) {
+  caso(`resumoAnalise ${JSON.stringify(entrada)} = ${JSON.stringify(esperado)}`, () => {
+    assert.equal(f.resumoAnalise(entrada), esperado);
+  });
+}
+
+// Correcao e remocao na previa (Task 2): o operador mexe na linha e ela passa a valer
+const analiseServidor = {
+  linhas: [
+    { linha: 1, textoOriginal: "Item;Qtd", ignorada: true },
+    { linha: 2, textoOriginal: "Caneta; 10; CX", nome: "Caneta azul", quantidade: 10, unidade: "CX" },
+    { linha: 3, textoOriginal: "???", erro: "Quantidade nao encontrada" },
+    { linha: 4, textoOriginal: "Papel; 2,5", nome: "Papel A4", quantidade: 2.5 },
+    { linha: 5, textoOriginal: "so texto", nome: "so texto", erro: "Quantidade nao encontrada" },
+  ],
+  validas: 2,
+  invalidas: 2,
+  ignoradas: 1,
+};
+caso("linhasDaAnalise converte a resposta do servidor em linhas editaveis", () => {
+  const linhas = f.linhasDaAnalise(analiseServidor);
+  assert.equal(linhas.length, 5);
+  assert.equal(linhas[1].quantidade, "10");
+  assert.equal(linhas[3].quantidade, "2,5");
+  assert.equal(linhas[2].nome, "");
+  assert.equal(linhas[2].quantidade, "");
+  assert.equal(linhas[2].erro, "Quantidade nao encontrada");
+  assert.equal(linhas[0].ignorada, true);
+  assert.deepEqual(f.linhasDaAnalise(null), []);
+  assert.deepEqual(f.linhasDaAnalise({ linhas: "x" }), []);
+});
+caso("montarItensLote sem correcao omite as linhas com erro e usa o texto das quantidades", () => {
+  assert.deepEqual(f.montarItensLote(f.linhasDaAnalise(analiseServidor)), [
+    { nome: "Caneta azul", quantidade: 10, unidade: "CX" },
+    { nome: "Papel A4", quantidade: 2.5 },
+  ]);
+});
+caso("montarItensLote com linha corrigida (quantidade '2,5' vira 2.5, nome corrigido) inclui a linha na ordem", () => {
+  const linhas = f.linhasDaAnalise(analiseServidor);
+  linhas[2] = { ...linhas[2], nome: "  Cola bastao ", quantidade: "2,5", unidade: "UN", corrigida: true };
+  assert.deepEqual(f.montarItensLote(linhas), [
+    { nome: "Caneta azul", quantidade: 10, unidade: "CX" },
+    { nome: "Cola bastao", quantidade: 2.5, unidade: "UN" },
+    { nome: "Papel A4", quantidade: 2.5 },
+  ]);
+});
+caso("montarItensLote omite linha removida e linha corrigida que ainda esta invalida", () => {
+  const linhas = f.linhasDaAnalise(analiseServidor);
+  linhas[1] = { ...linhas[1], removida: true };
+  linhas[2] = { ...linhas[2], nome: "Cola", quantidade: "abc", corrigida: true };
+  linhas[4] = { ...linhas[4], quantidade: "", corrigida: true };
+  assert.deepEqual(f.montarItensLote(linhas), [{ nome: "Papel A4", quantidade: 2.5 }]);
+});
+caso("contarPrevia e resumoAnalise acompanham correcoes e remocoes", () => {
+  const linhas = f.linhasDaAnalise(analiseServidor);
+  assert.deepEqual(f.contarPrevia(linhas), { validas: 2, invalidas: 2, ignoradas: 1 });
+  assert.equal(f.resumoAnalise(f.contarPrevia(linhas)), "2 linhas lidas, 1 ignorada, 2 para corrigir");
+  linhas[2] = { ...linhas[2], nome: "Cola", quantidade: "3", corrigida: true };
+  assert.equal(f.resumoAnalise(f.contarPrevia(linhas)), "3 linhas lidas, 1 ignorada, 1 para corrigir");
+  linhas[4] = { ...linhas[4], removida: true };
+  assert.equal(f.resumoAnalise(f.contarPrevia(linhas)), "3 linhas lidas, 1 ignorada");
+  assert.deepEqual(f.contarPrevia(null), { validas: 0, invalidas: 0, ignoradas: 0 });
+});
+
+// validarTextoColado: protecao antes de chamar o servidor (T-56-33)
+caso("validarTextoColado recusa vazio, so espacos, mais de 20.000 caracteres e mais de 200 linhas", () => {
+  assert.ok(f.validarTextoColado(""));
+  assert.ok(f.validarTextoColado("   \n  "));
+  assert.ok(f.validarTextoColado(undefined));
+  assert.match(f.validarTextoColado("a".repeat(20001)), /20\.000/);
+  assert.match(f.validarTextoColado(Array.from({ length: 201 }, (_, i) => `Item ${i}; 1`).join("\n")), /200 linhas/);
+});
+caso("validarTextoColado aceita ate 20.000 caracteres e 200 linhas nao vazias", () => {
+  assert.equal(f.validarTextoColado("a".repeat(20000)), null);
+  const duzentas = Array.from({ length: 200 }, (_, i) => `Item ${i}; 1`).join("\n");
+  assert.equal(f.validarTextoColado(duzentas), null);
+  assert.equal(f.validarTextoColado(`${duzentas}\n\n   \n`), null);
+  assert.equal(f.validarTextoColado("Caneta; 2"), null);
+});
+
+// podeConfirmarLote
+caso("podeConfirmarLote so com ao menos 1 item e sem chamada pendente", () => {
+  assert.equal(f.podeConfirmarLote({ itens: [{ nome: "A", quantidade: 1 }], pendente: false }), true);
+  assert.equal(f.podeConfirmarLote({ itens: [], pendente: false }), false);
+  assert.equal(f.podeConfirmarLote({ itens: [{ nome: "A", quantidade: 1 }], pendente: true }), false);
+  assert.equal(f.podeConfirmarLote({ itens: undefined, pendente: false }), false);
+});
