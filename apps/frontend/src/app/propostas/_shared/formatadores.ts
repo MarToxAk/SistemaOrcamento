@@ -288,11 +288,16 @@ export interface OpcoesAcoes {
   jaLancada?: boolean;
   /** Reserva do lancamento no Athos presa: oferece "recuperar". */
   lancamentoAthosEmAndamento?: boolean;
+  /**
+   * A proposta ja foi emitida (tem numero). O servidor regenera o PDF a partir do retrato da emissao quando o arquivo
+   * nao foi gravado, entao "pdf" fica disponivel mesmo com `pdfDisponivel` falso (WR-02).
+   */
+  emitida?: boolean;
 }
 
 /**
  * Acoes que a tela oferece por status, na ordem de exibicao. "gerar" (one-way) so existe em RASCUNHO; "pdf" so
- * quando o servidor informa PDF disponivel; status desconhecido ou fora do formato exato = nenhuma acao.
+ * quando o servidor informa PDF disponivel (ou a proposta ja foi emitida, `opcoes.emitida`); status desconhecido ou fora do formato exato = nenhuma acao.
  * Sem `opcoes` o resultado e o da Fase 55; com `opcoes`, ENVIADA ganha "lancar" (so quando ainda nao lancada) e
  * "recuperar" (so com reserva presa). FECHADA e CANCELADA nunca oferecem "lancar".
  */
@@ -301,7 +306,7 @@ export function acoesDisponiveis(
   pdfDisponivel: boolean,
   opcoes?: OpcoesAcoes,
 ): string[] {
-  const pdf = pdfDisponivel === true ? ["pdf"] : [];
+  const pdf = pdfDisponivel === true || opcoes?.emitida === true ? ["pdf"] : [];
   switch (status) {
     case "RASCUNHO":
       return ["previa", "gerar", "cancelar"];

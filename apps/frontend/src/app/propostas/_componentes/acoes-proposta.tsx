@@ -397,6 +397,7 @@ export default function AcoesProposta({ proposta, assinante, onAssinanteChange, 
   const acoes = acoesDisponiveis(proposta.status, proposta.pdfDisponivel, {
     jaLancada: proposta.idorcamentoAthos != null,
     lancamentoAthosEmAndamento: proposta.lancamentoAthosEmAndamento,
+    emitida: proposta.numeroExibicao != null,
   });
   const clienteNome = nomeClienteProposta(proposta);
   const bloqueios = bloqueiosParaGerar({ itens: proposta.itens, clienteNome });

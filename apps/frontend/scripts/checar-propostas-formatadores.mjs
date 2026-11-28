@@ -385,6 +385,13 @@ caso("acoesDisponiveis ENVIADA ainda nao lancada oferece lancar depois do pdf", 
   assert.deepEqual(f.acoesDisponiveis("ENVIADA", true, { jaLancada: false }), ["pdf", "lancar", "duplicar", "fechar", "cancelar"]);
   assert.deepEqual(f.acoesDisponiveis("ENVIADA", false, { jaLancada: false }), ["lancar", "duplicar", "fechar", "cancelar"]);
 });
+caso("acoesDisponiveis proposta emitida oferece pdf mesmo sem arquivo gravado (o servidor regenera)", () => {
+  assert.deepEqual(f.acoesDisponiveis("ENVIADA", false, { emitida: true }), ["pdf", "lancar", "duplicar", "fechar", "cancelar"]);
+  assert.deepEqual(f.acoesDisponiveis("FECHADA", false, { emitida: true }), ["pdf", "duplicar"]);
+  assert.deepEqual(f.acoesDisponiveis("CANCELADA", false, { emitida: true }), ["pdf", "duplicar"]);
+  assert.deepEqual(f.acoesDisponiveis("CANCELADA", false, { emitida: false }), ["duplicar"]);
+  assert.deepEqual(f.acoesDisponiveis("RASCUNHO", false, { emitida: true }), ["previa", "gerar", "cancelar"]);
+});
 caso("acoesDisponiveis ENVIADA ja lancada nao oferece lancar", () => {
   assert.deepEqual(f.acoesDisponiveis("ENVIADA", true, { jaLancada: true }), ["pdf", "duplicar", "fechar", "cancelar"]);
 });
