@@ -2,24 +2,27 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { adminBackendFetch } from "@/lib/admin-backend-client";
 import { requireAdminSession } from "@/lib/admin-session";
+import { backendFetch } from "@/lib/backend-client";
 import { decidirAcessoProxy } from "@/lib/propostas-rotas";
 
 /**
- * Proxy admin unico para /propostas/* (Fase 55, T-55-39 e T-55-40).
+ * Proxy por rota para /propostas/* (Fase 55, T-55-39 e T-55-40; Fase 56 plano 56-02).
  *
- * A decisao de acesso (401 sem sessao, 404 fora da lista permitida, caminho montado so de segmentos
- * validados) e a funcao pura `decidirAcessoProxy` de `lib/propostas-rotas.ts`, provada por
- * `scripts/checar-propostas-rotas.mjs`. Os quatro metodos delegam a UMA funcao `encaminhar`.
- * As chaves interna e admin so existem no servidor (adminBackendFetch); cabecalhos do navegador
- * nunca sao repassados.
+ * A decisao de acesso (404 fora da lista permitida, 401 sem sessao so em config e templates/preview,
+ * caminho montado so de segmentos validados) e a funcao pura `decidirAcessoProxy` de
+ * `lib/propostas-rotas.ts`, provada por `scripts/checar-propostas-rotas.mjs`. Rotas abertas usam so a
+ * chave interna (backendFetch); rotas admin, ou qualquer rota com sessao admin ativa, usam
+ * adminBackendFetch (o backend usa a chave admin para mostrar senhaBalcao). Os quatro metodos delegam a
+ * UMA funcao `encaminhar`. As chaves so existem no servidor; cabecalhos do navegador nunca sao repassados.
  */
 
 type Contexto = { params: Promise<{ path?: string[] }> };
 
 async function encaminhar(metodo: string, req: NextRequest, contexto: Contexto): Promise<NextResponse> {
   const { path } = await contexto.params;
+  const temSessao = requireAdminSession(req);
   const decisao = decidirAcessoProxy({
-    temSessao: requireAdminSession(req),
+    temSessao,
     metodo,
     segmentos: path ?? [],
     search: req.nextUrl.search,
@@ -36,7 +39,10 @@ async function encaminhar(metodo: string, req: NextRequest, contexto: Contexto):
       init.headers = { "Content-Type": "application/json" };
     }
 
-    const res = await adminBackendFetch(decisao.caminho, init);
+    const usarAdmin = decisao.exigeAdmin || temSessao;
+    const res = usarAdmin
+      ? await adminBackendFetch(decisao.caminho, init)
+      : await backendFetch(decisao.caminho, init);
 
     const contentType = res.headers.get("content-type") ?? "";
     if (contentType.includes("application/pdf")) {

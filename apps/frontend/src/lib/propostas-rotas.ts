@@ -1,5 +1,6 @@
 /**
- * Lista permitida do proxy de propostas (Fase 55, T-55-39 e T-55-40).
+ * Lista permitida e decisao de acesso por rota do proxy de propostas (Fase 55, T-55-39 e T-55-40;
+ * Fase 56 plano 56-02: rotas abertas com so a chave interna, admin apenas em config e templates/preview).
  *
  * Modulo PURO e sem imports: roda no Next e tambem direto no Node (type stripping) pela checagem
  * executavel `scripts/checar-propostas-rotas.mjs`. A rota do Next so chama `decidirAcessoProxy`.
@@ -91,7 +92,7 @@ export function montarCaminhoBackend(segmentos: string[], search: string): strin
 }
 
 export type DecisaoProxy =
-  | { ok: true; caminho: string }
+  | { ok: true; caminho: string; exigeAdmin: boolean }
   | { ok: false; status: 401 | 404; mensagem: string };
 
 export interface EntradaProxy {
@@ -102,16 +103,31 @@ export interface EntradaProxy {
 }
 
 /**
- * Decide o acesso ao proxy. ORDEM: sem sessao e SEMPRE 401 (qualquer metodo e qualquer caminho,
- * inclusive nao listado, para nao revelar quais rotas existem); com sessao e combinacao nao
- * listada e 404; com sessao e combinacao listada devolve o caminho do backend.
+ * Rotas que exigem sessao admin (Fase 56, T-56-05): a configuracao (primeiro segmento exatamente `config`;
+ * a lista permitida ja restringe os metodos a GET e PATCH) e a previa de template (`templates` + `preview`).
+ * Todas as demais rotas da lista permitida sao abertas (so a chave interna), como /orcamento e /status.
+ */
+export function exigeAdmin(_metodo: string, segmentos: string[]): boolean {
+  if (segmentos[0] === "config") return true;
+  return segmentos.length === 2 && segmentos[0] === "templates" && segmentos[1] === "preview";
+}
+
+/**
+ * Decide o acesso ao proxy por rota. ORDEM: (1) combinacao fora da lista permitida e SEMPRE 404, com ou
+ * sem sessao (a lista e explicita e nao revela segredo); (2) combinacao listada que exige admin sem
+ * sessao e 401; (3) senao devolve o caminho do backend e se a rota exige a chave admin.
  */
 export function decidirAcessoProxy(entrada: EntradaProxy): DecisaoProxy {
-  if (!entrada.temSessao) {
-    return { ok: false, status: 401, mensagem: "Sessao expirada ou nao autenticada." };
-  }
   if (!rotaPropostaPermitida(entrada.metodo, entrada.segmentos)) {
     return { ok: false, status: 404, mensagem: "Rota de propostas nao encontrada." };
   }
-  return { ok: true, caminho: montarCaminhoBackend(entrada.segmentos, entrada.search) };
+  const admin = exigeAdmin(entrada.metodo, entrada.segmentos);
+  if (admin && !entrada.temSessao) {
+    return { ok: false, status: 401, mensagem: "Sessao expirada ou nao autenticada." };
+  }
+  return {
+    ok: true,
+    caminho: montarCaminhoBackend(entrada.segmentos, entrada.search),
+    exigeAdmin: admin,
+  };
 }

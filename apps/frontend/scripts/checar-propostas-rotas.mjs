@@ -1,4 +1,5 @@
-// Checagem executavel da lista permitida e da decisao de acesso do proxy de propostas (Fase 55, T-55-39 e T-55-40).
+// Checagem executavel da lista permitida e da decisao de acesso por rota do proxy de propostas
+// (Fase 55, T-55-39 e T-55-40; Fase 56 plano 56-02, T-56-05 e T-56-06).
 // Requer Node >= 22.18 (type stripping de .ts). Uso: node apps/frontend/scripts/checar-propostas-rotas.mjs
 import assert from "node:assert/strict";
 
@@ -150,53 +151,110 @@ for (const [nome, valor] of [
     assert.equal(r.rotaPreviewTemplate(valor), null);
   });
 }
-caso("decidirAcessoProxy POST templates/preview com sessao devolve /propostas/templates/preview", () => {
+caso("decidirAcessoProxy POST templates/preview com sessao devolve /propostas/templates/preview (admin)", () => {
   const d = r.decidirAcessoProxy({ temSessao: true, metodo: "POST", segmentos: ["templates", "preview"], search: "" });
-  assert.deepEqual(d, { ok: true, caminho: "/propostas/templates/preview" });
+  assert.deepEqual(d, { ok: true, caminho: "/propostas/templates/preview", exigeAdmin: true });
 });
 
+// exigeAdmin (plano 56-02, T-56-05): so config e templates/preview exigem sessao admin.
+const exigemAdmin = [
+  ["GET", ["config"]],
+  ["PATCH", ["config"]],
+  ["POST", ["templates", "preview"]],
+];
+for (const [metodo, segmentos] of exigemAdmin) {
+  caso(`exigeAdmin verdadeiro em ${metodo} /${segmentos.join("/")}`, () => {
+    assert.equal(r.exigeAdmin(metodo, segmentos), true);
+  });
+}
+const naoExigemAdmin = [
+  ["GET", []],
+  ["POST", []],
+  ["GET", ["produtos"]],
+  ["GET", ["assinantes"]],
+  ["GET", ["clientes", "123"]],
+  ["GET", [U1]],
+  ["PATCH", [U1]],
+  ["POST", [U1, "itens"]],
+  ["PATCH", [U1, "itens", U2]],
+  ["DELETE", [U1, "itens", U2]],
+  ["POST", [U1, "gerar"]],
+  ["GET", [U1, "pdf"]],
+  ["GET", ["CONFIG"]],
+  ["POST", ["templates"]],
+];
+for (const [metodo, segmentos] of naoExigemAdmin) {
+  caso(`exigeAdmin falso em ${metodo} /${segmentos.join("/")}`, () => {
+    assert.equal(r.exigeAdmin(metodo, segmentos), false);
+  });
+}
+
+// Rotas abertas: sem sessao passam, so com a chave interna (exigeAdmin falso).
 const metodos = ["GET", "POST", "PATCH", "DELETE"];
-const listado = { GET: [U1], POST: [U1, "itens"], PATCH: [U1], DELETE: [U1, "itens", U2] };
+const aberto = { GET: [U1], POST: [U1, "itens"], PATCH: [U1], DELETE: [U1, "itens", U2] };
 const naoListado = ["segredo", "outra", U1, "nada"];
 
 for (const metodo of metodos) {
-  caso(`decidirAcessoProxy ${metodo} sem sessao e 401 em caminho listado`, () => {
-    const d = r.decidirAcessoProxy({ temSessao: false, metodo, segmentos: listado[metodo], search: "" });
+  caso(`decidirAcessoProxy ${metodo} sem sessao em rota aberta e ok sem admin`, () => {
+    const d = r.decidirAcessoProxy({ temSessao: false, metodo, segmentos: aberto[metodo], search: "" });
+    assert.equal(d.ok, true);
+    assert.equal(d.exigeAdmin, false);
+    assert.equal(d.caminho, `/propostas/${aberto[metodo].join("/")}`);
+  });
+  caso(`decidirAcessoProxy ${metodo} com sessao em rota aberta continua ok sem exigir admin`, () => {
+    const d = r.decidirAcessoProxy({ temSessao: true, metodo, segmentos: aberto[metodo], search: "" });
+    assert.equal(d.ok, true);
+    assert.equal(d.exigeAdmin, false);
+    assert.equal(d.caminho, `/propostas/${aberto[metodo].join("/")}`);
+  });
+  caso(`decidirAcessoProxy ${metodo} caminho nao listado e 404 com e sem sessao`, () => {
+    for (const temSessao of [false, true]) {
+      const d = r.decidirAcessoProxy({ temSessao, metodo, segmentos: naoListado, search: "" });
+      assert.equal(d.ok, false);
+      assert.equal(d.status, 404);
+      assert.ok(d.mensagem.length > 0);
+    }
+  });
+}
+
+// Rotas admin: sem sessao 401; com sessao ok e exigeAdmin verdadeiro.
+for (const [metodo, segmentos] of exigemAdmin) {
+  caso(`decidirAcessoProxy ${metodo} /${segmentos.join("/")} sem sessao e 401`, () => {
+    const d = r.decidirAcessoProxy({ temSessao: false, metodo, segmentos, search: "" });
     assert.equal(d.ok, false);
     assert.equal(d.status, 401);
     assert.ok(d.mensagem.length > 0);
   });
-  caso(`decidirAcessoProxy ${metodo} sem sessao e 401 em caminho nao listado`, () => {
-    const d = r.decidirAcessoProxy({ temSessao: false, metodo, segmentos: naoListado, search: "" });
-    assert.equal(d.ok, false);
-    assert.equal(d.status, 401);
-  });
-  caso(`decidirAcessoProxy ${metodo} com sessao e caminho listado devolve o caminho do backend`, () => {
-    const d = r.decidirAcessoProxy({ temSessao: true, metodo, segmentos: listado[metodo], search: "" });
+  caso(`decidirAcessoProxy ${metodo} /${segmentos.join("/")} com sessao e ok com admin`, () => {
+    const d = r.decidirAcessoProxy({ temSessao: true, metodo, segmentos, search: "" });
     assert.equal(d.ok, true);
-    assert.equal(d.caminho, `/propostas/${listado[metodo].join("/")}`);
-  });
-  caso(`decidirAcessoProxy ${metodo} com sessao e caminho nao listado e 404`, () => {
-    const d = r.decidirAcessoProxy({ temSessao: true, metodo, segmentos: naoListado, search: "" });
-    assert.equal(d.ok, false);
-    assert.equal(d.status, 404);
+    assert.equal(d.exigeAdmin, true);
+    assert.equal(d.caminho, `/propostas/${segmentos.join("/")}`);
   });
 }
 
+// Metodo nao permitido em rota admin e 404 (nao 401), com ou sem sessao.
+caso("decidirAcessoProxy POST config e 404 com e sem sessao", () => {
+  for (const temSessao of [false, true]) {
+    const d = r.decidirAcessoProxy({ temSessao, metodo: "POST", segmentos: ["config"], search: "" });
+    assert.equal(d.ok, false);
+    assert.equal(d.status, 404);
+  }
+});
+
 caso("decidirAcessoProxy GET [uuid] resulta em /propostas/<uuid>", () => {
   const d = r.decidirAcessoProxy({ temSessao: true, metodo: "GET", segmentos: [U1], search: "" });
-  assert.deepEqual(d, { ok: true, caminho: `/propostas/${U1}` });
+  assert.deepEqual(d, { ok: true, caminho: `/propostas/${U1}`, exigeAdmin: false });
 });
 
 caso("decidirAcessoProxy GET listagem repassa a query string", () => {
   const d = r.decidirAcessoProxy({ temSessao: true, metodo: "GET", segmentos: [], search: "?status=ENVIADA&q=escola" });
-  assert.deepEqual(d, { ok: true, caminho: "/propostas?status=ENVIADA&q=escola" });
+  assert.deepEqual(d, { ok: true, caminho: "/propostas?status=ENVIADA&q=escola", exigeAdmin: false });
 });
 
-caso("decidirAcessoProxy sem sessao nunca repassa nem a query", () => {
+caso("decidirAcessoProxy listagem sem sessao e aberta e repassa a query", () => {
   const d = r.decidirAcessoProxy({ temSessao: false, metodo: "GET", segmentos: [], search: "?q=x" });
-  assert.equal(d.ok, false);
-  assert.equal(d.status, 401);
+  assert.deepEqual(d, { ok: true, caminho: "/propostas?q=x", exigeAdmin: false });
 });
 
 console.log("Checagem das rotas de propostas concluida.");
