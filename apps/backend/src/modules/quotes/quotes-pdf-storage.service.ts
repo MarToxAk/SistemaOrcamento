@@ -9,6 +9,7 @@ import { Client as MinioClient } from "minio";
 import puppeteer from "puppeteer";
 
 import { PdfTemplatesRepository } from "../pdf-templates/pdf-templates.repository";
+import { montarContextoOrcamento, QuotePdfData } from "./quotes-pdf-context.util";
 import { QUOTES_PDF_HTML_TEMPLATE } from "./quotes-pdf.template";
 
 // ---------------------------------------------------------------------------
@@ -22,30 +23,6 @@ import { QUOTES_PDF_HTML_TEMPLATE } from "./quotes-pdf.template";
 export function shouldAllowRequest(url: string): boolean {
   return url === "about:blank" || url.startsWith("data:");
 }
-
-type QuotePdfData = {
-  idorcamento_interno: number;
-  idorcamento?: number;
-  dataorcamento?: string;
-  cliente?: { nome?: string | null; telefone?: string | null; email?: string | null };
-  vendedorNome?: string | null;
-  validade?: string | null;
-  prazoEntrega?: string | null;
-  condicaoPagamento?: string | null;
-  observacoes?: string | null;
-  itens?: Array<{
-    sequenciaitem?: number;
-    produto?: { descricaoproduto?: string; descricaocurta?: string };
-    quantidadeitem?: number;
-    valoritem?: number;
-    valordesconto?: number;
-    orcamentovalorfinalitem?: number;
-  }>;
-  carimbos?: {
-    itens?: Array<{ numero?: number; carimbo?: string | null; dimensoes?: string | null; descricao?: string | null }>;
-  };
-  totais?: { valor?: number; desconto?: number; valoracrescimo?: number };
-};
 
 type StoredPdfResult = {
   fileName: string;
@@ -163,55 +140,18 @@ export class QuotesPdfStorageService {
     const empresaEmail = this.configService.get<string>("EMPRESA_EMAIL") ?? "";
     const empresaInstagram = this.configService.get<string>("EMPRESA_INSTAGRAM") ?? "";
 
-    const itens = (payload.itens ?? []).map((item) => ({
-      sequenciaitem: item.sequenciaitem ?? "-",
-      produto: {
-        descricaoproduto: item.produto?.descricaoproduto ?? "Item sem descricao",
-        descricaocurta: item.produto?.descricaocurta,
-      },
-      quantidadeitem: this.formatNumber(item.quantidadeitem ?? 0),
-      valoritem: this.formatCurrency(item.valoritem ?? 0),
-      orcamentovalorfinalitem: this.formatCurrency(item.orcamentovalorfinalitem ?? 0),
-    }));
-
-    const carimbos = (payload.carimbos?.itens ?? []).map((item, index) => ({
-      numero: item.numero ?? index + 1,
-      carimbo: item.carimbo ?? "BORRACHA",
-      dimensoes: item.dimensoes ?? "-",
-      descricao: item.descricao ?? "-",
-    }));
-
-    return template({
-      idorcamento: payload.idorcamento ?? payload.idorcamento_interno,
-      dataorcamento: this.formatDate(payload.dataorcamento),
-      cliente: {
-        nome: payload.cliente?.nome ?? "Nao informado",
-        telefone: payload.cliente?.telefone ?? "Nao informado",
-        email: payload.cliente?.email ?? "Nao informado",
-      },
-      vendedorNome: payload.vendedorNome ?? "Nao informado",
-      validade: payload.validade ?? "Nao informado",
-      prazoEntrega: this.formatDate(payload.prazoEntrega),
-      condicaoPagamento: payload.condicaoPagamento ?? "Nao informado",
-      observacoes: payload.observacoes ?? "Sem observacoes",
-      itens,
-      carimbos: {
-        itens: carimbos,
-      },
-      totais: {
-        valor: this.formatCurrency(payload.totais?.valor ?? 0),
-        desconto: this.formatCurrency(payload.totais?.desconto ?? 0),
-      },
-      empresaNome,
-      empresaCnpj,
-      empresaEndereco,
-      empresaLogoUrl,
-      empresaCor,
-      // Contato (D-07)
-      empresaTelefones,
-      empresaEmail,
-      empresaInstagram,
-    });
+    return template(
+      montarContextoOrcamento(payload, {
+        nome: empresaNome,
+        cnpj: empresaCnpj,
+        endereco: empresaEndereco,
+        logoUrl: empresaLogoUrl,
+        cor: empresaCor,
+        telefones: empresaTelefones,
+        email: empresaEmail,
+        instagram: empresaInstagram,
+      }),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -531,20 +471,5 @@ export class QuotesPdfStorageService {
       );
     }
     return value;
-  }
-
-  private formatDate(input?: string | null): string {
-    if (!input) return "Nao informado";
-    const parsed = new Date(input);
-    if (Number.isNaN(parsed.getTime())) return input;
-    return new Intl.DateTimeFormat("pt-BR").format(parsed);
-  }
-
-  private formatNumber(value: number): string {
-    return new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
-  }
-
-  private formatCurrency(value: number): string {
-    return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(Number(value ?? 0));
   }
 }

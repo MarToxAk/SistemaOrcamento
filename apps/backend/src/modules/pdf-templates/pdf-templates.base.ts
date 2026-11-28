@@ -17,10 +17,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { BadRequestException } from "@nestjs/common";
 import { PdfTemplateFamilia } from "@prisma/client";
 
 import { montarContextoProposta, PROPOSTA_MOCK } from "../propostas/propostas-pdf.util";
+import { EmpresaOrcamentoPdf, montarContextoOrcamento } from "../quotes/quotes-pdf-context.util";
 
 // ---------------------------------------------------------------------------
 // Payload de orcamento de exemplo (preview + template base)
@@ -242,6 +242,144 @@ export const CATALOGO_PROPOSTA: VariavelDoc[] = [
     caminho: "assinante.cpf",
     descricao: "CPF do assinante, ja formatado; null quando nao informado.",
     opcional: true,
+  },
+];
+
+/** Empresa FICTICIA do template base de orcamento (nunca le ConfigService nem process.env). */
+export const EMPRESA_EXEMPLO_ORCAMENTO: EmpresaOrcamentoPdf = {
+  nome: PROPOSTA_MOCK.empresa.nome,
+  cnpj: PROPOSTA_MOCK.empresa.cnpj,
+  endereco: PROPOSTA_MOCK.empresa.endereco,
+  cor: "#0d6efd",
+  telefones: PROPOSTA_MOCK.empresa.telefones ?? "",
+  email: PROPOSTA_MOCK.empresa.email ?? "",
+  instagram: "@empresaexemplo",
+};
+
+export const CATALOGO_ORCAMENTO: VariavelDoc[] = [
+  // Empresa
+  { grupo: "Empresa", caminho: "empresaNome", descricao: "Nome da empresa emitente." },
+  { grupo: "Empresa", caminho: "empresaCnpj", descricao: "CNPJ da empresa." },
+  { grupo: "Empresa", caminho: "empresaEndereco", descricao: "Endereco completo da empresa em uma unica linha." },
+  {
+    grupo: "Empresa",
+    caminho: "empresaLogoUrl",
+    tipo: "texto",
+    descricao:
+      "Logo como data URI (imagem embutida); ausente (null) quando nao ha logo. Use so no src de uma tag img, dentro de um if.",
+    opcional: true,
+  },
+  {
+    grupo: "Empresa",
+    caminho: "empresaCor",
+    descricao:
+      "Cor primaria da empresa em hexadecimal (ex.: #0d6efd); sempre presente. O padrao a usa na variavel CSS --primary.",
+  },
+  {
+    grupo: "Empresa",
+    caminho: "empresaTelefones",
+    descricao: "Telefones da empresa; texto vazio quando nao configurado.",
+    opcional: true,
+  },
+  {
+    grupo: "Empresa",
+    caminho: "empresaEmail",
+    descricao: "E-mail da empresa; texto vazio quando nao configurado.",
+    opcional: true,
+  },
+  {
+    grupo: "Empresa",
+    caminho: "empresaInstagram",
+    descricao: "Instagram da empresa; texto vazio quando nao configurado.",
+    opcional: true,
+  },
+  // Documento
+  { grupo: "Documento", caminho: "idorcamento", descricao: "Numero do orcamento." },
+  {
+    grupo: "Documento",
+    caminho: "dataorcamento",
+    descricao: "Data do orcamento, ja formatada (dd/mm/aaaa); Nao informado quando ausente.",
+  },
+  // Cliente
+  { grupo: "Cliente", caminho: "cliente", descricao: "Dados do cliente." },
+  { grupo: "Cliente", caminho: "cliente.nome", descricao: "Nome do cliente; Nao informado quando ausente." },
+  { grupo: "Cliente", caminho: "cliente.telefone", descricao: "Telefone do cliente; Nao informado quando ausente." },
+  { grupo: "Cliente", caminho: "cliente.email", descricao: "E-mail do cliente; Nao informado quando ausente." },
+  // Itens
+  { grupo: "Itens", caminho: "itens", descricao: "Lista de itens do orcamento; repita com each." },
+  { grupo: "Itens", caminho: "itens[].sequenciaitem", descricao: "Numero de ordem do item; um hifen quando ausente." },
+  { grupo: "Itens", caminho: "itens[].produto", descricao: "Dados do produto do item." },
+  {
+    grupo: "Itens",
+    caminho: "itens[].produto.descricaoproduto",
+    descricao: "Descricao do produto; Item sem descricao quando ausente.",
+  },
+  {
+    grupo: "Itens",
+    caminho: "itens[].produto.descricaocurta",
+    tipo: "texto",
+    descricao: "Descricao curta do produto; ausente quando nao ha.",
+    opcional: true,
+  },
+  {
+    grupo: "Itens",
+    caminho: "itens[].quantidadeitem",
+    descricao: "Quantidade, ja formatada com duas casas (ex.: 2,00).",
+  },
+  { grupo: "Itens", caminho: "itens[].valoritem", descricao: "Valor unitario em reais, ja formatado (R$ 1.234,56)." },
+  {
+    grupo: "Itens",
+    caminho: "itens[].orcamentovalorfinalitem",
+    descricao: "Valor final da linha em reais, ja formatado.",
+  },
+  // Carimbos
+  { grupo: "Carimbos", caminho: "carimbos", descricao: "Carimbos do orcamento (aprovacao visual)." },
+  {
+    grupo: "Carimbos",
+    caminho: "carimbos.itens",
+    descricao: "Lista de carimbos; pode ser vazia (proteja a secao com carimbos.itens.length).",
+  },
+  { grupo: "Carimbos", caminho: "carimbos.itens[].numero", descricao: "Numero do carimbo (pela ordem quando ausente)." },
+  { grupo: "Carimbos", caminho: "carimbos.itens[].carimbo", descricao: "Modelo do carimbo; BORRACHA quando ausente." },
+  {
+    grupo: "Carimbos",
+    caminho: "carimbos.itens[].dimensoes",
+    descricao: "Dimensoes do carimbo; um hifen quando ausente.",
+  },
+  {
+    grupo: "Carimbos",
+    caminho: "carimbos.itens[].descricao",
+    descricao: "Texto do carimbo; um hifen quando ausente.",
+  },
+  // Totais e condicoes
+  { grupo: "Totais e condicoes", caminho: "totais", descricao: "Totais do orcamento, ja formatados em reais." },
+  { grupo: "Totais e condicoes", caminho: "totais.valor", descricao: "Valor total do orcamento (R$ 1.234,56)." },
+  {
+    grupo: "Totais e condicoes",
+    caminho: "totais.desconto",
+    descricao: "Desconto total (R$ 0,00 quando nao ha desconto); sempre texto formatado.",
+  },
+  { grupo: "Totais e condicoes", caminho: "vendedorNome", descricao: "Nome do vendedor; Nao informado quando ausente." },
+  {
+    grupo: "Totais e condicoes",
+    caminho: "validade",
+    descricao: "Validade do orcamento, texto livre como veio (ex.: 10 dias); Nao informado quando ausente.",
+  },
+  {
+    grupo: "Totais e condicoes",
+    caminho: "prazoEntrega",
+    descricao:
+      "Prazo de entrega: data valida vem como dd/mm/aaaa, texto livre fica como veio; Nao informado quando ausente.",
+  },
+  {
+    grupo: "Totais e condicoes",
+    caminho: "condicaoPagamento",
+    descricao: "Condicao de pagamento, texto livre; Nao informado quando ausente.",
+  },
+  {
+    grupo: "Totais e condicoes",
+    caminho: "observacoes",
+    descricao: "Observacoes do orcamento; o servidor sempre envia texto (padrao Sem observacoes).",
   },
 ];
 
@@ -549,7 +687,92 @@ const ANCORAS_PROPOSTA: Ancora[] = [
   },
 ];
 
-const CONFIGS_BASE: Partial<Record<PdfTemplateFamilia, ConfigBase>> = {
+const ANCORAS_ORCAMENTO: Ancora[] = [
+  {
+    trecho: "<title>",
+    comentario: ["BLOCO: titulo da aba/documento. Usa idorcamento e empresaNome."],
+  },
+  {
+    trecho: "<style>",
+    comentario: [
+      "BLOCO: CSS embutido do documento (A4, margem 0, fontes do sistema, sem fonte ou imagem externa).",
+      "A cor principal vem de empresaCor na variavel CSS --primary; as demais cores ficam em variaveis CSS.",
+    ],
+  },
+  {
+    trecho: "{{#if pencilsTopUrl}}<img",
+    comentario: [
+      "BLOCO: faixas decorativas de lapis (pencilsTopUrl e pencilsBottomUrl). O servidor NAO fornece essas",
+      "variaveis: as faixas sao decorativas e inertes e podem ser removidas sem perder dado algum.",
+    ],
+  },
+  {
+    trecho: '<header class="doc-header">',
+    comentario: [
+      "BLOCO: cabecalho. Logo (so se existir), empresaNome, empresaCnpj, empresaEndereco, telefones, e-mail,",
+      "instagram (cada contato so quando existe) e o numero e a data do orcamento (idorcamento, dataorcamento).",
+    ],
+  },
+  {
+    trecho: '<div class="customer">',
+    comentario: ["BLOCO: dados do cliente. Usa cliente.nome, cliente.telefone e cliente.email."],
+  },
+  {
+    trecho: '<table class="items">',
+    comentario: [
+      "BLOCO: tabela de itens do orcamento. Colunas: numero, descricao, quantidade, valor unitario,",
+      "valor original e total.",
+    ],
+  },
+  {
+    trecho: "{{#each itens}}",
+    comentario: [
+      "LACO: uma linha por item. Dentro do each o escopo e o item: sequenciaitem, produto.descricaoproduto,",
+      "produto.descricaocurta (opcional), quantidadeitem, valoritem e orcamentovalorfinalitem.",
+    ],
+  },
+  {
+    trecho: "{{#if carimbos.itens.length}}",
+    comentario: [
+      "BLOCO: secao de carimbos (aprovacao visual). So existe quando ha carimbos; o each interno repete um",
+      "cartao por carimbo com numero, descricao, dimensoes e carimbo.",
+    ],
+  },
+  {
+    trecho: '<div class="foot-row">',
+    comentario: ["BLOCO: observacoes (observacoes) e quadro de totais (totais.valor e totais.desconto) lado a lado."],
+  },
+  {
+    trecho: '<div class="section-label section-label--terms">',
+    comentario: ["BLOCO: condicoes comerciais. Usa vendedorNome, validade, prazoEntrega e condicaoPagamento."],
+  },
+  {
+    trecho: '<p class="signoff">',
+    comentario: ["BLOCO: fecho do documento. Usa empresaNome."],
+  },
+];
+
+const CONFIGS_BASE: Record<PdfTemplateFamilia, ConfigBase> = {
+  [PdfTemplateFamilia.ORCAMENTO]: {
+    arquivoPreset: "quote-default.hbs",
+    titulo: "ORCAMENTO",
+    notasPagina: [
+      "Documento de UMA unica pagina A4 (largura util de 794 px a 96 dpi, altura de 1122 px). O servidor mede a altura do conteudo e, se passar de uma pagina, reduz a escala para caber: conteudo muito longo fica pequeno, entao mantenha o layout compacto.",
+      "A margem do PDF e zero: use @page com size A4 e margin 0 e controle o espaco com o padding do proprio layout.",
+      "Nao use altura fixa maior que a pagina.",
+      "Use fontes do sistema (Liberation Sans, Arial), como o template padrao.",
+    ],
+    lacos: [
+      "{{#each itens}} ... {{/each}}: uma linha por item. Dentro do each o escopo e o item (sequenciaitem, produto.descricaoproduto, quantidadeitem, valoritem, orcamentovalorfinalitem); use ../ para variaveis de fora (ex.: ../totais.valor). @index, @first e @last estao disponiveis.",
+      "{{#if carimbos.itens.length}} ... {{/if}} com {{#each carimbos.itens}} dentro: a secao de carimbos so existe quando ha carimbos.",
+      "{{#if observacoes}} ... {{/if}}: bloco de observacoes; o servidor sempre envia texto (padrao Sem observacoes).",
+      "{{#if totais.desconto}} ... {{else}} ... {{/if}}: o desconto chega sempre formatado (R$ 0,00 quando nao ha desconto).",
+      "Campos opcionais (empresaLogoUrl, empresaTelefones, empresaEmail, empresaInstagram, produto.descricaocurta): sempre dentro de um if.",
+    ],
+    catalogo: CATALOGO_ORCAMENTO,
+    ancoras: ANCORAS_ORCAMENTO,
+    montarContexto: () => montarContextoOrcamento(MOCK_QUOTE_PAYLOAD, EMPRESA_EXEMPLO_ORCAMENTO),
+  },
   [PdfTemplateFamilia.PROPOSTA]: {
     arquivoPreset: "proposta-institucional.hbs",
     titulo: "PROPOSTA COMERCIAL",
@@ -575,11 +798,7 @@ const CONFIGS_BASE: Partial<Record<PdfTemplateFamilia, ConfigBase>> = {
 };
 
 function configDa(familia: PdfTemplateFamilia): ConfigBase {
-  const config = CONFIGS_BASE[familia];
-  if (!config) {
-    throw new BadRequestException(`Template base indisponivel para a familia ${familia}.`);
-  }
-  return config;
+  return CONFIGS_BASE[familia];
 }
 
 /** Contexto de exemplo (builder real + mock fixo) de uma familia. */

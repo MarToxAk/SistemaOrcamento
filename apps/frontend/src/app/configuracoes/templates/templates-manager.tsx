@@ -15,9 +15,6 @@ const FAMILIAS: { valor: FamiliaTemplate; rotulo: string }[] = [
   { valor: "PROPOSTA", rotulo: "Proposta" },
 ];
 
-// Quick 261128-g1i: familias que oferecem o download do template base com instrucoes para IA.
-const FAMILIAS_COM_BASE: FamiliaTemplate[] = ["PROPOSTA"];
-
 type PdfTemplateSummary = {
   id: string;
   name: string;
@@ -581,27 +578,25 @@ export default function TemplatesManager() {
               computador. Conteudo com scripts ou tags potencialmente perigosas e rejeitado pelo servidor.
             </p>
 
-            {FAMILIAS_COM_BASE.includes(familia) && (
-              <div className="d-flex flex-wrap align-items-center gap-3 mb-3">
-                <p className="text-muted small mb-0 flex-grow-1">
-                  Peca a uma IA um novo layout: baixe o template base, entregue o arquivo a IA e envie o resultado
-                  aqui; ele ja traz as instrucoes e os dados de exemplo.
-                </p>
-                <button
-                  type="button"
-                  className="btn btn-outline-primary"
-                  disabled={baixandoBase}
-                  onClick={() => void handleBaixarBase()}
-                >
-                  {baixandoBase ? (
-                    <span className="spinner-border spinner-border-sm me-1" />
-                  ) : (
-                    <i className="bi bi-download me-1" />
-                  )}
-                  Baixar template base
-                </button>
-              </div>
-            )}
+            <div className="d-flex flex-wrap align-items-center gap-3 mb-3">
+              <p className="text-muted small mb-0 flex-grow-1">
+                Peca a uma IA um novo layout: baixe o template base, entregue o arquivo a IA e envie o resultado
+                aqui; ele ja traz as instrucoes e os dados de exemplo.
+              </p>
+              <button
+                type="button"
+                className="btn btn-outline-primary"
+                disabled={baixandoBase}
+                onClick={() => void handleBaixarBase()}
+              >
+                {baixandoBase ? (
+                  <span className="spinner-border spinner-border-sm me-1" />
+                ) : (
+                  <i className="bi bi-download me-1" />
+                )}
+                Baixar template base
+              </button>
+            </div>
 
             {uploadErro && (
               <div className="alert alert-danger" role="alert">

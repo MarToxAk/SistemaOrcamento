@@ -35,8 +35,7 @@ import { PdfTemplatesService } from "./pdf-templates.service";
 
 const TEMPLATES_DIR = path.resolve(__dirname, "..", "..", "..", "templates");
 
-// Familias com template base nesta etapa; a Task 2 acrescenta ORCAMENTO.
-const FAMILIAS_TESTADAS: PdfTemplateFamilia[] = [PdfTemplateFamilia.PROPOSTA];
+const FAMILIAS_TESTADAS: PdfTemplateFamilia[] = [PdfTemplateFamilia.ORCAMENTO, PdfTemplateFamilia.PROPOSTA];
 
 const PRESET_DA_FAMILIA: Record<string, string> = {
   PROPOSTA: "proposta-institucional.hbs",
@@ -119,7 +118,7 @@ describe.each(FAMILIAS_TESTADAS)("gerarTemplateBase(%s)", (familia) => {
     const corpo = foraDosComentarios(texto);
     expect(corpo).not.toContain("{{{");
     expect(corpo).not.toMatch(/\{\{&/);
-    const semXmlns = corpo.replace(/xmlns="http:\/\/www\.w3\.org\/[^"]*"/g, "");
+    const semXmlns = corpo.replace(/xmlns=["']http:\/\/www\.w3\.org\/[^"']*["']/g, "");
     expect(semXmlns).not.toMatch(/https?:\/\//i);
   });
 
@@ -148,6 +147,23 @@ describe.each(FAMILIAS_TESTADAS)("gerarTemplateBase(%s)", (familia) => {
     const caminhos = caminhosDoContexto(contexto).join(" ");
     expect(caminhos).not.toMatch(/custo|margem|ajuste|precoBase/i);
     expect(catalogo.map((v) => v.caminho).join(" ")).not.toMatch(/custo|margem|ajuste|precoBase/i);
+  });
+});
+
+describe("gerarTemplateBase(ORCAMENTO): so variaveis que existem de verdade", () => {
+  const texto = gerarTemplateBase(PdfTemplateFamilia.ORCAMENTO);
+
+  it.each(["pencilsTopUrl", "pencilsBottomUrl", "valoracrescimo"])(
+    "%s nao e documentada como variavel (sem linha da lista)",
+    (nome) => {
+      expect(texto).not.toContain(`\n  ${nome} | `);
+      expect(catalogoDa(PdfTemplateFamilia.ORCAMENTO).map((v) => v.caminho)).not.toContain(nome);
+      expect(caminhosDoContexto(contextoDeExemplo(PdfTemplateFamilia.ORCAMENTO))).not.toContain(nome);
+    },
+  );
+
+  it("o comentario das faixas diz que sao decorativas e inertes", () => {
+    expect(texto).toMatch(/decorativas e inertes/);
   });
 });
 
@@ -248,8 +264,10 @@ describe("GET /api/pdf-templates/base (guards reais)", () => {
     expect(res.status).toBe(400);
   });
 
-  it("familia ORCAMENTO ainda indisponivel nesta etapa -> 400", async () => {
-    const { res } = await baixar("?familia=ORCAMENTO");
-    expect(res.status).toBe(400);
+  it("familia ausente = ORCAMENTO (como as demais rotas)", async () => {
+    const { res, corpo } = await baixar("");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-disposition")).toBe('attachment; filename="template-base-orcamento.hbs"');
+    expect(corpo).toBe(gerarTemplateBase(PdfTemplateFamilia.ORCAMENTO));
   });
 });
