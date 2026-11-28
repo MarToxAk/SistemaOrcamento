@@ -48,6 +48,7 @@ Detalhes completos de cada milestone arquivados em `.planning/milestones/v{X.Y}-
 - [x] **Phase 53: Lançamento automático da venda no caixa do Athos com desconto do cupom** *(fechada pelo usuario em 2026-11-28)*
 - [x] **Phase 54: Pagamento PIX efetivo, comprovante EFI e NFS-e no orcamento** *(fechada pelo usuario em 2026-11-28)*
 - [ ] **Phase 55: Proposta comercial atacado e revenda para orgaos publicos**
+- [ ] **Phase 56: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1**
 
 ### Phase Details
 
@@ -422,6 +423,18 @@ Plans:
 
 **Wave 10** *(blocked on Wave 9 completion)*
 - [ ] 55-12-PLAN.md — checkpoints humanos: decisao one-way de ligar PROPOSTA_ESCRITA_ATIVA e conferencia do primeiro lancamento no Balcao (Wave 10)
+
+### Phase 56: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1
+
+**Goal:** Assinar digitalmente (padrao PAdES, ICP-Brasil) o PDF OFICIAL da proposta comercial da Fase 55 com o certificado A1 ja configurado no servidor (o mesmo da NFS-e Nacional), para o orgao publico validar em validar.iti.gov.br ou no leitor de PDF. Escolha do usuario em 2026-11-28 (opcao 2: so a assinatura digital da empresa, sem imagem de assinatura).
+
+**Pontos a decidir na discussao:** confirmar se o A1 do servidor e o e-CNPJ da Bom Custo; assinatura visivel ou so no arquivo; carimbo de tempo (TSA) ou nao; o que acontece com propostas ja emitidas (PDF guardado sem assinatura) e com a previa (nunca assinada); falha na assinatura nao pode relancar no Athos.
+**Requirements**: TBD
+**Depends on:** Phase 55
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 56 to break down)
 
 ---
 
