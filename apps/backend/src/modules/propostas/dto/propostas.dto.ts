@@ -159,12 +159,15 @@ export class UpdateItemPropostaDto {
   ajuste?: AjusteItemDto;
 }
 
-/** Aplicar a mesma porcentagem ao preco base de todos os itens (D-11). 0 limpa os ajustes. */
-export class AplicarPercentualDto {
+/**
+ * Aplicar a mesma margem % sobre o CUSTO de cada item com custo (Fase 56, substitui "Aplicar % em todos").
+ * Maior que -100; margem 0 = preco igual ao custo (nao limpa o ajuste). Itens sem custo sao pulados.
+ */
+export class AplicarMargemDto {
   @IsNumber({ maxDecimalPlaces: 3 })
   @Min(-99.999)
-  @Max(1000)
-  percentual!: number;
+  @Max(100000)
+  margem!: number;
 }
 
 /** Filtros da listagem (paginada, tamanho maximo 100). */

@@ -15,7 +15,7 @@ import { refDoOrcamento } from "../integrations/athos/athos-orcamento-idempotenc
 import { PrismaService } from "../database/prisma.service";
 import {
   AddItemPropostaDto,
-  AplicarPercentualDto,
+  AplicarMargemDto,
   CreatePropostaDto,
   GerarPropostaDto,
   ListarPropostasQueryDto,
@@ -108,6 +108,11 @@ export interface PropostaDetalhe {
 }
 
 export type PropostaComItens = Proposta & { itens: PropostaItem[] };
+
+/** Resposta de aplicar margem em todos: o detalhe mais os itens sem custo, que ficaram como estavam. */
+export type PropostaComPulados = PropostaDetalhe & {
+  pulados: Array<{ id: string; sequencia: number; nome: string }>;
+};
 
 /** Linha da listagem: sem itens, custo ou margem. */
 export interface PropostaResumo {
@@ -821,40 +826,49 @@ export class PropostasService {
     return this.obter(id);
   }
 
-  /** Aplica a mesma porcentagem ao preco base de cada item, substituindo ajustes individuais; 0 limpa (D-11). */
-  async aplicarPercentualEmTodos(id: string, dto: AplicarPercentualDto): Promise<PropostaDetalhe> {
+  /**
+   * Aplica a mesma margem sobre o CUSTO de cada item com custo (Fase 56, substitui o aplicar percentual da D-11).
+   * Substitui QUALQUER ajuste anterior (VALOR, MARGEM ou PERCENTUAL legado) dos itens com custo; margem 0 nunca
+   * limpa o ajuste (preco = custo com teto no centavo). Item sem custo (zero ou nulo) NAO e tocado e volta em
+   * `pulados`. Tudo em UMA transacao; o servidor recalcula tudo em BigInt (T-56-19, T-56-21).
+   */
+  async aplicarMargemEmTodos(id: string, dto: AplicarMargemDto): Promise<PropostaComPulados> {
     const proposta = await this.carregarEditavel(id);
-    let pctMilli: bigint;
+    let valor: string;
     try {
-      pctMilli = parsePercentualMilli(dto.percentual);
+      valor = milliParaTexto(parseMargemMilli(dto.margem));
     } catch (err) {
       return converterErroCalculo(err);
     }
-    const limpar = pctMilli === 0n;
-    const valor = milliParaTexto(pctMilli);
-    const ajuste: AjustePreco | null = limpar ? null : { tipo: "PERCENTUAL", valor };
+    const ajuste: AjustePreco = { tipo: "MARGEM", valor };
 
-    const atualizados = proposta.itens.map((item) => {
-      const calculo = this.recalcularItem(item, milliDe(item.quantidade), ajuste);
-      return { item, precoUnitario: centavosParaTexto(calculo.precoCentavos), totalLinha: centavosParaTexto(calculo.totalC) };
-    });
-    const total = this.totalCentavos(atualizados.map((a) => ({ quantidade: a.item.quantidade, precoUnitario: a.precoUnitario })));
+    const atualizados: Array<{ item: PropostaItem; precoUnitario: string; totalLinha: string }> = [];
+    const pulados: PropostaComPulados["pulados"] = [];
+    for (const item of [...proposta.itens].sort((a, b) => a.sequencia - b.sequencia)) {
+      const custoMilli = milliDe(item.custoUnitario);
+      if (custoMilli <= 0n) {
+        pulados.push({ id: item.id, sequencia: item.sequencia, nome: item.nome });
+        continue;
+      }
+      const calculo = this.recalcularItem(item, milliDe(item.quantidade), ajuste, custoMilli);
+      atualizados.push({ item, precoUnitario: centavosParaTexto(calculo.precoCentavos), totalLinha: centavosParaTexto(calculo.totalC) });
+    }
+
+    const novos = new Map(atualizados.map((a) => [a.item.id, a.precoUnitario]));
+    const total = this.totalCentavos(
+      proposta.itens.map((i) => ({ quantidade: i.quantidade, precoUnitario: novos.get(i.id) ?? i.precoUnitario })),
+    );
 
     await this.prisma.$transaction([
       ...atualizados.map((a) =>
         this.prisma.propostaItem.update({
           where: { id: a.item.id },
-          data: {
-            ajusteTipo: limpar ? null : "PERCENTUAL",
-            ajusteValor: limpar ? null : valor,
-            precoUnitario: a.precoUnitario,
-            totalLinha: a.totalLinha,
-          },
+          data: { ajusteTipo: "MARGEM", ajusteValor: valor, precoUnitario: a.precoUnitario, totalLinha: a.totalLinha },
         }),
       ),
       this.prisma.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
     ]);
-    return this.obter(id);
+    return { ...(await this.obter(id)), pulados };
   }
 
   // -------------------------------------------------------------------------

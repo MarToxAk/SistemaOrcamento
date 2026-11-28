@@ -213,7 +213,7 @@ describe("PropostasController (HTTP, tracer 55-06)", () => {
     }
   });
 
-  it("edita item (ajuste VALOR, nome), aplica percentual, remove item e edita cabecalho por HTTP", async () => {
+  it("edita item (ajuste VALOR, nome), aplica margem em todos, remove item e edita cabecalho por HTTP", async () => {
     buscarClienteParaProposta.mockReset().mockResolvedValue({ idcliente: 5, razaoSocial: "MUNICIPIO DE ILHABELA", endereco: null });
     const criado = await chamar("POST", "/propostas", { numeroProcesso: "Pregao 1/2026", validadeDias: 5 });
     expect(criado.json).toMatchObject({ numeroProcesso: "Pregao 1/2026", validadeDias: 5 });
@@ -232,9 +232,15 @@ describe("PropostasController (HTTP, tracer 55-06)", () => {
     const intacto = await chamar("GET", `/propostas/${id}`);
     expect(intacto.json.itens[0]).toMatchObject({ precoUnitario: "2.90", ajuste: { tipo: "VALOR", valor: "2.90" } });
 
-    const percentual = await chamar("POST", `/propostas/${id}/aplicar-percentual`, { percentual: 10 });
-    expect(percentual.status).toBe(201);
-    expect(percentual.json.itens[0].precoUnitario).toBe("3.81");
+    // Custo 1.000 do produto: margem 350 resulta em 4,50; a rota antiga nao existe mais.
+    const margem = await chamar("POST", `/propostas/${id}/aplicar-margem`, { margem: 350 });
+    expect(margem.status).toBe(201);
+    expect(margem.json.itens[0]).toMatchObject({ precoUnitario: "4.50", ajuste: { tipo: "MARGEM", valor: "350.000" } });
+    expect(margem.json.pulados).toEqual([]);
+    expect((await chamar("POST", `/propostas/${id}/aplicar-percentual`, { percentual: 10 })).status).toBe(404);
+    expect((await chamar("POST", `/propostas/${id}/aplicar-margem`, { margem: 1.2345 })).status).toBe(400);
+    expect((await chamar("POST", `/propostas/${id}/aplicar-margem`, { margem: "abc" })).status).toBe(400);
+    expect((await chamar("POST", `/propostas/${id}/aplicar-margem`, { margem: -100 })).status).toBe(400);
 
     const cab = await chamar("PATCH", `/propostas/${id}`, { idclienteAthos: 5, observacao: "Entregar no almoxarifado" });
     expect(cab.status).toBe(200);
