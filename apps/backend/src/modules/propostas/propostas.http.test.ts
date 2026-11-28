@@ -155,6 +155,25 @@ describe("PropostasController (HTTP, tracer 55-06)", () => {
     expect(lido.json.itens).toHaveLength(0);
   });
 
+  it("item avulso (so nome, quantidade e unidade): 201 com avulso, semPreco e idproduto nulo; total 0.00; preco final segue recusado", async () => {
+    const criado = await chamar("POST", "/propostas", {});
+    const id = criado.json.id as string;
+    const r = await chamar("POST", `/propostas/${id}/itens`, { nome: "Tatame 1m x 1m 20cm", quantidade: 48, unidade: "un" });
+    expect(r.status).toBe(201);
+    expect(r.json.total).toBe("0.00");
+    expect(r.json.itens[0]).toMatchObject({ avulso: true, semPreco: true, idproduto: null, nomeAthos: null, unidade: "UN", nome: "Tatame 1m x 1m 20cm" });
+    expect(obterProdutoProposta).not.toHaveBeenCalled();
+
+    const sem = await chamar("POST", `/propostas/${id}/itens`, { quantidade: 1 });
+    expect(sem.status).toBe(422);
+    expect(sem.json.codigo).toBe("NOME_OBRIGATORIO");
+
+    const preco = await chamar("POST", `/propostas/${id}/itens`, { nome: "X", quantidade: 1, precoUnitario: 5 });
+    expect(preco.status).toBe(400);
+    const lido = await chamar("GET", `/propostas/${id}`);
+    expect(lido.json.itens).toHaveLength(1);
+  });
+
   it("produto inexistente -> 422 PRODUTO_INEXISTENTE", async () => {
     obterProdutoProposta.mockResolvedValue(null);
     const criado = await chamar("POST", "/propostas", {});

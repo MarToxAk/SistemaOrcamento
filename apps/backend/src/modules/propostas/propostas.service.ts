@@ -31,7 +31,7 @@ import {
   CalcPropostaError,
   MAX_LINHAS_PROPOSTA,
   calcularItemProposta,
-  calcularLinhasProposta,
+  calcularLinhasPropostaTolerante,
   calcularMargem,
   parseMargemMilli,
   parsePercentualMilli,
@@ -67,6 +67,10 @@ export interface PropostaItemDetalhe {
   /** "200.078" (markup sobre o custo, percentual com 3 casas, pode ser negativo); null = sem custo. */
   margemPercentual: string | null;
   abaixoDoCusto: boolean;
+  /** true = item sem cadastro no Athos (idproduto nulo), digitado pelo vendedor (Fase 56). */
+  avulso: boolean;
+  /** true = preco unitario ainda zero: o vendedor precisa definir margem ou valor antes de gerar. */
+  semPreco: boolean;
 }
 
 export interface PropostaDetalhe {
@@ -248,7 +252,11 @@ function ajusteArmazenado(item: PropostaItem): { tipo: AjustePreco["tipo"]; valo
 function itemParaDetalhe(item: PropostaItem): PropostaItemDetalhe {
   const precoCentavos = centavosDe(item.precoUnitario);
   const custoMilli = milliDe(item.custoUnitario);
-  const { margemMilli, abaixoDoCusto } = calcularMargem({ precoCentavos, custoMilli });
+  const semPreco = precoCentavos <= 0n;
+  // calcularMargem lanca com preco zero: item sem preco nao tem margem nem destaque de abaixo do custo.
+  const { margemMilli, abaixoDoCusto } = semPreco
+    ? { margemMilli: null, abaixoDoCusto: false }
+    : calcularMargem({ precoCentavos, custoMilli });
   return {
     id: item.id,
     sequencia: item.sequencia,
@@ -266,6 +274,8 @@ function itemParaDetalhe(item: PropostaItem): PropostaItemDetalhe {
     custoUnitario: custoMilli > 0n ? milliParaTexto(custoMilli) : null,
     margemPercentual: margemMilli === null ? null : milliParaTexto(margemMilli),
     abaixoDoCusto,
+    avulso: item.idproduto === null || item.idproduto === undefined,
+    semPreco,
   };
 }
 
@@ -505,11 +515,14 @@ export class PropostasService {
   // Itens
   // -------------------------------------------------------------------------
 
-  /** Total da proposta em centavos a partir dos itens gravados (zero itens = 0). */
+  /**
+   * Total da proposta em centavos a partir dos itens gravados (zero itens = 0). Tolerante: item ainda sem
+   * preco entra com total zero (Fase 56); o gerar continua exigindo preco em todos os itens.
+   */
   private totalCentavos(itens: Array<{ quantidade: unknown; precoUnitario: unknown }>): bigint {
     if (itens.length === 0) return 0n;
     try {
-      return calcularLinhasProposta(
+      return calcularLinhasPropostaTolerante(
         itens.map((i) => ({ qMilli: milliDe(i.quantidade), precoCentavos: centavosDe(i.precoUnitario) })),
       ).brutoC;
     } catch (err) {
@@ -523,7 +536,18 @@ export class PropostasService {
       throw new PropostaError("LIMITE_ITENS", `A proposta aceita no maximo ${MAX_LINHAS_PROPOSTA} itens.`, 422);
     }
 
-    // Todo item existe no Athos (D-05): inexistente, inativo ou sem preco e recusado.
+    if (dto.idproduto === undefined || dto.idproduto === null) {
+      return this.adicionarItemAvulso(id, proposta, dto);
+    }
+    if (dto.nome !== undefined || dto.unidade !== undefined || dto.custoUnitario !== undefined) {
+      throw new PropostaError(
+        "VALOR_INVALIDO",
+        "Item do Athos nao aceita nome, unidade ou custo na criacao; edite o item depois.",
+        422,
+      );
+    }
+
+    // Item do Athos: inexistente, inativo ou sem preco e recusado (D-05, ramo com idproduto).
     const produto = await this.athosOrcamento.obterProdutoProposta(dto.idproduto);
     if (!produto) {
       throw new PropostaError("PRODUTO_INEXISTENTE", "Produto nao encontrado ou inativo no Athos.", 422);
@@ -584,6 +608,56 @@ export class PropostasService {
 
     return this.obter(id);
   }
+
+  /**
+   * Item AVULSO (Fase 56): sem cadastro no Athos. Nome obrigatorio, unidade padrao UN, custo opcional; entra sem
+   * preco (zero) e o vendedor define por margem sobre o custo ou preco digitado. Nunca chama o Athos.
+   */
+  private async adicionarItemAvulso(id: string, proposta: PropostaComItens, dto: AddItemPropostaDto): Promise<PropostaDetalhe> {
+    const nome = (dto.nome ?? "").trim();
+    if (nome === "") {
+      throw new PropostaError("NOME_OBRIGATORIO", "Informe o nome do item.", 422);
+    }
+    const unidade = (dto.unidade ?? "").trim().toUpperCase() || "UN";
+
+    let qMilli: bigint;
+    let custoMilli: bigint;
+    try {
+      qMilli = paraMilli(dto.quantidade);
+      custoMilli = dto.custoUnitario === undefined || dto.custoUnitario === null ? 0n : paraMilli(dto.custoUnitario);
+      // Valida a faixa da quantidade (0,001 a 10000) pelo calculo tolerante.
+      calcularLinhasPropostaTolerante([{ qMilli, precoCentavos: 0n }]);
+    } catch (err) {
+      return converterErroCalculo(err);
+    }
+
+    const sequencia = proposta.itens.reduce((max, i) => Math.max(max, i.sequencia), 0) + 1;
+    const total = this.totalCentavos([...proposta.itens, { quantidade: milliParaTexto(qMilli), precoUnitario: "0.00" }]);
+
+    await this.prisma.$transaction([
+      this.prisma.propostaItem.create({
+        data: {
+          propostaId: id,
+          sequencia,
+          idproduto: null,
+          nomeAthos: null,
+          nome: nome.slice(0, 200),
+          descricaoCurta: null,
+          unidade,
+          permiteFracionar: true,
+          quantidade: milliParaTexto(qMilli),
+          precoBase: "0.000",
+          precoUnitario: "0.00",
+          totalLinha: "0.00",
+          custoUnitario: milliParaTexto(custoMilli),
+        },
+      }),
+      this.prisma.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total) } }),
+    ]);
+
+    return this.obter(id);
+  }
+
   /** Item da proposta em RASCUNHO; item de outra proposta (ou inexistente) responde 404. */
   private async carregarItemEditavel(id: string, itemId: string): Promise<{ proposta: PropostaComItens; item: PropostaItem }> {
     const proposta = await this.carregarEditavel(id);

@@ -302,6 +302,101 @@ describe("PropostasService - adicionarItem (regras de produto)", () => {
   }, 60000);
 });
 
+describe("PropostasService - item avulso (Fase 56)", () => {
+  it("so com nome e quantidade: idproduto e nomeAthos nulos, unidade UN, sem preco, total 0.00 e item do Athos soma normal", async () => {
+    const ctx = criarContexto();
+    const criado = await ctx.service.criarRascunho({});
+    const det = await ctx.service.adicionarItem(criado.id, { nome: "  Tatame 1m x 1m 20cm  ", quantidade: 48 });
+    expect(det.itens[0]).toMatchObject({
+      idproduto: null,
+      nomeAthos: null,
+      nome: "Tatame 1m x 1m 20cm",
+      unidade: "UN",
+      quantidade: "48.000",
+      precoBase: "0.000",
+      precoUnitario: "0.00",
+      totalLinha: "0.00",
+      custoUnitario: null,
+      margemPercentual: null,
+      abaixoDoCusto: false,
+      avulso: true,
+      semPreco: true,
+      permiteFracionar: true,
+      ajuste: null,
+    });
+    expect(det.total).toBe("0.00");
+    expect(ctx.athosOrcamento.obterProdutoProposta).not.toHaveBeenCalled();
+
+    ctx.athosOrcamento.obterProdutoProposta.mockResolvedValueOnce(produto({ idproduto: 2, preco: "2.000" }));
+    const com = await ctx.service.adicionarItem(criado.id, { idproduto: 2, quantidade: 3 });
+    expect(com.total).toBe("6.00");
+    expect(com.itens[1]).toMatchObject({ avulso: false, semPreco: false, sequencia: 2 });
+    expect(com.itens[0]).toMatchObject({ avulso: true, semPreco: true, sequencia: 1 });
+  });
+
+  it("unidade cx e custo 15.6 gravam CX e 15.600; margem fica nula sem preco", async () => {
+    const ctx = criarContexto();
+    const criado = await ctx.service.criarRascunho({});
+    const det = await ctx.service.adicionarItem(criado.id, { nome: "Caixa", quantidade: 2, unidade: " cx ", custoUnitario: 15.6 });
+    expect(ctx.prisma._itens[0].unidade).toBe("CX");
+    expect(String(ctx.prisma._itens[0].custoUnitario)).toBe("15.600");
+    expect(det.itens[0].custoUnitario).toBe("15.600");
+    expect(det.itens[0].margemPercentual).toBeNull();
+    expect(det.itens[0].abaixoDoCusto).toBe(false);
+  });
+
+  it("unidade vazia vira UN", async () => {
+    const ctx = criarContexto();
+    const criado = await ctx.service.criarRascunho({});
+    const det = await ctx.service.adicionarItem(criado.id, { nome: "X", quantidade: 1, unidade: "   " });
+    expect(det.itens[0].unidade).toBe("UN");
+  });
+
+  it.each([undefined, "", "   "])("nome %j responde 422 NOME_OBRIGATORIO e nada e gravado", async (nome) => {
+    const ctx = criarContexto();
+    const criado = await ctx.service.criarRascunho({});
+    await esperarErro(ctx.service.adicionarItem(criado.id, { nome, quantidade: 1 }), "NOME_OBRIGATORIO", 422);
+    expect(ctx.prisma._itens).toHaveLength(0);
+  });
+
+  it("quantidade fora da faixa responde 422 e nada e gravado", async () => {
+    const ctx = criarContexto();
+    const criado = await ctx.service.criarRascunho({});
+    await esperarErro(ctx.service.adicionarItem(criado.id, { nome: "X", quantidade: 10001 }), "VALOR_INVALIDO", 422);
+    expect(ctx.prisma._itens).toHaveLength(0);
+  });
+
+  it("o 201o item responde 422 LIMITE_ITENS sem gravar e sem consultar o Athos", async () => {
+    const ctx = criarContexto();
+    const criado = await ctx.service.criarRascunho({});
+    for (let i = 0; i < 200; i++) await ctx.service.adicionarItem(criado.id, { nome: `Item ${i}`, quantidade: 1 });
+    await esperarErro(ctx.service.adicionarItem(criado.id, { nome: "Extra", quantidade: 1 }), "LIMITE_ITENS", 422);
+    expect(ctx.prisma._itens).toHaveLength(200);
+    expect(ctx.athosOrcamento.obterProdutoProposta).not.toHaveBeenCalled();
+  }, 60000);
+
+  it("idproduto junto com nome, unidade ou custo responde 422 VALOR_INVALIDO sem consultar o Athos", async () => {
+    const ctx = criarContexto();
+    const criado = await ctx.service.criarRascunho({});
+    await esperarErro(ctx.service.adicionarItem(criado.id, { idproduto: 1, nome: "X", quantidade: 1 }), "VALOR_INVALIDO", 422);
+    await esperarErro(ctx.service.adicionarItem(criado.id, { idproduto: 1, unidade: "CX", quantidade: 1 }), "VALOR_INVALIDO", 422);
+    await esperarErro(ctx.service.adicionarItem(criado.id, { idproduto: 1, custoUnitario: 1, quantidade: 1 }), "VALOR_INVALIDO", 422);
+    expect(ctx.athosOrcamento.obterProdutoProposta).not.toHaveBeenCalled();
+    expect(ctx.prisma._itens).toHaveLength(0);
+  });
+
+  it("duplicar copia o item avulso com idproduto e nomeAthos nulos", async () => {
+    const ctx = criarContexto();
+    const criado = await ctx.service.criarRascunho({});
+    await ctx.service.adicionarItem(criado.id, { nome: "Tatame", quantidade: 4, unidade: "m2", custoUnitario: 10 });
+    const copia = await ctx.service.duplicar(criado.id);
+    expect(copia.id).not.toBe(criado.id);
+    expect(copia.itens).toHaveLength(1);
+    expect(copia.itens[0]).toMatchObject({ idproduto: null, nomeAthos: null, nome: "Tatame", unidade: "M2", avulso: true, semPreco: true });
+    expect(ctx.athosOrcamento.obterProdutoProposta).not.toHaveBeenCalled();
+  });
+});
+
 describe("PropostasService - aplicarPercentualEmTodos (D-11)", () => {
   it("10% sobre bases 3.500 e 2.900 resulta em 3.85 e 3.19, em uma unica transacao", async () => {
     const ctx = criarContexto();
