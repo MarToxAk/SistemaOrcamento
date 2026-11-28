@@ -49,6 +49,7 @@ Detalhes completos de cada milestone arquivados em `.planning/milestones/v{X.Y}-
 - [x] **Phase 54: Pagamento PIX efetivo, comprovante EFI e NFS-e no orcamento** *(fechada pelo usuario em 2026-11-28)*
 - [ ] **Phase 55: Proposta comercial atacado e revenda para orgaos publicos**
 - [ ] **Phase 56: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1**
+- [ ] **Phase 57: Melhorias da proposta: margem em todos, importar orcamento do Athos e acesso sem senha**
 
 ### Phase Details
 
@@ -435,6 +436,24 @@ Plans:
 
 Plans:
 - [ ] TBD (run /gsd-plan-phase 56 to break down)
+
+### Phase 57: Melhorias da proposta: margem em todos, importar orcamento do Athos e acesso sem senha
+
+**Goal:** Ajustes da proposta comercial (Fase 55) pedidos pelo usuario em 2026-11-28, reunidos em fase normal do GSD
+(em vez de tarefas rapidas):
+1. Tirar o "Ajuste %" por item (ficam Margem % sobre o custo e Preco final R$) e trocar "Aplicar % em todos" por
+   "Aplicar margem em todos os itens" (itens sem custo pulados com aviso) - pendencia 2026-11-28-proposta-tirar-ajuste-percentual.
+2. Nova proposta a partir de um orcamento do Athos pelo numero (leitura somente; decidir preco do orcamento x preco
+   atual, desconto do orcamento, e que o lancamento cria um orcamento novo) - pendencia 2026-11-28-proposta-importar-orcamento-do-athos.
+3. Propostas sem senha com o mesmo acesso de /orcamento e /status (inclui gerar e lancar); Configuracoes segue com
+   senha - pendencia 2026-11-28-senha-de-propostas-para-funcionario.
+**Depende de:** PR #87 (ajuste MARGEM) mergeado na main.
+**Requirements**: TBD
+**Depends on:** Phase 56
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 57 to break down)
 
 ---
 
