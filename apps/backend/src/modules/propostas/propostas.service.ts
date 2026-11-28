@@ -99,6 +99,10 @@ export interface PropostaDetalhe {
   /** "P-0001"; propostas legadas da Fase 55 mostram o numero do Athos; null em rascunho. */
   numeroExibicao: string | null;
   senhaBalcao: number | null;
+  /** true enquanto o lancamento opcional no Athos esta reservado e ainda sem orcamento gravado (reserva presa ou em curso). */
+  lancamentoAthosEmAndamento: boolean;
+  /** Decisao do servidor para o botao "Lancar no Athos": habilitado ou a lista do que falta (o navegador nao decide, D-02). */
+  lancarNoAthos: { disponivel: boolean; motivos: string[] };
   athosData: string | null;
   athosHora: string | null;
   pdfDisponivel: boolean;
@@ -295,6 +299,40 @@ function itemParaDetalhe(item: PropostaItem): PropostaItemDetalhe {
   };
 }
 
+/** Reserva do lancamento opcional presa ou em curso: `lancandoAthosEm` preenchido e nenhum orcamento gravado. */
+function reservaDoLancamentoPresa(p: { lancandoAthosEm?: Date | string | null; idorcamentoAthos?: number | null }): boolean {
+  return p.lancandoAthosEm !== null && p.lancandoAthosEm !== undefined && (p.idorcamentoAthos === null || p.idorcamentoAthos === undefined);
+}
+
+/**
+ * Disponibilidade do botao "Lancar no Athos" (Fase 56): `disponivel` so com a lista de motivos vazia e a proposta
+ * ENVIADA. Mesmas regras e mesmas frases de `lancarNoAthos` (os requisitos vem de `motivosRequisitosLancamento`,
+ * fonte unica); funcao pura, sem tocar o Athos nem a flag de escrita (que o servidor confere ao lancar).
+ */
+export function calcularDisponibilidadeLancamento(p: {
+  status: string;
+  idclienteAthos?: number | null;
+  idorcamentoAthos?: number | null;
+  lancandoAthosEm?: Date | string | null;
+  itens: Array<{ sequencia: number; idproduto?: number | null }>;
+}): { disponivel: boolean; motivos: string[] } {
+  let motivos: string[];
+  if (p.status === "RASCUNHO") {
+    motivos = ["Gere a proposta antes de lancar no Athos."];
+  } else if (p.status === "FECHADA" || p.status === "CANCELADA") {
+    motivos = ["So propostas enviadas podem ser lancadas no Athos."];
+  } else if (p.status === "LANCANDO") {
+    motivos = ["Lancamento da versao anterior em andamento: use Recuperar lancamento."];
+  } else if (p.idorcamentoAthos !== null && p.idorcamentoAthos !== undefined) {
+    motivos = [`Ja lancada no Athos (orcamento ${p.idorcamentoAthos}).`];
+  } else if (reservaDoLancamentoPresa(p)) {
+    motivos = ["Lancamento no Athos em andamento: use Recuperar lancamento."];
+  } else {
+    motivos = motivosRequisitosLancamento(p);
+  }
+  return { disponivel: p.status === "ENVIADA" && motivos.length === 0, motivos };
+}
+
 /** Monta a resposta administrativa da proposta (com custo e margem por item). Nunca expoe pdfSnapshot. */
 export function montarDetalhe(p: PropostaComItens): PropostaDetalhe {
   const itens = [...p.itens].sort((a, b) => a.sequencia - b.sequencia).map(itemParaDetalhe);
@@ -317,6 +355,8 @@ export function montarDetalhe(p: PropostaComItens): PropostaDetalhe {
     numeroProposta: p.numeroProposta ?? null,
     numeroExibicao: numeroExibicaoProposta(p),
     senhaBalcao: p.senhaBalcao ?? null,
+    lancamentoAthosEmAndamento: reservaDoLancamentoPresa(p),
+    lancarNoAthos: calcularDisponibilidadeLancamento(p),
     athosData: p.athosData ?? null,
     athosHora: p.athosHora ?? null,
     pdfDisponivel: !!p.pdfObjectName,

@@ -260,7 +260,8 @@ export class PropostasController {
   @Post(":id/recuperar")
   @Throttle({ default: THROTTLE_SENSITIVE })
   @ApiOperation({
-    summary: "Recuperar proposta presa em lancamento (somente apos 120 s): finaliza pelo marcador ref sem novo INSERT no Athos",
+    summary:
+      "Recuperar lancamento preso (LANCANDO legada ou reserva do Lancar no Athos; somente apos 120 s): finaliza pelo marcador ref sem novo INSERT, ou libera a reserva",
   })
   async recuperar(@Param("id", new ParseUUIDPipe()) id: string): Promise<PropostaRecuperada> {
     return this.propostasService.recuperarLancamento(id);

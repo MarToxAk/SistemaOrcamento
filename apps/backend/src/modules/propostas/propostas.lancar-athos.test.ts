@@ -13,7 +13,7 @@ import { criarPrismaPropostaFake } from "./__fixtures__/prisma-proposta.fake";
 import { PropostaError } from "./propostas.errors";
 import { montarContextoProposta } from "./propostas-pdf.util";
 import type { BancoPdf, EmpresaPdf } from "./propostas-pdf.util";
-import { PropostasService } from "./propostas.service";
+import { PropostasService, calcularDisponibilidadeLancamento } from "./propostas.service";
 
 const DTO_GERAR = { assinanteNome: "Fulano de Tal", assinanteCargo: "Diretor", confirmar: true as const };
 const DTO_LANCAR = { confirmar: true };
@@ -625,5 +625,148 @@ describe("PropostasService.lancarNoAthos - orfao e recuperacao (D-07, T-55-32, T
     await esperarErro(ctx.service.recuperarLancamento(id), "TRANSICAO_INVALIDA", 409);
 
     expect(ctx.athosOrcamento.buscarOrcamentoPorRefProposta).not.toHaveBeenCalled();
+  });
+});
+
+describe("calcularDisponibilidadeLancamento e disponibilidade no detalhe (D-02)", () => {
+  const MOTIVO_CLIENTE = "Associe um cliente do Athos a proposta.";
+
+  it("ENVIADA numerada com cliente e itens do Athos: disponivel true e motivos vazio", async () => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+
+    const detalhe = await ctx.service.obter(id);
+
+    expect(detalhe.lancarNoAthos).toEqual({ disponivel: true, motivos: [] });
+    expect(detalhe.lancamentoAthosEmAndamento).toBe(false);
+  });
+
+  it("RASCUNHO: nao disponivel, pede para gerar antes", async () => {
+    const ctx = criarContexto();
+    const criada = await ctx.prisma.proposta.create({ data: { idclienteAthos: 5, totalValor: "7.00" } });
+    await semearItem(ctx, criada.id, 1);
+
+    const detalhe = await ctx.service.obter(criada.id);
+
+    expect(detalhe.lancarNoAthos).toEqual({ disponivel: false, motivos: ["Gere a proposta antes de lancar no Athos."] });
+  });
+
+  it.each(["FECHADA", "CANCELADA"])("%s: so propostas enviadas podem ser lancadas", async (status) => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    linha(ctx, id).status = status;
+
+    const detalhe = await ctx.service.obter(id);
+
+    expect(detalhe.lancarNoAthos).toEqual({ disponivel: false, motivos: ["So propostas enviadas podem ser lancadas no Athos."] });
+  });
+
+  it("LANCANDO legada: orienta a usar Recuperar lancamento", async () => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    linha(ctx, id).status = "LANCANDO";
+
+    const detalhe = await ctx.service.obter(id);
+
+    expect(detalhe.lancarNoAthos).toEqual({
+      disponivel: false,
+      motivos: ["Lancamento da versao anterior em andamento: use Recuperar lancamento."],
+    });
+  });
+
+  it("ENVIADA ja lancada: cita o numero do orcamento", async () => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    await ctx.service.lancarNoAthos(id, DTO_LANCAR);
+
+    const detalhe = await ctx.service.obter(id);
+
+    expect(detalhe.lancarNoAthos).toEqual({ disponivel: false, motivos: ["Ja lancada no Athos (orcamento 888)."] });
+    expect(detalhe.lancamentoAthosEmAndamento).toBe(false);
+  });
+
+  it("ENVIADA com reserva presa: em andamento true e orienta a recuperar", async () => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    linha(ctx, id).lancandoAthosEm = new Date();
+
+    const detalhe = await ctx.service.obter(id);
+
+    expect(detalhe.lancamentoAthosEmAndamento).toBe(true);
+    expect(detalhe.lancarNoAthos).toEqual({
+      disponivel: false,
+      motivos: ["Lancamento no Athos em andamento: use Recuperar lancamento."],
+    });
+  });
+
+  it("lancamentoAthosEmAndamento e false com a reserva livre e quando o orcamento ja foi gravado", async () => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    expect((await ctx.service.obter(id)).lancamentoAthosEmAndamento).toBe(false);
+
+    linha(ctx, id).lancandoAthosEm = new Date();
+    linha(ctx, id).idorcamentoAthos = 777;
+    expect((await ctx.service.obter(id)).lancamentoAthosEmAndamento).toBe(false);
+  });
+
+  it("ENVIADA sem cliente do Athos (cliente digitado): motivo de associar o cliente", async () => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx, { cliente: false });
+
+    const detalhe = await ctx.service.obter(id);
+
+    expect(detalhe.lancarNoAthos).toEqual({ disponivel: false, motivos: [MOTIVO_CLIENTE] });
+  });
+
+  it("ENVIADA com itens avulsos: motivo cita as linhas avulsas", async () => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx, { itens: [{}, { idproduto: null }, {}, {}, { idproduto: null }] });
+
+    const detalhe = await ctx.service.obter(id);
+
+    expect(detalhe.lancarNoAthos.disponivel).toBe(false);
+    expect(detalhe.lancarNoAthos.motivos).toEqual(["Itens sem cadastro no Athos (linhas 2, 5): so itens do Athos podem ser lancados."]);
+  });
+
+  it("varios motivos juntos aparecem todos", async () => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx, { cliente: false, itens: [{ idproduto: null }, {}] });
+
+    const detalhe = await ctx.service.obter(id);
+
+    expect(detalhe.lancarNoAthos.disponivel).toBe(false);
+    expect(detalhe.lancarNoAthos.motivos).toEqual([
+      MOTIVO_CLIENTE,
+      "Itens sem cadastro no Athos (linhas 1): so itens do Athos podem ser lancados.",
+    ]);
+  });
+
+  it("o 422 de lancarNoAthos usa as mesmas frases do detalhe", async () => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx, { cliente: false, itens: [{ idproduto: null }, {}] });
+    const { motivos } = (await ctx.service.obter(id)).lancarNoAthos;
+
+    const erro = await esperarErro(ctx.service.lancarNoAthos(id, DTO_LANCAR), "LANCAR_INDISPONIVEL", 422);
+
+    expect(mensagem(erro)).toBe(motivos.join(" "));
+  });
+
+  it("a funcao pura confere o status mesmo sem outros motivos", () => {
+    expect(calcularDisponibilidadeLancamento({ status: "ENVIADA", idclienteAthos: 5, itens: [{ sequencia: 1, idproduto: 1 }] })).toEqual({
+      disponivel: true,
+      motivos: [],
+    });
+    expect(calcularDisponibilidadeLancamento({ status: "FECHADA", idclienteAthos: 5, itens: [{ sequencia: 1, idproduto: 1 }] }).disponivel).toBe(false);
+  });
+
+  it("o detalhe continua sem pdfSnapshot", async () => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx);
+    expect(linha(ctx, id).pdfSnapshot).toBe(SNAPSHOT);
+
+    const detalhe = await ctx.service.obter(id);
+
+    expect(JSON.stringify(detalhe)).not.toContain("pdfSnapshot");
+    expect(JSON.stringify(detalhe)).not.toContain(SNAPSHOT.template.source);
   });
 });
