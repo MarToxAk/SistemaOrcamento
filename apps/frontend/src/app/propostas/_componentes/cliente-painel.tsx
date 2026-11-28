@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import type { PropostaDetalhe } from "../_shared/tipos";
 import TomadorAthosSearch, { type TomadorAthosCliente } from "../../orcamento/[id]/tomador-athos-search";
 import { IndicadorGravacao, useGravacao, type SalvarCabecalho } from "./campos-cabecalho";
+import ClienteDigitado from "./cliente-digitado";
 
 interface ClientePainelProps {
   proposta: PropostaDetalhe;
@@ -45,9 +46,12 @@ function Linha({ rotulo, texto, coluna = "col-md-4" }: { rotulo: string; texto: 
   );
 }
 
+type ModoCliente = "athos" | "digitado";
+
 /**
- * Cliente da proposta: busca no Athos (D-14), exibe o snapshot gravado pelo servidor com razao social real
- * (D-25) e permite trocar ou remover. Rascunho pode ficar sem cliente; gerar exige (D-15).
+ * Cliente da proposta: do Athos (busca, D-14; snapshot gravado pelo servidor com razao social real, D-25; troca e
+ * remocao) OU digitado, para orgao sem cadastro (dados em `clienteOverride`). Rascunho pode ficar sem cliente;
+ * gerar exige ao menos o nome; lancar no Athos exige cliente do Athos.
  */
 export default function ClientePainel({ proposta, desabilitado, onSalvar }: ClientePainelProps) {
   const { estado, erro, salvar } = useGravacao(onSalvar);
@@ -56,6 +60,11 @@ export default function ClientePainel({ proposta, desabilitado, onSalvar }: Clie
   const cliente = proposta.cliente;
   const temCliente = proposta.idclienteAthos !== null;
   const endereco = cliente?.endereco ?? null;
+
+  const digitado = proposta.clienteOverride;
+  const temDigitado = (digitado?.razaoSocial ?? "").trim() !== "";
+  // O modo digitado abre sozinho quando a proposta ja tem cliente digitado; depois disso e escolha do operador.
+  const [modo, setModo] = useState<ModoCliente>(temDigitado ? "digitado" : "athos");
 
   async function selecionar(escolhido: TomadorAthosCliente) {
     const mensagem = await salvar({ idclienteAthos: escolhido.idcliente });
@@ -68,7 +77,11 @@ export default function ClientePainel({ proposta, desabilitado, onSalvar }: Clie
     if (!mensagem) setTrocando(false);
   }
 
-  const mostrarBusca = !desabilitado && (!temCliente || trocando);
+  const semClienteAthos = !temCliente;
+  const mostrarEscolha = !desabilitado && semClienteAthos;
+  const mostrarBusca = !desabilitado && (semClienteAthos ? modo === "athos" : trocando);
+  const mostrarFormDigitado = mostrarEscolha && modo === "digitado";
+  const mostrarResumoDigitado = semClienteAthos && temDigitado && (desabilitado || modo === "athos");
 
   return (
     <div className="pa-card mb-3">
@@ -77,12 +90,33 @@ export default function ClientePainel({ proposta, desabilitado, onSalvar }: Clie
         <IndicadorGravacao estado={estado} erro={erro} />
       </div>
       <div className="pa-card-body">
+        {mostrarEscolha ? (
+          <div className="btn-group btn-group-sm mb-3" role="group" aria-label="Origem do cliente">
+            <button
+              type="button"
+              className={`btn ${modo === "athos" ? "btn-primary" : "btn-outline-secondary"}`}
+              aria-pressed={modo === "athos"}
+              onClick={() => setModo("athos")}
+            >
+              Cliente do Athos
+            </button>
+            <button
+              type="button"
+              className={`btn ${modo === "digitado" ? "btn-primary" : "btn-outline-secondary"}`}
+              aria-pressed={modo === "digitado"}
+              onClick={() => setModo("digitado")}
+            >
+              Cliente sem cadastro (digitar)
+            </button>
+          </div>
+        ) : null}
+
         {mostrarBusca ? (
           <div className="mb-3">
             <TomadorAthosSearch onSelecionar={(c) => void selecionar(c)} disabled={estado === "salvando"} />
             <div className="small text-muted mt-2">
-              Órgão não encontrado? Cadastre o cliente no Athos desktop e busque de novo: gerar a proposta exige
-              cliente do Athos.
+              Órgão não encontrado? Cadastre o cliente no Athos desktop e busque de novo, ou use &quot;Cliente sem
+              cadastro (digitar)&quot;. Gerar exige ao menos o nome do cliente. Lançar no Athos exige cliente do Athos.
             </div>
             {trocando ? (
               <button type="button" className="btn btn-sm btn-link px-0" onClick={() => setTrocando(false)}>
@@ -90,6 +124,27 @@ export default function ClientePainel({ proposta, desabilitado, onSalvar }: Clie
               </button>
             ) : null}
           </div>
+        ) : null}
+
+        {mostrarFormDigitado ? (
+          <ClienteDigitado override={digitado} desabilitado={false} onSalvar={onSalvar} />
+        ) : null}
+
+        {mostrarResumoDigitado ? (
+          <>
+            <div className="small fw-semibold text-muted mb-2">Cliente digitado (sem cadastro no Athos)</div>
+            <div className="row g-3">
+              <Linha rotulo="Razão social" texto={digitado?.razaoSocial} coluna="col-md-8" />
+              <Linha rotulo="CPF/CNPJ" texto={formatarDocumento(digitado?.documento)} coluna="col-md-4" />
+              <Linha rotulo="Logradouro" texto={digitado?.logradouro} coluna="col-md-6" />
+              <Linha rotulo="Número" texto={digitado?.numero} coluna="col-md-3" />
+              <Linha rotulo="Complemento" texto={digitado?.complemento} coluna="col-md-3" />
+              <Linha rotulo="Bairro" texto={digitado?.bairro} />
+              <Linha rotulo="Cidade" texto={digitado?.cidade} />
+              <Linha rotulo="UF" texto={digitado?.uf} coluna="col-md-2" />
+              <Linha rotulo="CEP" texto={formatarCep(digitado?.cep)} coluna="col-md-2" />
+            </div>
+          </>
         ) : null}
 
         {temCliente ? (
@@ -130,7 +185,7 @@ export default function ClientePainel({ proposta, desabilitado, onSalvar }: Clie
               </div>
             ) : null}
           </>
-        ) : desabilitado ? (
+        ) : desabilitado && !temDigitado ? (
           <div className="text-muted">Sem cliente.</div>
         ) : null}
       </div>
