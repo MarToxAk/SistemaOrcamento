@@ -441,7 +441,7 @@ Fora: importar orcamento do Athos (volta para pendencias).
 **Depende de:** PR #87 (ajuste MARGEM) mergeado na main.
 **Requirements**: P56-D1, P56-D2, P56-D3, P56-D4, P56-D5, P56-L1, P56-L2, P56-G1, P56-G2, P56-G3, P56-G4, P56-G5, P56-M1, P56-M2, P56-M3, P56-M4, P56-M5, P56-A1, P56-A2, P56-A3, P56-A4
 **Depends on:** Phase 55
-**Plans:** 7/14 plans executed
+**Plans:** 9/14 plans executed
 
 Plans:
 **Wave 1**
@@ -460,8 +460,8 @@ Plans:
 - [x] 56-06-PLAN.md — Itens dinamicos no backend: item avulso, custo editavel, ajuste so por margem ou preco, aplicar margem em todos (rota aplicar-margem) (Wave 4)
 
 **Wave 5** *(blocked on Wave 4 completion)*
-- [ ] 56-07-PLAN.md — Colar lista no backend: lista/analisar (previa sem gravar) e itens/lote em transacao unica com limites de 200 (Wave 5)
-- [ ] 56-09-PLAN.md — Tela de itens: item avulso, custo e unidade editaveis, sem PERCENTUAL, aplicar margem em todos com itens pulados (Wave 5)
+- [x] 56-07-PLAN.md — Colar lista no backend: lista/analisar (previa sem gravar) e itens/lote em transacao unica com limites de 200 (Wave 5)
+- [x] 56-09-PLAN.md — Tela de itens: item avulso, custo e unidade editaveis, sem PERCENTUAL, aplicar margem em todos com itens pulados (Wave 5)
 
 **Wave 6** *(blocked on Wave 5 completion)*
 - [ ] 56-08-PLAN.md — Lancar no Athos opcional: reserva por lancandoAthosEm, PDF inalterado, erros ambiguos e recuperacao, disponibilidade no detalhe; risco da rota aberta registrado (Wave 6)
