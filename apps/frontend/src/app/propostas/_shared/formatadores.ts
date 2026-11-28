@@ -201,7 +201,68 @@ export function linhaEstado(item: {
 }
 
 /**
- * Habilitacao do botao que lanca a proposta no Athos (acao one-way, D-07): exige a ciencia do operador, o
+ * Numero exibido da proposta: o numero proprio ("P-0001", pronto do servidor) ou, em proposta legada sem numero
+ * proprio, o numero do orcamento do Athos como texto. Sem nenhum dos dois = null (rascunho).
+ */
+export function numeroDaProposta(proposta: {
+  numeroExibicao?: string | null;
+  idorcamentoAthos?: number | null;
+}): string | null {
+  const proprio = proposta?.numeroExibicao;
+  if (typeof proprio === "string" && proprio.trim() !== "") return proprio.trim();
+  const athos = proposta?.idorcamentoAthos;
+  if (typeof athos === "number" && Number.isInteger(athos)) return String(athos);
+  return null;
+}
+
+function textoPreenchido(valor: unknown): string | null {
+  if (typeof valor !== "string") return null;
+  const limpo = valor.trim();
+  return limpo === "" ? null : limpo;
+}
+
+/**
+ * Nome do cliente da proposta: o digitado (`clienteOverride.razaoSocial`) vence; senao a razao social do Athos,
+ * senao o nome fantasia. Texto vazio ou so de espacos conta como ausente. Sem nome = null.
+ */
+export function nomeClienteProposta(proposta: {
+  cliente?: { razaoSocial?: string | null; nomeFantasia?: string | null } | null;
+  clienteOverride?: { razaoSocial?: string | null } | null;
+}): string | null {
+  return (
+    textoPreenchido(proposta?.clienteOverride?.razaoSocial) ??
+    textoPreenchido(proposta?.cliente?.razaoSocial) ??
+    textoPreenchido(proposta?.cliente?.nomeFantasia)
+  );
+}
+
+/**
+ * O que falta para gerar, em frases pt-BR e na ordem do servidor (cliente, itens, linhas sem preco). Lista vazia =
+ * pode gerar. E so explicacao: quem decide e o servidor, que recusa o mesmo.
+ */
+export function bloqueiosParaGerar(entrada: {
+  itens: ReadonlyArray<{ sequencia: number; semPreco?: boolean | null }>;
+  clienteNome: string | null | undefined;
+}): string[] {
+  const bloqueios: string[] = [];
+  if (textoPreenchido(entrada?.clienteNome) === null) {
+    bloqueios.push("Informe o cliente da proposta (do Athos ou digitado).");
+  }
+  const itens = Array.isArray(entrada?.itens) ? entrada.itens : [];
+  if (itens.length === 0) {
+    bloqueios.push("Adicione pelo menos um item.");
+  }
+  const semPreco = itens.filter((i) => i?.semPreco === true).map((i) => i.sequencia);
+  if (semPreco.length > 0) {
+    bloqueios.push(
+      `Itens sem preço: ${semPreco.length === 1 ? "linha" : "linhas"} ${semPreco.join(", ")}. Informe o preço final ou aplique a margem.`,
+    );
+  }
+  return bloqueios;
+}
+
+/**
+ * Habilitacao do botao que gera a proposta (acao one-way, D-07): exige a ciencia do operador, o
  * nome do assinante com ao menos um caractere nao espaco e nenhuma chamada pendente (sem duplo disparo).
  */
 export function podeGerar(entrada: { ciencia: boolean; assinanteNome: string; pendente: boolean }): boolean {
@@ -214,18 +275,44 @@ export function podeGerar(entrada: { ciencia: boolean; assinanteNome: string; pe
 }
 
 /**
+ * Habilitacao do botao que lanca a proposta no Athos (acao one-way e opcional): exige a ciencia do operador e
+ * nenhuma chamada pendente (sem duplo disparo). Se o lancamento e possivel quem decide e o servidor.
+ */
+export function podeLancar(entrada: { ciencia: boolean; pendente: boolean }): boolean {
+  return entrada.ciencia === true && entrada.pendente === false;
+}
+
+/** Estado da proposta que muda as acoes de uma proposta ENVIADA (so existe a partir da Fase 56). */
+export interface OpcoesAcoes {
+  /** A proposta ja tem orcamento no Athos: "lancar" some. */
+  jaLancada?: boolean;
+  /** Reserva do lancamento no Athos presa: oferece "recuperar". */
+  lancamentoAthosEmAndamento?: boolean;
+}
+
+/**
  * Acoes que a tela oferece por status, na ordem de exibicao. "gerar" (one-way) so existe em RASCUNHO; "pdf" so
  * quando o servidor informa PDF disponivel; status desconhecido ou fora do formato exato = nenhuma acao.
+ * Sem `opcoes` o resultado e o da Fase 55; com `opcoes`, ENVIADA ganha "lancar" (so quando ainda nao lancada) e
+ * "recuperar" (so com reserva presa). FECHADA e CANCELADA nunca oferecem "lancar".
  */
-export function acoesDisponiveis(status: string | null | undefined, pdfDisponivel: boolean): string[] {
+export function acoesDisponiveis(
+  status: string | null | undefined,
+  pdfDisponivel: boolean,
+  opcoes?: OpcoesAcoes,
+): string[] {
   const pdf = pdfDisponivel === true ? ["pdf"] : [];
   switch (status) {
     case "RASCUNHO":
       return ["previa", "gerar", "cancelar"];
     case "LANCANDO":
       return ["recuperar"];
-    case "ENVIADA":
-      return [...pdf, "duplicar", "fechar", "cancelar"];
+    case "ENVIADA": {
+      if (!opcoes) return [...pdf, "duplicar", "fechar", "cancelar"];
+      const lancar = opcoes.jaLancada === true ? [] : ["lancar"];
+      const recuperar = opcoes.lancamentoAthosEmAndamento === true ? ["recuperar"] : [];
+      return [...pdf, ...lancar, ...recuperar, "duplicar", "fechar", "cancelar"];
+    }
     case "FECHADA":
     case "CANCELADA":
       return [...pdf, "duplicar"];

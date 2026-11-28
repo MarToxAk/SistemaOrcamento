@@ -283,6 +283,75 @@ caso("podeGerar com assinante nao textual nao habilita", () => {
   assert.equal(f.podeGerar({ ciencia: true, assinanteNome: undefined, pendente: false }), false);
 });
 
+// numeroDaProposta: numero proprio, legado do Athos ou nulo
+caso("numeroDaProposta usa o numero proprio quando preenchido", () => {
+  assert.equal(f.numeroDaProposta({ numeroExibicao: "P-0001", idorcamentoAthos: null }), "P-0001");
+  assert.equal(f.numeroDaProposta({ numeroExibicao: "P-0002", idorcamentoAthos: 777 }), "P-0002");
+});
+caso("numeroDaProposta legado cai no numero do Athos como texto", () => {
+  assert.equal(f.numeroDaProposta({ numeroExibicao: null, idorcamentoAthos: 777 }), "777");
+  assert.equal(f.numeroDaProposta({ numeroExibicao: "  ", idorcamentoAthos: 777 }), "777");
+});
+caso("numeroDaProposta sem nenhum numero = null", () => {
+  assert.equal(f.numeroDaProposta({ numeroExibicao: null, idorcamentoAthos: null }), null);
+  assert.equal(f.numeroDaProposta({}), null);
+});
+
+// nomeClienteProposta: o digitado vence o do Athos
+caso("nomeClienteProposta: o cliente digitado vence o do Athos", () => {
+  assert.equal(
+    f.nomeClienteProposta({ cliente: { razaoSocial: "Athos SA" }, clienteOverride: { razaoSocial: "Digitado Ltda" } }),
+    "Digitado Ltda",
+  );
+});
+caso("nomeClienteProposta: razao social do Athos, depois nome fantasia", () => {
+  assert.equal(f.nomeClienteProposta({ cliente: { razaoSocial: "Athos SA", nomeFantasia: "Fantasia" }, clienteOverride: null }), "Athos SA");
+  assert.equal(f.nomeClienteProposta({ cliente: { razaoSocial: null, nomeFantasia: "Fantasia" }, clienteOverride: null }), "Fantasia");
+});
+caso("nomeClienteProposta: vazio, espacos e ausente = null", () => {
+  assert.equal(f.nomeClienteProposta({ cliente: null, clienteOverride: null }), null);
+  assert.equal(f.nomeClienteProposta({ cliente: { razaoSocial: "  ", nomeFantasia: "" }, clienteOverride: { razaoSocial: "   " } }), null);
+  assert.equal(f.nomeClienteProposta({ cliente: { razaoSocial: "Athos SA" }, clienteOverride: { razaoSocial: "   " } }), "Athos SA");
+  assert.equal(f.nomeClienteProposta({}), null);
+});
+
+// bloqueiosParaGerar: o que falta para gerar, na ordem do servidor
+const BLOQ_CLIENTE = "Informe o cliente da proposta (do Athos ou digitado).";
+const BLOQ_ITENS = "Adicione pelo menos um item.";
+caso("bloqueiosParaGerar sem cliente", () => {
+  assert.deepEqual(f.bloqueiosParaGerar({ itens: [{ sequencia: 1, semPreco: false }], clienteNome: null }), [BLOQ_CLIENTE]);
+  assert.deepEqual(f.bloqueiosParaGerar({ itens: [{ sequencia: 1, semPreco: false }], clienteNome: "   " }), [BLOQ_CLIENTE]);
+});
+caso("bloqueiosParaGerar sem itens", () => {
+  assert.deepEqual(f.bloqueiosParaGerar({ itens: [], clienteNome: "Maria" }), [BLOQ_ITENS]);
+});
+caso("bloqueiosParaGerar lista as sequencias das linhas sem preco", () => {
+  assert.deepEqual(
+    f.bloqueiosParaGerar({
+      itens: [
+        { sequencia: 1, semPreco: false },
+        { sequencia: 2, semPreco: true },
+        { sequencia: 5, semPreco: true },
+      ],
+      clienteNome: "Maria",
+    }),
+    ["Itens sem preço: linhas 2, 5. Informe o preço final ou aplique a margem."],
+  );
+  assert.deepEqual(f.bloqueiosParaGerar({ itens: [{ sequencia: 3, semPreco: true }], clienteNome: "Maria" }), [
+    "Itens sem preço: linha 3. Informe o preço final ou aplique a margem.",
+  ]);
+});
+caso("bloqueiosParaGerar varios juntos na ordem cliente, itens, sem preco", () => {
+  assert.deepEqual(f.bloqueiosParaGerar({ itens: [], clienteNome: null }), [BLOQ_CLIENTE, BLOQ_ITENS]);
+  assert.deepEqual(
+    f.bloqueiosParaGerar({ itens: [{ sequencia: 1, semPreco: true }], clienteNome: undefined }),
+    [BLOQ_CLIENTE, "Itens sem preço: linha 1. Informe o preço final ou aplique a margem."],
+  );
+});
+caso("bloqueiosParaGerar nenhum quando ha cliente, itens e todos com preco", () => {
+  assert.deepEqual(f.bloqueiosParaGerar({ itens: [{ sequencia: 1, semPreco: false }, { sequencia: 2 }], clienteNome: "Maria" }), []);
+});
+
 // acoesDisponiveis: a acao one-way "gerar" so existe em RASCUNHO
 caso("acoesDisponiveis RASCUNHO", () => {
   assert.deepEqual(f.acoesDisponiveis("RASCUNHO", false), ["previa", "gerar", "cancelar"]);
@@ -308,6 +377,48 @@ for (const s of ["OUTRO", "", null, undefined, "rascunho", "Rascunho", " RASCUNH
     assert.deepEqual(f.acoesDisponiveis(s, false), []);
   });
 }
+// acoesDisponiveis com opcoes (lancamento opcional no Athos) e podeLancar
+caso("acoesDisponiveis ENVIADA sem opcoes continua sem lancar", () => {
+  assert.deepEqual(f.acoesDisponiveis("ENVIADA", true), ["pdf", "duplicar", "fechar", "cancelar"]);
+});
+caso("acoesDisponiveis ENVIADA ainda nao lancada oferece lancar depois do pdf", () => {
+  assert.deepEqual(f.acoesDisponiveis("ENVIADA", true, { jaLancada: false }), ["pdf", "lancar", "duplicar", "fechar", "cancelar"]);
+  assert.deepEqual(f.acoesDisponiveis("ENVIADA", false, { jaLancada: false }), ["lancar", "duplicar", "fechar", "cancelar"]);
+});
+caso("acoesDisponiveis ENVIADA ja lancada nao oferece lancar", () => {
+  assert.deepEqual(f.acoesDisponiveis("ENVIADA", true, { jaLancada: true }), ["pdf", "duplicar", "fechar", "cancelar"]);
+});
+caso("acoesDisponiveis ENVIADA com reserva presa oferece recuperar", () => {
+  assert.deepEqual(
+    f.acoesDisponiveis("ENVIADA", true, { jaLancada: false, lancamentoAthosEmAndamento: true }),
+    ["pdf", "lancar", "recuperar", "duplicar", "fechar", "cancelar"],
+  );
+  assert.deepEqual(
+    f.acoesDisponiveis("ENVIADA", true, { jaLancada: false, lancamentoAthosEmAndamento: false }).includes("recuperar"),
+    false,
+  );
+});
+caso("acoesDisponiveis FECHADA e CANCELADA nunca oferecem lancar", () => {
+  for (const s of ["FECHADA", "CANCELADA"]) {
+    assert.deepEqual(f.acoesDisponiveis(s, true, { jaLancada: false }), ["pdf", "duplicar"]);
+    assert.deepEqual(f.acoesDisponiveis(s, false, { jaLancada: false, lancamentoAthosEmAndamento: true }), ["duplicar"]);
+  }
+});
+caso("acoesDisponiveis status desconhecido com opcoes = lista vazia", () => {
+  for (const s of ["enviada", "X", "", null, undefined]) {
+    assert.deepEqual(f.acoesDisponiveis(s, true, { jaLancada: false, lancamentoAthosEmAndamento: true }), []);
+  }
+});
+caso("acoesDisponiveis RASCUNHO e LANCANDO nao mudam com opcoes", () => {
+  assert.deepEqual(f.acoesDisponiveis("RASCUNHO", true, { jaLancada: false }), ["previa", "gerar", "cancelar"]);
+  assert.deepEqual(f.acoesDisponiveis("LANCANDO", false, { lancamentoAthosEmAndamento: true }), ["recuperar"]);
+});
+caso("podeLancar so com ciencia e sem chamada pendente", () => {
+  assert.equal(f.podeLancar({ ciencia: true, pendente: false }), true);
+  assert.equal(f.podeLancar({ ciencia: false, pendente: false }), false);
+  assert.equal(f.podeLancar({ ciencia: true, pendente: true }), false);
+  assert.equal(f.podeLancar({ ciencia: false, pendente: true }), false);
+});
 caso("acoesDisponiveis: gerar nao esta em nenhum status alem de RASCUNHO", () => {
   for (const s of ["LANCANDO", "ENVIADA", "FECHADA", "CANCELADA", "OUTRO", "", null, undefined, "rascunho"]) {
     for (const pdf of [true, false]) {
