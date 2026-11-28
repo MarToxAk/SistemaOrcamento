@@ -44,6 +44,12 @@ Fontes: pendencias .planning/todos/pending/2026-11-28-proposta-tirar-ajuste-perc
 - [Importar] Q: "Custo e nome dos itens" → Selected: "do cadastro atual do produto (D-12), o mesmo caminho de adicionar item" — reusa adicionarItem.
 - [Importar] Q: "Cliente" → Selected: "usa o idcliente do orcamento quando houver; sem cliente o rascunho fica sem cliente (D-15)" — campo editavel depois.
 - [Importar] Q: "Orcamento cancelado ou ja vendido" → Selected: "importa mesmo assim com aviso do status; orcamento inexistente = 404 claro" — so leitura, nada gravado no Athos.
+- [Pos-pesquisa] Q: "Bloqueio de UI so-pelo-Chatwoot em /propostas" → Selected: "nao; /propostas abre fora do Chatwoot como /status, e dentro do Chatwoot preenche o cliente" — so muda a pagina.
+- [Pos-pesquisa] Q: "Itens legados PERCENTUAL ao editar outro campo" → Selected: "manter o precoUnitario gravado e recalcular so o total da linha (quantidade x preco)" — regra local do service.
+- [Pos-pesquisa] Q: "duplicar copia idorcamentoOrigem" → Selected: "sim" — uma linha no duplicar.
+- [Pos-pesquisa] Q: "Reimportar o mesmo orcamento" → Selected: "permitido, com aviso; sem indice unico" — sem restricao no banco.
+- [Pos-pesquisa] Q: "Orcamento com mais de 200 itens" → Selected: "422 claro, nada gravado" — limite em constante.
+- [Pos-pesquisa] Q: "GET /propostas/assinantes (nome/CPF do assinante) sem senha" → Selected: "fica aberto como o resto de Propostas (necessario para gerar); mesmo nivel de acesso de /orcamento" — basta reaplicar @AdminOnly na rota.
 
 ### Claude's Discretion
 - Layout do botao/modal "Nova proposta a partir do orcamento do Athos" e do aviso de itens pulados.
