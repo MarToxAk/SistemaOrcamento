@@ -239,15 +239,48 @@ function analisarTextoLivre(base: LinhaAnalisada, texto: string): LinhaAnalisada
   return comErro(base, MSG_SEM_QUANTIDADE);
 }
 
-/** Linha com ponto e virgula: posicional, "nome; quantidade" ou "nome; quantidade; unidade". */
-function analisarComPontoEVirgula(base: LinhaAnalisada, colunas: string[]): LinhaAnalisada {
-  if (colunas.length > 3) return comErro(base, MSG_COLUNAS_DEMAIS);
-  if (colunas.length === 1) return analisarTextoLivre(base, colunas[0]);
-  const [nome, quantidade, unidade = ""] = colunas;
-  if (!pareceNumero(quantidade)) {
-    return comErro(base, MSG_SEM_QUANTIDADE, limparNome(nome));
+/** Palavras de cabecalho de planilha (comparadas sem acento e sem diferenciar maiuscula). */
+const PALAVRAS_CABECALHO: ReadonlySet<string> = new Set([
+  "ITEM", "MATERIAL", "DESCRICAO", "UNIDADE", "UND", "QUANTIDADE", "QTD", "QTDE",
+]);
+
+function semAcentoMaiuscula(texto: string): string {
+  return texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+}
+
+/** Cabecalho: ao menos duas colunas com palavras de cabecalho e nenhuma coluna numerica. */
+function ehCabecalho(colunas: string[]): boolean {
+  let palavras = 0;
+  for (const coluna of colunas) {
+    if (pareceNumero(coluna)) return false;
+    if (PALAVRAS_CABECALHO.has(semAcentoMaiuscula(coluna))) palavras += 1;
   }
-  return fecharLinha(base, nome, quantidade, unidade);
+  return palavras >= 2;
+}
+
+/**
+ * Linha com 2 ou 3 colunas (TAB ou ponto e virgula). A quantidade e a UNICA coluna numerica; o nome e a
+ * primeira coluna nao numerica e a unidade e a outra (a unidade pode vir antes do nome quando for uma
+ * unidade conhecida e a outra coluna nao for).
+ */
+function analisarColunas(base: LinhaAnalisada, colunas: string[]): LinhaAnalisada {
+  const indicesNumericos: number[] = [];
+  for (let i = 0; i < colunas.length; i++) {
+    if (pareceNumero(colunas[i])) indicesNumericos.push(i);
+  }
+  if (indicesNumericos.length === 0) return comErro(base, MSG_SEM_QUANTIDADE);
+  if (indicesNumericos.length > 1) {
+    return comErro(base, "mais de uma coluna numerica: nao deu para saber qual e a quantidade");
+  }
+
+  const indiceQuantidade = indicesNumericos[0];
+  const demais = colunas.filter((_, i) => i !== indiceQuantidade);
+  let nome = demais[0] ?? "";
+  let unidade = demais[1] ?? "";
+  if (demais.length === 2 && ehUnidadeConhecida(nome) && !ehUnidadeConhecida(unidade)) {
+    [nome, unidade] = [unidade, nome];
+  }
+  return fecharLinha(base, nome, colunas[indiceQuantidade], unidade);
 }
 
 /** Descarta as colunas vazias do fim ("a; 1;;" vira ["a", "1"]). */
@@ -257,14 +290,27 @@ function semColunasVaziasNoFim(colunas: string[]): string[] {
   return colunas.slice(0, fim);
 }
 
+/** Linha dividida em colunas (TAB tem prioridade sobre ponto e virgula). */
+function analisarDelimitada(base: LinhaAnalisada, colunasBrutas: string[], porTab: boolean): LinhaAnalisada {
+  let colunas = semColunasVaziasNoFim(colunasBrutas.map((c) => c.trim()));
+  if (colunas.length === 0) return comErro(base, MSG_SEM_NOME);
+  if (colunas.length === 1) return analisarTextoLivre(base, colunas[0]);
+
+  if (ehCabecalho(colunas)) return { ...base, ignorada: true };
+
+  // Planilha: inteiro na primeira de EXATAMENTE 4 colunas e o numero do item (ITEM), ignorado.
+  if (porTab && colunas.length === 4 && soDigitos(colunas[0])) {
+    colunas = colunas.slice(1);
+  }
+  if (colunas.length > 3) return comErro(base, MSG_COLUNAS_DEMAIS);
+  return analisarColunas(base, colunas);
+}
+
 function analisarLinha(linha: number, textoOriginal: string): LinhaAnalisada {
   const base: LinhaAnalisada = { linha, textoOriginal };
   try {
-    if (textoOriginal.includes(";")) {
-      const colunas = semColunasVaziasNoFim(textoOriginal.split(";").map((c) => c.trim()));
-      if (colunas.length === 0) return comErro(base, MSG_SEM_NOME);
-      return analisarComPontoEVirgula(base, colunas);
-    }
+    if (textoOriginal.includes("\t")) return analisarDelimitada(base, textoOriginal.split("\t"), true);
+    if (textoOriginal.includes(";")) return analisarDelimitada(base, textoOriginal.split(";"), false);
     return analisarTextoLivre(base, textoOriginal);
   } catch {
     return comErro(base, "nao consegui ler a linha");
