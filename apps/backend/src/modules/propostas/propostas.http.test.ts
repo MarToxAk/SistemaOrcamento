@@ -388,6 +388,8 @@ describe("PropostasController (HTTP): gerar e recuperar (plano 55-17)", () => {
   beforeEach(() => {
     jest.restoreAllMocks();
     for (const m of [exigirEscritaPropostaAtiva, criarOrcamentoProposta, buscarOrcamentoPorRefProposta, capturarSnapshot, gerarOficial]) m.mockReset();
+    // A sequence simulada recomeca em cada caso: o primeiro gerar de cada teste recebe o numero 1.
+    prisma._sequencia.valor = 0;
     buscarClienteParaProposta.mockReset().mockResolvedValue({ idcliente: 5, razaoSocial: "MUNICIPIO DE TESTE", endereco: null });
     obterProdutoProposta.mockReset().mockResolvedValue({
       idproduto: 60,
@@ -444,33 +446,51 @@ describe("PropostasController (HTTP): gerar e recuperar (plano 55-17)", () => {
       expect(gerar).not.toHaveBeenCalled();
     });
 
-    it("flag desligada propaga 503 com codigo ESCRITA_DESABILITADA e a proposta segue RASCUNHO", async () => {
+    it("confirmar ausente ou falso responde 400 e a mensagem nao cita o Athos", async () => {
+      for (const corpo of [{ assinanteNome: "Fulano" }, { assinanteNome: "Fulano", confirmar: false }]) {
+        const r = await chamar("POST", `/propostas/${UUID_INEXISTENTE}/gerar`, corpo);
+        expect(r.status).toBe(400);
+        const texto = JSON.stringify(r.json);
+        expect(texto).toMatch(/confirmar/);
+        expect(texto).not.toMatch(/athos/i);
+      }
+    });
+
+    it("gerar nao exige a flag nem chama o Athos", async () => {
       const id = await propostaPronta();
+      // Se o gerar ainda consultasse a flag, este mock derrubaria a chamada com 503.
       exigirEscritaPropostaAtiva.mockImplementation(() => {
         throw new OrcamentoAthosError("ESCRITA_DESABILITADA", "A gravacao de propostas no Athos esta desabilitada.", 503);
       });
+      // O item foi adicionado acima (obterProdutoProposta); zera o contador para provar que o gerar nao o usa.
+      obterProdutoProposta.mockClear();
+      buscarClienteParaProposta.mockClear();
 
       const r = await chamar("POST", `/propostas/${id}/gerar`, CORPO_GERAR);
 
-      expect(r.status).toBe(503);
-      expect(r.json.codigo).toBe("ESCRITA_DESABILITADA");
+      expect(r.status).toBe(201);
+      expect(exigirEscritaPropostaAtiva).not.toHaveBeenCalled();
       expect(criarOrcamentoProposta).not.toHaveBeenCalled();
-      expect((await chamar("GET", `/propostas/${id}`)).json.status).toBe("RASCUNHO");
+      expect(buscarOrcamentoPorRefProposta).not.toHaveBeenCalled();
+      expect(obterProdutoProposta).not.toHaveBeenCalled();
     });
 
-    it("gerar valido responde 201 ENVIADA e o detalhe seguinte nao contem pdfSnapshot", async () => {
+    it("gerar valido responde 201 ENVIADA com P-0001 e o detalhe seguinte nao contem pdfSnapshot", async () => {
       const id = await propostaPronta();
 
       const r = await chamar("POST", `/propostas/${id}/gerar`, CORPO_GERAR);
 
       expect(r.status).toBe(201);
-      expect(r.json).toMatchObject({ id, status: "ENVIADA", idorcamentoAthos: 555, senhaBalcao: 12, pdfDisponivel: true });
+      expect(r.json).toMatchObject({ id, status: "ENVIADA", numeroProposta: 1, numeroExibicao: "P-0001", pdfDisponivel: true });
+      expect(r.json).not.toHaveProperty("idorcamentoAthos");
+      expect(gerarOficial).toHaveBeenCalledTimes(1);
       const linha = prisma._propostas.find((p) => p.id === id)!;
       expect(linha.pdfSnapshot).not.toBeNull();
+      expect(linha.idorcamentoAthos ?? null).toBeNull();
 
       const detalhe = await chamar("GET", `/propostas/${id}`);
       expect(detalhe.status).toBe(200);
-      expect(detalhe.json).toMatchObject({ status: "ENVIADA", idorcamentoAthos: 555 });
+      expect(detalhe.json).toMatchObject({ status: "ENVIADA", numeroProposta: 1, numeroExibicao: "P-0001" });
       const texto = JSON.stringify(detalhe.json);
       expect(texto).not.toContain("pdfSnapshot");
       expect(texto).not.toContain("segredo-do-template");

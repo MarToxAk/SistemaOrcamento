@@ -6,6 +6,7 @@
 import { Logger } from "@nestjs/common";
 
 import { criarPrismaPropostaFake } from "./__fixtures__/prisma-proposta.fake";
+import { PropostaError } from "./propostas.errors";
 import { PropostasService } from "./propostas.service";
 
 const DTO_GERAR = { assinanteNome: "Fulano de Tal", assinanteCargo: "Diretor", confirmar: true as const };
@@ -211,7 +212,6 @@ describe("PropostasService.gerar local (Fase 56)", () => {
   it("(g) falha de capturarSnapshot repassa o erro, mantem RASCUNHO e nao consome a sequence", async () => {
     const ctx = criarContexto();
     const id = await semearProposta(ctx);
-    const { PropostaError } = await import("./propostas.errors");
     ctx.propostasPdf.capturarSnapshot.mockRejectedValueOnce(new PropostaError("PDF_INDISPONIVEL", "Configure os dados bancarios.", 409));
 
     await esperarErro(ctx.service.gerar(id, DTO_GERAR), "PDF_INDISPONIVEL", 409);
