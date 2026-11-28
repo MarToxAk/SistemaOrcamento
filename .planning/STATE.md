@@ -3,19 +3,19 @@ gsd_state_version: "1.0"
 milestone: v2.5
 milestone_name: API de Produtos Compostos (Kits) no Athos
 current_phase: 55
-current_phase_name: Proposta comercial atacado e revenda para orgaos publicos
+current_phase_name: "Proposta dinamica sem Athos: itens avulsos, colar lista, margem em todos e acesso sem senha"
 status: executing
 stopped_at: context exhaustion at 75% (2026-11-28)
-last_updated: "2026-11-28T14:17:49.530Z"
+last_updated: "2026-11-28T19:16:58.863Z"
 last_activity: 2026-11-27
 last_activity_desc: Phase 55 execution started
-state_head: 8802b4a82e31b7fd25ab7625780007dda42d8f5b
+state_head: 27eb1e3876fc73f6b909679239bea19e4940a522
 progress:
-  total_phases: 18
+  total_phases: 20
   completed_phases: 4
-  total_plans: 94
+  total_plans: 108
   completed_plans: 93
-  percent: 22
+  percent: 20
 ---
 
 # STATE.md - Sistema de Orcamento BomCusto
@@ -28,12 +28,12 @@ Milestone: v2.5 — API de Produtos Compostos (Kits) no Athos
 
 ## Current Position
 
-Phase: 55 (Proposta comercial atacado e revenda para orgaos publicos) — EXECUTING
+Phase: 56 (Proposta dinamica sem Athos: itens avulsos, colar lista, margem em todos e acesso sem senha) — READY TO EXECUTE
 Plan: 17 of 18
 Status: Ready to execute
 Last activity: 2026-11-27 — Phase 55 execution started
 
-Progress: [██░░░░░░░░] 22% (2/2 phases complete)
+Progress: [██░░░░░░░░] 20% (2/2 phases complete)
 
 ## Planning Gate Overrides
 
@@ -392,3 +392,4 @@ Motivo do deferimento: pertencem ao ciclo v2.2 (não ao v2.3 White-Label). São 
 ## Planning Overrides
 
 - Phase 52 (2026-11-22): decision-coverage gate returned could-not-parse (smart-discuss CONTEXT has no D-NN ids by design). Proceeded with override; decision coverage was verified manually by gsd-plan-checker (iterations 1-2, all CONTEXT decisions mapped to plan tasks). verify-phase should re-surface.
+- Phase 56 (2026-11-28): decision-coverage gate returned could-not-parse (CONTEXT bullets have no D-NN ids). Proceeded with override under the user's standing 'approve recommended' instruction; gsd-plan-checker verified all CONTEXT decisions (incl. [Pos-pesquisa]) against plan tasks in iterations 1-2. verify-phase should re-surface.
