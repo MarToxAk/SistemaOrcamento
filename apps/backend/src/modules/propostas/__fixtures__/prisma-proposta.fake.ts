@@ -246,7 +246,8 @@ export function criarPrismaPropostaFake() {
     $transaction: async (operacoes: Array<Promise<unknown>> | ((tx: any) => Promise<unknown>)): Promise<any> =>
       typeof operacoes === "function" ? operacoes(fake) : Promise.all(operacoes),
     /**
-     * Despacha pelo texto do SQL. Com `nextval`, emula o UPDATE de emissao do gerar: os valores chegam como
+     * Despacha pelo texto do SQL. Com `FOR UPDATE`, emula a trava previa do gerar (devolve o id se a proposta
+     * ainda e RASCUNHO, senao lista vazia). Com `nextval`, emula o UPDATE de emissao do gerar: os valores chegam como
      * `[data, data, id]`; procura a proposta pelo id com status RASCUNHO e, se nao achar, devolve lista vazia SEM
      * mexer no contador; se achar, incrementa a sequence, grava ENVIADA, numeroProposta, enviadaEm e atualizadoEm
      * e devolve `[{ numeroProposta }]` com o numero como BigInt (como o Postgres, para forcar `Number(...)`).
@@ -256,6 +257,10 @@ export function criarPrismaPropostaFake() {
      */
     $queryRaw: async (sql: { strings?: readonly string[]; values: unknown[] }) => {
       const texto = (sql.strings ?? []).join("");
+      if (texto.includes("FOR UPDATE")) {
+        // SELECT "id" ... WHERE "id" = ${id} AND "status" = 'RASCUNHO' FOR UPDATE: so confere, nao muta.
+        return propostas.filter((p) => p.id === sql.values[0] && p.status === "RASCUNHO").map((p) => ({ id: p.id }));
+      }
       if (texto.includes("nextval")) {
         const data = sql.values[0] as Date;
         const id = sql.values[sql.values.length - 1];

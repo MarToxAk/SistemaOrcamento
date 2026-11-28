@@ -760,10 +760,14 @@ export class PropostasService {
    * PROPOSTA_ESCRITA_ATIVA; o lancamento no Athos e uma acao opcional e separada.
    *
    * Ordem: carregar; validar sem efeito colateral; capturar o snapshot do PDF (falta de configuracao deixa a
-   * proposta em RASCUNHO e a sequence intacta); conferir o total; emitir em UMA transacao: UPDATE condicional
-   * `WHERE status = 'RASCUNHO'` com `nextval` (perder a corrida nao avalia o nextval, entao nao queima numero)
-   * mais a gravacao do assinante, do snapshot e do total; por fim o PDF, fora da transacao: falha de PDF nao
-   * desfaz a emissao.
+   * proposta em RASCUNHO e a sequence intacta); conferir o total; emitir em UMA transacao: trava a linha
+   * (`SELECT ... WHERE status = 'RASCUNHO' FOR UPDATE`), UPDATE condicional `WHERE status = 'RASCUNHO'` com
+   * `nextval` mais a gravacao do assinante, do snapshot e do total; por fim o PDF, fora da transacao: falha de
+   * PDF nao desfaz a emissao.
+   *
+   * Por que travar ANTES do UPDATE: no READ COMMITTED o Postgres avalia a lista de colunas do UPDATE (inclusive
+   * `nextval`) antes de esperar o lock da linha; sem a trava previa, a chamada que perde a corrida consumiria um
+   * numero e deixaria um buraco na numeracao (confirmado no IT com Postgres real).
    */
   async gerar(id: string, dto: GerarPropostaDto): Promise<PropostaGerada> {
     // 1. Carregar e conferir o status.
@@ -820,6 +824,14 @@ export class PropostasService {
     // 5. Emissao atomica: o numero so e consumido por quem muda RASCUNHO para ENVIADA.
     const numeroProposta = await this.prisma.$transaction(async (tx) => {
       const agora = new Date();
+      // Trava a linha so se ainda for RASCUNHO. Quem perde a corrida espera o commit do vencedor, ve o status novo
+      // e sai aqui, sem tocar na sequence.
+      const travadas = await tx.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`SELECT "id" FROM "Proposta" WHERE "id" = ${id} AND "status" = 'RASCUNHO' FOR UPDATE`,
+      );
+      if (travadas.length !== 1) {
+        throw new PropostaError("TRANSICAO_INVALIDA", "O status da proposta mudou durante a operacao. Atualize a pagina e tente novamente.", 409);
+      }
       const linhas = await tx.$queryRaw<Array<{ numeroProposta: bigint | number }>>(
         Prisma.sql`UPDATE "Proposta" SET "status" = 'ENVIADA', "numeroProposta" = nextval('"Proposta_numeroProposta_seq"'), "enviadaEm" = ${agora}, "atualizadoEm" = ${agora} WHERE "id" = ${id} AND "status" = 'RASCUNHO' RETURNING "numeroProposta"`,
       );
