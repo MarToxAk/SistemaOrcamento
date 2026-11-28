@@ -3,7 +3,10 @@
  * planos 55-08 e 55-13. Implementa apenas o subconjunto usado pelo PropostasService:
  *  - proposta: create, findUnique, findMany, count, update, updateMany;
  *  - propostaItem: create, update, delete, findMany;
- *  - $transaction (array de promessas).
+ *  - $transaction (array de promessas OU funcao, que recebe o proprio fake como `tx`);
+ *  - $queryRaw: o UPDATE de emissao com `nextval` (Fase 56) e a busca de cliente da listagem;
+ *  - `_sequencia`: contador que emula a sequence Proposta_numeroProposta_seq (so avanca quando o UPDATE
+ *    condicional de fato muda uma linha RASCUNHO, como no Postgres).
  * Valores Decimal ficam como foram recebidos (texto ou numero); o servico sempre normaliza com String(...).
  * `Prisma.DbNull` e guardado como null (coluna Json limpa).
  */
@@ -107,6 +110,8 @@ export function criarPrismaPropostaFake() {
         athosData: null,
         athosHora: null,
         lancandoEm: null,
+        numeroProposta: null,
+        lancandoAthosEm: null,
         enviadaEm: null,
         fechadaEm: null,
         canceladaEm: null,
@@ -226,20 +231,48 @@ export function criarPrismaPropostaFake() {
     findMany: async (): Promise<Reg[]> => [],
   };
 
-  return {
+  // Emula a sequence Proposta_numeroProposta_seq (Fase 56).
+  const sequencia = { valor: 0 };
+
+  const fake = {
     proposta,
     propostaItem,
     propostaConfig,
     pdfTemplate,
     orcamentoItemCorrecao,
     _config: configEstado,
-    $transaction: async (operacoes: Array<Promise<unknown>>) => Promise.all(operacoes),
+    _sequencia: sequencia,
+    /** Array de promessas (comportamento original) ou funcao que recebe o proprio fake como `tx`. */
+    $transaction: async (operacoes: Array<Promise<unknown>> | ((tx: any) => Promise<unknown>)): Promise<any> =>
+      typeof operacoes === "function" ? operacoes(fake) : Promise.all(operacoes),
     /**
-     * Emula SOMENTE a busca de cliente da listagem (`... ILIKE ${padrao}` sobre razaoSocial e nomeFantasia do
-     * clienteSnapshot): `Prisma.sql` expoe os parametros em `values`, e o primeiro e o padrao `%texto%` com
-     * coringas escapados por barra invertida.
+     * Despacha pelo texto do SQL. Com `FOR UPDATE`, emula a trava previa do gerar (devolve o id se a proposta
+     * ainda e RASCUNHO, senao lista vazia). Com `nextval`, emula o UPDATE de emissao do gerar: os valores chegam como
+     * `[data, data, id]`; procura a proposta pelo id com status RASCUNHO e, se nao achar, devolve lista vazia SEM
+     * mexer no contador; se achar, incrementa a sequence, grava ENVIADA, numeroProposta, enviadaEm e atualizadoEm
+     * e devolve `[{ numeroProposta }]` com o numero como BigInt (como o Postgres, para forcar `Number(...)`).
+     * Caso contrario emula SOMENTE a busca de cliente da listagem (`... ILIKE ${padrao}` sobre razaoSocial e
+     * nomeFantasia do clienteSnapshot): `Prisma.sql` expoe os parametros em `values`, e o primeiro e o padrao
+     * `%texto%` com coringas escapados por barra invertida.
      */
-    $queryRaw: async (sql: { values: unknown[] }) => {
+    $queryRaw: async (sql: { strings?: readonly string[]; values: unknown[] }) => {
+      const texto = (sql.strings ?? []).join("");
+      if (texto.includes("FOR UPDATE")) {
+        // SELECT "id" ... WHERE "id" = ${id} AND "status" = 'RASCUNHO' FOR UPDATE: so confere, nao muta.
+        return propostas.filter((p) => p.id === sql.values[0] && p.status === "RASCUNHO").map((p) => ({ id: p.id }));
+      }
+      if (texto.includes("nextval")) {
+        const data = sql.values[0] as Date;
+        const id = sql.values[sql.values.length - 1];
+        const alvo = propostas.find((p) => p.id === id && p.status === "RASCUNHO");
+        if (!alvo) return [];
+        sequencia.valor += 1;
+        alvo.status = "ENVIADA";
+        alvo.numeroProposta = sequencia.valor;
+        alvo.enviadaEm = data;
+        alvo.atualizadoEm = data;
+        return [{ numeroProposta: BigInt(sequencia.valor) }];
+      }
       const padrao = String(sql.values[0] ?? "");
       const termo = padrao.replace(/^%|%$/g, "").replace(/\\(.)/g, "$1").toLowerCase();
       return propostas
@@ -255,6 +288,7 @@ export function criarPrismaPropostaFake() {
     _propostas: propostas,
     _itens: itens,
   };
+  return fake;
 }
 
 export type PrismaPropostaFake = ReturnType<typeof criarPrismaPropostaFake>;

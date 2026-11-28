@@ -24,6 +24,7 @@ import {
   UpdatePropostaDto,
 } from "./dto/propostas.dto";
 import { PropostaError } from "./propostas.errors";
+import { formatarNumeroProposta, numeroExibicaoProposta } from "./propostas-numero.util";
 import { PropostasPdfService } from "./propostas-pdf.service";
 import type { PdfSnapshotProposta, PropostaParaPdf } from "./propostas-pdf.util";
 import {
@@ -45,8 +46,9 @@ import {
 export interface PropostaItemDetalhe {
   id: string;
   sequencia: number;
-  idproduto: number;
-  nomeAthos: string;
+  /** null = item avulso, sem cadastro no Athos (Fase 56). */
+  idproduto: number | null;
+  nomeAthos: string | null;
   nome: string;
   descricaoCurta: string | null;
   unidade: string | null;
@@ -84,6 +86,10 @@ export interface PropostaDetalhe {
   /** "123.45" */
   total: string;
   idorcamentoAthos: number | null;
+  /** Numero proprio da proposta (Fase 56), inteiro da sequence; null em rascunho e em propostas legadas. */
+  numeroProposta: number | null;
+  /** "P-0001"; propostas legadas da Fase 55 mostram o numero do Athos; null em rascunho. */
+  numeroExibicao: string | null;
   senhaBalcao: number | null;
   athosData: string | null;
   athosHora: string | null;
@@ -111,6 +117,8 @@ export interface PropostaResumo {
   total: string;
   quantidadeItens: number;
   idorcamentoAthos: number | null;
+  numeroProposta: number | null;
+  numeroExibicao: string | null;
   senhaBalcao: number | null;
   pdfDisponivel: boolean;
   criadoEm: Date;
@@ -127,8 +135,21 @@ export interface PropostaListagem {
   tamanho: number;
 }
 
-/** Resposta de gerar: proposta ENVIADA, numero do Athos e se o PDF oficial ficou disponivel. */
+/** Resposta de gerar (Fase 56): proposta emitida localmente, com numero proprio e se o PDF oficial ficou disponivel. */
 export interface PropostaGerada {
+  id: string;
+  status: "ENVIADA";
+  /** Inteiro da sequence do Postgres (nunca BigInt). */
+  numeroProposta: number;
+  /** "P-0001" */
+  numeroExibicao: string;
+  pdfDisponivel: boolean;
+  /** Presente quando a emissao ocorreu mas o PDF nao foi gerado (o snapshot segue gravado para regerar). */
+  aviso?: string;
+}
+
+/** Resposta do lancamento no Athos (shape da Fase 55): proposta ENVIADA, numero do Athos e se o PDF oficial ficou disponivel. */
+export interface PropostaLancadaNoAthos {
   id: string;
   status: "ENVIADA";
   idorcamentoAthos: number;
@@ -139,7 +160,7 @@ export interface PropostaGerada {
 }
 
 /** Resposta de recuperarLancamento: finalizada como ENVIADA, ou devolvida a RASCUNHO quando o Athos nao tem o orcamento. */
-export type PropostaRecuperada = PropostaGerada | { id: string; status: "RASCUNHO"; mensagem: string };
+export type PropostaRecuperada = PropostaLancadaNoAthos | { id: string; status: "RASCUNHO"; mensagem: string };
 
 /** Dados bancarios da proposta (D-18) como a tela de configuracao le e grava. */
 export interface ConfigBancariaProposta {
@@ -231,8 +252,8 @@ function itemParaDetalhe(item: PropostaItem): PropostaItemDetalhe {
   return {
     id: item.id,
     sequencia: item.sequencia,
-    idproduto: item.idproduto,
-    nomeAthos: item.nomeAthos,
+    idproduto: item.idproduto ?? null,
+    nomeAthos: item.nomeAthos ?? null,
     nome: item.nome,
     descricaoCurta: item.descricaoCurta ?? null,
     unidade: item.unidade ?? null,
@@ -267,6 +288,8 @@ export function montarDetalhe(p: PropostaComItens): PropostaDetalhe {
     assinante: p.assinanteNome ? { nome: p.assinanteNome, cargo: p.assinanteCargo ?? null, cpf: p.assinanteCpf ?? null } : null,
     total: centavosParaTexto(centavosDe(p.totalValor)),
     idorcamentoAthos: p.idorcamentoAthos ?? null,
+    numeroProposta: p.numeroProposta ?? null,
+    numeroExibicao: numeroExibicaoProposta(p),
     senhaBalcao: p.senhaBalcao ?? null,
     athosData: p.athosData ?? null,
     athosHora: p.athosHora ?? null,
@@ -372,15 +395,11 @@ export class PropostasService {
    */
   async obterPdf(id: string): Promise<{ buffer: Buffer; nomeArquivo: string }> {
     const proposta = await this.carregar(id);
-    const emitida = STATUS_COM_PDF.includes(proposta.status) && proposta.idorcamentoAthos != null;
+    const emitida = STATUS_COM_PDF.includes(proposta.status) && (proposta.numeroProposta != null || proposta.idorcamentoAthos != null);
     if (!emitida) {
-      throw new PropostaError(
-        "PDF_INDISPONIVEL",
-        "O PDF oficial so existe depois de gerar a proposta (lancamento no Athos concluido).",
-        409,
-      );
+      throw new PropostaError("PDF_INDISPONIVEL", "O PDF oficial so existe depois de gerar a proposta.", 409);
     }
-    const nomeArquivo = `Proposta-${proposta.idorcamentoAthos}.pdf`;
+    const nomeArquivo = `Proposta-${numeroExibicaoProposta(proposta)}.pdf`;
 
     if (proposta.pdfObjectName && (await this.propostasPdf.existeOficial(proposta.pdfObjectName))) {
       return { buffer: await this.propostasPdf.baixarOficial(proposta.pdfObjectName), nomeArquivo };
@@ -736,16 +755,19 @@ export class PropostasService {
   }
 
   /**
-   * Gera a proposta: lanca o orcamento no Athos e emite o PDF oficial a partir de um snapshot de emissao.
+   * Gera a proposta: emissao LOCAL (Fase 56, revisa D-07 e D-17 da Fase 55). Atribui o numero proprio P-NNNN
+   * por sequence do Postgres, muda para ENVIADA e emite o PDF oficial. Nunca chama o Athos e nunca exige a flag
+   * PROPOSTA_ESCRITA_ATIVA; o lancamento no Athos e uma acao opcional e separada.
    *
-   * Ordem (T-55-31, T-55-55): validar; flag de escrita ligada; capturar o snapshot do PDF; reservar por
-   * compare-and-set RASCUNHO -> LANCANDO (snapshot gravado na MESMA atualizacao); so entao chamar o Athos.
-   * Tudo que pode falhar por configuracao ou entrada acontece ANTES da reserva ou reverte a reserva, para
-   * nenhuma proposta ficar presa em LANCANDO por motivo previsivel.
+   * Ordem: carregar; validar sem efeito colateral; capturar o snapshot do PDF (falta de configuracao deixa a
+   * proposta em RASCUNHO e a sequence intacta); conferir o total; emitir em UMA transacao: trava a linha
+   * (`SELECT ... WHERE status = 'RASCUNHO' FOR UPDATE`), UPDATE condicional `WHERE status = 'RASCUNHO'` com
+   * `nextval` mais a gravacao do assinante, do snapshot e do total; por fim o PDF, fora da transacao: falha de
+   * PDF nao desfaz a emissao.
    *
-   * Plano 55-17: erro definitivo do Athos reverte para RASCUNHO; erro ambiguo consulta o Athos pelo ref antes de
-   * decidir (achou: sucesso sem novo INSERT; nao achou: RASCUNHO; consulta falhou: segue LANCANDO e orienta a
-   * recuperar); falha local depois do COMMIT nunca esconde o orcamento; falha de PDF nao relanca.
+   * Por que travar ANTES do UPDATE: no READ COMMITTED o Postgres avalia a lista de colunas do UPDATE (inclusive
+   * `nextval`) antes de esperar o lock da linha; sem a trava previa, a chamada que perde a corrida consumiria um
+   * numero e deixaria um buraco na numeracao (confirmado no IT com Postgres real).
    */
   async gerar(id: string, dto: GerarPropostaDto): Promise<PropostaGerada> {
     // 1. Carregar e conferir o status.
@@ -754,19 +776,26 @@ export class PropostasService {
       throw new PropostaError("LANCAMENTO_EM_ANDAMENTO", "Esta proposta esta sendo lancada no Athos neste momento.", 409);
     }
     if (proposta.status !== "RASCUNHO") {
-      throw new PropostaError("TRANSICAO_INVALIDA", "Esta proposta ja foi lancada e nao pode ser gerada novamente.", 409);
+      throw new PropostaError("TRANSICAO_INVALIDA", "Esta proposta ja foi gerada e nao pode ser gerada novamente.", 409);
     }
 
-    // 2. Validacoes de negocio (sem efeito colateral).
-    if (proposta.idclienteAthos === null || proposta.idclienteAthos === undefined) {
-      throw new PropostaError(
-        "CLIENTE_OBRIGATORIO",
-        "Associe um cliente do Athos a proposta antes de gerar. Se o cliente ainda nao existe, cadastre-o primeiro no Athos.",
-        422,
-      );
+    // 2. Validacoes de negocio (sem efeito colateral), nesta ordem.
+    const override = proposta.clienteOverride as Record<string, unknown> | null;
+    const razaoDigitada = typeof override?.razaoSocial === "string" ? override.razaoSocial.trim() : "";
+    if ((proposta.idclienteAthos === null || proposta.idclienteAthos === undefined) && razaoDigitada === "") {
+      throw new PropostaError("CLIENTE_OBRIGATORIO", "Informe o cliente da proposta, do Athos ou digitado, antes de gerar.", 422);
     }
     if (proposta.itens.length === 0) {
       throw new PropostaError("SEM_ITENS", "Adicione pelo menos um item antes de gerar a proposta.", 422);
+    }
+    const ordenados = [...proposta.itens].sort((a, b) => a.sequencia - b.sequencia);
+    const semPreco = ordenados.filter((i) => centavosDe(i.precoUnitario) <= 0n).map((i) => i.sequencia);
+    if (semPreco.length > 0) {
+      throw new PropostaError(
+        "PRECO_SEM_VALOR",
+        `Informe o preco dos itens antes de gerar a proposta. Linhas sem preco: ${semPreco.join(", ")}.`,
+        422,
+      );
     }
     const assinanteNome = textoOpcional(dto.assinanteNome);
     if (!assinanteNome) {
@@ -775,75 +804,76 @@ export class PropostasService {
     const assinanteCargo = textoOpcional(dto.assinanteCargo) ?? null;
     const assinanteCpf = textoOpcional(dto.assinanteCpf) ?? null;
 
-    // 3. Flag de escrita e snapshot do PDF, ambos ANTES de reservar: flag desligada ou PDF sem configuracao
-    //    deixam o status em RASCUNHO e o Athos intocado (D-09, D-18, D-30).
-    this.athosOrcamento.exigirEscritaPropostaAtiva();
+    // 3. Snapshot do PDF ANTES da emissao: PDF sem configuracao deixa RASCUNHO e a sequence intacta (D-09, D-18).
     const snapshot: PdfSnapshotProposta = await this.propostasPdf.capturarSnapshot();
 
-    // 4. Compare-and-set: o snapshot e gravado na mesma atualizacao atomica da reserva. NADA do Athos antes.
-    const reserva = await this.prisma.proposta.updateMany({
-      where: { id, status: "RASCUNHO" },
-      data: {
-        status: "LANCANDO",
-        lancandoEm: new Date(),
-        assinanteNome,
-        assinanteCargo,
-        assinanteCpf,
-        pdfSnapshot: snapshot as unknown as Prisma.InputJsonValue,
-      },
-    });
-    if (reserva.count !== 1) {
-      throw new PropostaError("LANCAMENTO_EM_ANDAMENTO", "Esta proposta esta sendo lancada no Athos neste momento.", 409);
-    }
-
-    // 5. Entrada do Athos: SOMENTE idproduto, quantidade, preco final e custo do snapshot (D-04, D-09).
-    //    Qualquer falha aqui acontece antes da chamada e reverte a reserva.
-    let entrada: {
-      idcliente: number;
-      ref: string;
-      itens: Array<{ idproduto: number; quantidade: string; precoUnitario: string; custoUnitario: string }>;
-    };
-    let totalFinal: string;
-    try {
-      const ordenados = [...proposta.itens].sort((a, b) => a.sequencia - b.sequencia);
-      entrada = {
-        idcliente: proposta.idclienteAthos,
-        ref: refDoOrcamento(id),
-        itens: ordenados.map((i) => ({
-          idproduto: i.idproduto,
-          quantidade: milliParaTexto(milliDe(i.quantidade)),
-          precoUnitario: centavosParaTexto(centavosDe(i.precoUnitario)),
-          custoUnitario: milliParaTexto(milliDe(i.custoUnitario)),
-        })),
-      };
-      const recalculado = this.totalCentavos(ordenados);
-      if (recalculado !== centavosDe(proposta.totalValor)) {
-        throw new Error(
-          `Total gravado (${centavosParaTexto(centavosDe(proposta.totalValor))}) difere da soma dos itens (${centavosParaTexto(recalculado)}).`,
-        );
-      }
-      totalFinal = centavosParaTexto(recalculado);
-    } catch (err) {
-      await this.reverterReserva(id);
-      if (err instanceof PropostaError) throw err;
-      this.logger.error(`Proposta ${id}: preparacao do lancamento falhou antes do Athos: ${err instanceof Error ? err.message : String(err)}`);
+    // 4. O total gravado precisa ser a soma dos itens; divergencia nao grava nada.
+    const recalculado = this.totalCentavos(ordenados);
+    if (recalculado !== centavosDe(proposta.totalValor)) {
+      this.logger.error(
+        `Proposta ${id}: total gravado (${centavosParaTexto(centavosDe(proposta.totalValor))}) difere da soma dos itens (${centavosParaTexto(recalculado)}).`,
+      );
       throw new PropostaError(
         "VALOR_INVALIDO",
-        "O total da proposta nao confere com a soma dos itens. Nada foi lancado no Athos; revise os itens e tente novamente.",
+        "O total da proposta nao confere com a soma dos itens. Revise os itens e tente novamente.",
         422,
       );
     }
+    const totalFinal = centavosParaTexto(recalculado);
 
-    // 6. Athos. Erro definitivo reverte; erro ambiguo consulta o Athos pelo marcador ref (Pitfall 10).
-    let lancado: OrcamentoLancado;
+    // 5. Emissao atomica: o numero so e consumido por quem muda RASCUNHO para ENVIADA.
+    const numeroProposta = await this.prisma.$transaction(async (tx) => {
+      const agora = new Date();
+      // Trava a linha so se ainda for RASCUNHO. Quem perde a corrida espera o commit do vencedor, ve o status novo
+      // e sai aqui, sem tocar na sequence.
+      const travadas = await tx.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`SELECT "id" FROM "Proposta" WHERE "id" = ${id} AND "status" = 'RASCUNHO' FOR UPDATE`,
+      );
+      if (travadas.length !== 1) {
+        throw new PropostaError("TRANSICAO_INVALIDA", "O status da proposta mudou durante a operacao. Atualize a pagina e tente novamente.", 409);
+      }
+      const linhas = await tx.$queryRaw<Array<{ numeroProposta: bigint | number }>>(
+        Prisma.sql`UPDATE "Proposta" SET "status" = 'ENVIADA', "numeroProposta" = nextval('"Proposta_numeroProposta_seq"'), "enviadaEm" = ${agora}, "atualizadoEm" = ${agora} WHERE "id" = ${id} AND "status" = 'RASCUNHO' RETURNING "numeroProposta"`,
+      );
+      if (linhas.length !== 1) {
+        throw new PropostaError("TRANSICAO_INVALIDA", "O status da proposta mudou durante a operacao. Atualize a pagina e tente novamente.", 409);
+      }
+      await tx.proposta.update({
+        where: { id },
+        data: {
+          assinanteNome,
+          assinanteCargo,
+          assinanteCpf,
+          pdfSnapshot: snapshot as unknown as Prisma.InputJsonValue,
+          totalValor: totalFinal,
+        },
+      });
+      // O Postgres devolve bigint para a sequence; JSON nao serializa BigInt.
+      return Number(linhas[0].numeroProposta);
+    });
+
+    // 6. PDF oficial fora da transacao: falha registrada, emissao preservada.
+    const numeroExibicao = formatarNumeroProposta(numeroProposta);
+    let pdfDisponivel = false;
+    let aviso: string | undefined;
     try {
-      lancado = await this.athosOrcamento.criarOrcamentoProposta(entrada);
+      const paraPdf = await this.obterParaPdf(id);
+      const { objectName } = await this.propostasPdf.gerarOficial(paraPdf, snapshot);
+      await this.prisma.proposta.update({ where: { id }, data: { pdfObjectName: objectName, pdfGeradoEm: new Date() } });
+      pdfDisponivel = true;
     } catch (err) {
-      lancado = await this.resolverErroDoAthos(id, entrada.ref, err);
+      this.logger.error(`Proposta ${id} (${numeroExibicao}): emitida, mas o PDF oficial falhou: ${err instanceof Error ? err.message : String(err)}`);
+      aviso = `A proposta foi gerada com o numero ${numeroExibicao}, mas o PDF oficial nao pode ser gerado agora. O PDF pode ser baixado novamente mais tarde.`;
     }
 
-    // 7. Finalizacao compartilhada com recuperarLancamento: ENVIADA e PDF oficial a partir do MESMO snapshot.
-    return this.finalizarLancamento(id, entrada.ref, lancado, snapshot, totalFinal);
+    return {
+      id,
+      status: "ENVIADA",
+      numeroProposta,
+      numeroExibicao,
+      pdfDisponivel,
+      ...(aviso ? { aviso } : {}),
+    };
   }
 
   /**
@@ -891,7 +921,7 @@ export class PropostasService {
     lancado: OrcamentoLancado,
     snapshot: PdfSnapshotProposta | null,
     totalFinal?: string,
-  ): Promise<PropostaGerada> {
+  ): Promise<PropostaLancadaNoAthos> {
     const dados: Prisma.PropostaUncheckedUpdateManyInput = {
       status: "ENVIADA",
       idorcamentoAthos: lancado.idorcamento,
@@ -1138,6 +1168,8 @@ export class PropostasService {
           total: centavosParaTexto(centavosDe(p.totalValor)),
           quantidadeItens: p._count.itens,
           idorcamentoAthos: p.idorcamentoAthos ?? null,
+          numeroProposta: p.numeroProposta ?? null,
+          numeroExibicao: numeroExibicaoProposta(p),
           senhaBalcao: p.senhaBalcao ?? null,
           pdfDisponivel: !!p.pdfObjectName,
           criadoEm: p.criadoEm,
