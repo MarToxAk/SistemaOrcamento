@@ -21,6 +21,7 @@ export type CalcPropostaCodigo =
   | "PRECO_INVALIDO"
   | "PERCENTUAL_INVALIDO"
   | "QUANTIDADE_INVALIDA"
+  | "CUSTO_INDISPONIVEL"
   | "VALOR_FORA_DO_LIMITE"
   | "LIMITE_ITENS";
 
@@ -36,12 +37,17 @@ export class CalcPropostaError extends Error {
   }
 }
 
-/** "valor" e o percentual (tipo PERCENTUAL) ou o NOVO preco unitario final em R$ (tipo VALOR, D-02a). */
-export type AjustePreco = { tipo: "PERCENTUAL" | "VALOR"; valor: number | string };
+/**
+ * "valor" e o percentual sobre o preco-base (PERCENTUAL), o NOVO preco unitario final em R$ (VALOR, D-02a)
+ * ou a margem % sobre o CUSTO (MARGEM, D-31).
+ */
+export type AjustePreco = { tipo: "PERCENTUAL" | "VALOR" | "MARGEM"; valor: number | string };
 
 /** Percentual aceito: maior que -100% e menor ou igual a 1000% (em milesimos de percentual). */
 const PCT_MIN_EXCLUSIVO_MILLI = -100000n;
 const PCT_MAX_MILLI = 1000000n;
+/** Margem sobre o custo aceita: maior que -100% e ate 100000% (markup sobre custo baixo passa de 1000%). */
+const MARGEM_MAX_MILLI = 100_000_000n;
 const LIMITE_NUMERO_JS = 1e6;
 
 /**
@@ -73,10 +79,10 @@ function percentualInvalido(detalhe: string): CalcPropostaError {
 }
 
 /**
- * Converte percentual (numero ou texto com ponto, ate 3 casas) em milesimos de percentual.
- * Intervalo permitido: maior que -100 e menor ou igual a 1000.
+ * Converte percentual (numero ou texto com ponto, ate 3 casas) em milesimos de percentual, com piso
+ * exclusivo de -100% e o teto dado (em milesimos de percentual).
  */
-export function parsePercentualMilli(v: number | string): bigint {
+function parsePercentualComTeto(v: number | string, tetoMilli: bigint): bigint {
   let texto: string;
   if (typeof v === "number") {
     if (!Number.isFinite(v) || v > LIMITE_NUMERO_JS || v < -LIMITE_NUMERO_JS) {
@@ -103,10 +109,20 @@ export function parsePercentualMilli(v: number | string): bigint {
   const modulo = BigInt(inteiroTxt) * 1000n + BigInt(fracTxt.slice(0, 3).padEnd(3, "0"));
   const milli = sinal ? -modulo : modulo;
 
-  if (milli <= PCT_MIN_EXCLUSIVO_MILLI || milli > PCT_MAX_MILLI) {
-    throw percentualInvalido(`"${texto}" fora do intervalo permitido (maior que -100 e ate 1000)`);
+  if (milli <= PCT_MIN_EXCLUSIVO_MILLI || milli > tetoMilli) {
+    throw percentualInvalido(`"${texto}" fora do intervalo permitido (maior que -100 e ate ${tetoMilli / 1000n})`);
   }
   return milli;
+}
+
+/** Percentual do ajuste PERCENTUAL: maior que -100 e menor ou igual a 1000. */
+export function parsePercentualMilli(v: number | string): bigint {
+  return parsePercentualComTeto(v, PCT_MAX_MILLI);
+}
+
+/** Margem % sobre o custo do ajuste MARGEM (D-31): maior que -100 e menor ou igual a 100000. */
+export function parseMargemMilli(v: number | string): bigint {
+  return parsePercentualComTeto(v, MARGEM_MAX_MILLI);
 }
 
 /** Preco unitario digitado (R$, ate 2 casas) em centavos; deve ser maior que zero. */
@@ -129,12 +145,18 @@ export function parsePrecoDigitadoCentavos(v: number | string): bigint {
 /**
  * Resolve o preco unitario final da proposta em centavos.
  *  - sem ajuste: preco-base com ceil no centavo (D-23);
- *  - PERCENTUAL: ajuste com ceil exato (D-02);
- *  - VALOR: o valor digitado SUBSTITUI o preco-base (novo preco unitario final, nao acrescimo, D-02a).
+ *  - PERCENTUAL: ajuste com ceil exato sobre o preco-base (D-02);
+ *  - VALOR: o valor digitado SUBSTITUI o preco-base (novo preco unitario final, nao acrescimo, D-02a);
+ *  - MARGEM: mesmo ceil unico em BigInt, mas a base e o CUSTO (custo x (1 + margem/100), D-31); sem custo
+ *    (ausente ou menor ou igual a zero) lanca CUSTO_INDISPONIVEL.
  * Resultado menor ou igual a zero e recusado.
  */
-export function resolverPrecoUnitarioCentavos(entrada: { precoBaseMilli: bigint; ajuste?: AjustePreco | null }): bigint {
-  const { precoBaseMilli, ajuste } = entrada;
+export function resolverPrecoUnitarioCentavos(entrada: {
+  precoBaseMilli: bigint;
+  custoMilli?: bigint;
+  ajuste?: AjustePreco | null;
+}): bigint {
+  const { precoBaseMilli, custoMilli, ajuste } = entrada;
   let centavos: bigint;
 
   if (!ajuste) {
@@ -143,6 +165,14 @@ export function resolverPrecoUnitarioCentavos(entrada: { precoBaseMilli: bigint;
     centavos = ajustarPrecoCentavos(precoBaseMilli, parsePercentualMilli(ajuste.valor));
   } else if (ajuste.tipo === "VALOR") {
     centavos = parsePrecoDigitadoCentavos(ajuste.valor);
+  } else if (ajuste.tipo === "MARGEM") {
+    if (custoMilli === undefined || custoMilli <= 0n) {
+      throw new CalcPropostaError(
+        "CUSTO_INDISPONIVEL",
+        "Este produto nao tem custo cadastrado no Athos (Custo unit. zerado): a margem nao pode ser aplicada. Escolha outro tipo de ajuste.",
+      );
+    }
+    centavos = ajustarPrecoCentavos(custoMilli, parseMargemMilli(ajuste.valor));
   } else {
     throw new CalcPropostaError("PRECO_INVALIDO", `Tipo de ajuste desconhecido: "${String((ajuste as AjustePreco).tipo)}".`);
   }
@@ -221,23 +251,28 @@ export function calcularLinhasProposta(linhas: LinhaPropostaEntrada[]): TotaisPr
 }
 
 /**
- * Margem liquida (preco - custo) / preco em milesimos de percentual (D-27), half-up afastando de zero
- * (tambem para margem negativa). `abaixoDoCusto` so quando preco < custo; igual nao destaca (D-13).
- * O preco e sempre positivo, entao nao ha divisao por zero.
+ * Margem como markup sobre o custo, (preco - custo) / custo, em milesimos de percentual (D-27 revisado;
+ * mesmo conceito de margemvenda do Athos), half-up afastando de zero (tambem para margem negativa).
+ * Sem custo (menor ou igual a zero) nao ha margem: `margemMilli` null e sem destaque. `abaixoDoCusto` so
+ * quando preco < custo; igual nao destaca (D-13).
  */
 export function calcularMargem(entrada: { precoCentavos: bigint; custoMilli: bigint }): {
-  margemMilli: bigint;
+  margemMilli: bigint | null;
   abaixoDoCusto: boolean;
 } {
   const precoMilli = entrada.precoCentavos * 10n;
   if (precoMilli <= 0n) {
     throw new CalcPropostaError("PRECO_INVALIDO", "Preco deve ser maior que zero para calcular a margem.");
   }
-  const numerador = (precoMilli - entrada.custoMilli) * 100000n;
+  const custoMilli = entrada.custoMilli;
+  if (custoMilli <= 0n) {
+    return { margemMilli: null, abaixoDoCusto: false };
+  }
+  const numerador = (precoMilli - custoMilli) * 100000n;
   const negativo = numerador < 0n;
   const modulo = negativo ? -numerador : numerador;
-  const arredondado = (modulo * 2n + precoMilli) / (precoMilli * 2n);
-  return { margemMilli: negativo ? -arredondado : arredondado, abaixoDoCusto: precoMilli < entrada.custoMilli };
+  const arredondado = (modulo * 2n + custoMilli) / (custoMilli * 2n);
+  return { margemMilli: negativo ? -arredondado : arredondado, abaixoDoCusto: precoMilli < custoMilli };
 }
 
 /**
@@ -249,8 +284,12 @@ export function calcularItemProposta(entrada: {
   ajuste?: AjustePreco | null;
   qMilli: bigint;
   custoMilli: bigint;
-}): { precoCentavos: bigint; totalC: bigint; margemMilli: bigint; abaixoDoCusto: boolean } {
-  const precoCentavos = resolverPrecoUnitarioCentavos({ precoBaseMilli: entrada.precoBaseMilli, ajuste: entrada.ajuste });
+}): { precoCentavos: bigint; totalC: bigint; margemMilli: bigint | null; abaixoDoCusto: boolean } {
+  const precoCentavos = resolverPrecoUnitarioCentavos({
+    precoBaseMilli: entrada.precoBaseMilli,
+    custoMilli: entrada.custoMilli,
+    ajuste: entrada.ajuste,
+  });
   const { linhas } = calcularLinhasProposta([{ qMilli: entrada.qMilli, precoCentavos }]);
   const { margemMilli, abaixoDoCusto } = calcularMargem({ precoCentavos, custoMilli: entrada.custoMilli });
   return { precoCentavos, totalC: linhas[0].totalC, margemMilli, abaixoDoCusto };

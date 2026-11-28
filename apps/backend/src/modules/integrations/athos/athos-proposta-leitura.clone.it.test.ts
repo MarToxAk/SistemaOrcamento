@@ -1,7 +1,8 @@
 /**
  * Teste de integracao de LEITURA contra o CLONE do Athos (container athos-teste).
  *
- * Fase 55 / plano 55-03. Somente executa com ATHOS_IT_CLONE=1; sem isso (CI) a suite fica
+ * Fase 55 / plano 55-03 (custo direto de produto.valorcustounitario desde 2026-11-28, D-12 revisado).
+ * Somente executa com ATHOS_IT_CLONE=1; sem isso (CI) a suite fica
  * em describe.skip. Trava dupla: so aceita 127.0.0.1:5440, banco "athos". A senha do clone
  * NUNCA fica neste arquivo: vem de ATHOS_PG_PASS na linha de comando. Somente leitura: nada e gravado.
  *
@@ -15,12 +16,6 @@ import { Client } from "pg";
 import { AthosOrcamentoService } from "./athos-orcamento.service";
 
 const rodar = process.env.ATHOS_IT_CLONE === "1" ? describe : describe.skip;
-
-/** Formula da Fase 44 (SQL_LER_PRODUTOS): sem COALESCE por termo, zera o custo quando qualquer imposto e NULL. */
-const SQL_CUSTO_FASE_44 = `SELECT round(COALESCE(CASE WHEN p.quantidadecaixa > 0
-         THEN (p.valorcustocaixa / p.quantidadecaixa) + ((p.valorcustocaixa / p.quantidadecaixa) * (p.imposto + p.ipi + p.frete + p.outroimposto) / 100)
-         ELSE p.valorcustocaixa + (p.valorcustocaixa * (p.imposto + p.ipi + p.frete + p.outroimposto) / 100) END, 0), 3) AS custo
-  FROM produto p WHERE p.idproduto = $1`;
 
 rodar("IT clone athos-teste: leitura de produto para a proposta", () => {
   let pg: Client;
@@ -48,15 +43,14 @@ rodar("IT clone athos-teste: leitura de produto para a proposta", () => {
     });
     await pg.connect();
 
-    // Produto escolhido dinamicamente (nunca id fixo): imposto NULL com custo de caixa positivo.
+    // Produto escolhido dinamicamente (nunca id fixo): ativo, vendavel, com custo e preco positivos.
     const r = await pg.query<{ idproduto: number }>(
       `SELECT idproduto FROM produto
         WHERE statusproduto = true AND COALESCE(vendeproduto, true)
-          AND imposto IS NULL AND valorcustocaixa > 0 AND quantidadecaixa > 0
-          AND precovendaproduto(idproduto) > 0
+          AND valorcustounitario > 0 AND precovendaproduto(idproduto) > 0
         ORDER BY idproduto LIMIT 1`,
     );
-    if (r.rows.length === 0) throw new Error("Clone sem produto de imposto NULL com custo para o IT");
+    if (r.rows.length === 0) throw new Error("Clone sem produto ativo com valorcustounitario e preco positivos para o IT");
     idproduto = r.rows[0].idproduto;
 
     service = new AthosOrcamentoService();
@@ -67,28 +61,36 @@ rodar("IT clone athos-teste: leitura de produto para a proposta", () => {
     if (pg) await pg.end();
   });
 
-  it("custoUnitario de produto com imposto NULL e maior que zero e bate com o calculo independente (D-24)", async () => {
+  it("custoUnitario devolvido e o campo valorcustounitario lido direto do produto (D-12 revisado)", async () => {
     const produto = await service.obterProdutoProposta(idproduto);
     expect(produto).not.toBeNull();
-    const custo = Number(produto!.custoUnitario);
-    expect(custo).toBeGreaterThan(0);
+    expect(produto!.custoUnitario).not.toBeNull();
 
     const raw = await pg.query<Record<string, string | null>>(
-      `SELECT valorcustocaixa::text AS caixa, quantidadecaixa::text AS qtd, imposto::text AS imposto, ipi::text AS ipi,
-              frete::text AS frete, outroimposto::text AS outro, precovendaproduto(idproduto)::text AS preco
-         FROM produto WHERE idproduto = $1`,
+      `SELECT valorcustounitario::text AS custo, precovendaproduto(idproduto)::text AS preco FROM produto WHERE idproduto = $1`,
       [idproduto],
     );
     const l = raw.rows[0];
-    const soma = Number(l.imposto ?? 0) + Number(l.ipi ?? 0) + Number(l.frete ?? 0) + Number(l.outro ?? 0);
-    const esperado = (Number(l.caixa) / Number(l.qtd)) * (1 + soma / 100);
-    expect(Math.abs(custo - esperado)).toBeLessThan(0.002);
+    expect(Number(produto!.custoUnitario)).toBeCloseTo(Number(l.custo), 3);
+    expect(Number(produto!.custoUnitario)).toBeGreaterThan(0);
     expect(produto!.preco).not.toBeNull();
     expect(Number(produto!.preco)).toBeCloseTo(Number(l.preco), 3);
+  });
 
-    // A formula da Fase 44 zera o custo para o mesmo produto: prova do defeito corrigido.
-    const antigo = await pg.query<{ custo: string }>(SQL_CUSTO_FASE_44, [idproduto]);
-    expect(Number(antigo.rows[0].custo)).toBe(0);
+  it("produto com valorcustounitario zero devolve custoUnitario null (sem custo)", async () => {
+    const r = await pg.query<{ idproduto: number }>(
+      `SELECT idproduto FROM produto
+        WHERE statusproduto = true AND COALESCE(vendeproduto, true)
+          AND COALESCE(valorcustounitario, 0) = 0 AND precovendaproduto(idproduto) > 0
+        ORDER BY idproduto LIMIT 1`,
+    );
+    if (r.rows.length === 0) {
+      console.warn("Clone sem produto vendavel com valorcustounitario zero: caso do custo zerado nao exercitado.");
+      return;
+    }
+    const produto = await service.obterProdutoProposta(r.rows[0].idproduto);
+    expect(produto).not.toBeNull();
+    expect(produto!.custoUnitario).toBeNull();
   });
 
   it("buscarProdutosProposta com o id do produto o devolve na primeira posicao", async () => {

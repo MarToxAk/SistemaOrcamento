@@ -32,6 +32,7 @@ import {
   calcularItemProposta,
   calcularLinhasProposta,
   calcularMargem,
+  parseMargemMilli,
   parsePercentualMilli,
   parsePrecoDigitadoCentavos,
   AjustePreco,
@@ -54,15 +55,15 @@ export interface PropostaItemDetalhe {
   quantidade: string;
   /** "3.456" (snapshot do precovendaproduto) */
   precoBase: string;
-  ajuste: { tipo: "PERCENTUAL" | "VALOR"; valor: string } | null;
+  ajuste: { tipo: AjustePreco["tipo"]; valor: string } | null;
   /** "3.85" */
   precoUnitario: string;
   /** "7.70" */
   totalLinha: string;
-  /** "1.283" */
-  custoUnitario: string;
-  /** "66.675" (percentual com 3 casas, pode ser negativo) */
-  margemPercentual: string;
+  /** "1.283"; null = produto sem custo no Athos (campo NULL ou zerado; o snapshot guarda 0). */
+  custoUnitario: string | null;
+  /** "200.078" (markup sobre o custo, percentual com 3 casas, pode ser negativo); null = sem custo. */
+  margemPercentual: string | null;
   abaixoDoCusto: boolean;
 }
 
@@ -213,13 +214,13 @@ function centavosDe(v: unknown): bigint {
 }
 
 /** Ajuste guardado no item (tipo e valor em texto canonico) ou null quando nao ha ajuste. */
-function ajusteArmazenado(item: PropostaItem): { tipo: "PERCENTUAL" | "VALOR"; valor: string } | null {
-  if (item.ajusteTipo !== "PERCENTUAL" && item.ajusteTipo !== "VALOR") return null;
+function ajusteArmazenado(item: PropostaItem): { tipo: AjustePreco["tipo"]; valor: string } | null {
+  if (item.ajusteTipo !== "PERCENTUAL" && item.ajusteTipo !== "VALOR" && item.ajusteTipo !== "MARGEM") return null;
   if (item.ajusteValor === null || item.ajusteValor === undefined) return null;
-  const valor =
-    item.ajusteTipo === "PERCENTUAL"
-      ? milliParaTexto(parsePercentualMilli(dec(item.ajusteValor)))
-      : centavosParaTexto(centavosDe(item.ajusteValor));
+  let valor: string;
+  if (item.ajusteTipo === "PERCENTUAL") valor = milliParaTexto(parsePercentualMilli(dec(item.ajusteValor)));
+  else if (item.ajusteTipo === "MARGEM") valor = milliParaTexto(parseMargemMilli(dec(item.ajusteValor)));
+  else valor = centavosParaTexto(centavosDe(item.ajusteValor));
   return { tipo: item.ajusteTipo, valor };
 }
 
@@ -241,8 +242,8 @@ function itemParaDetalhe(item: PropostaItem): PropostaItemDetalhe {
     ajuste: ajusteArmazenado(item),
     precoUnitario: centavosParaTexto(precoCentavos),
     totalLinha: centavosParaTexto(centavosDe(item.totalLinha)),
-    custoUnitario: milliParaTexto(custoMilli),
-    margemPercentual: milliParaTexto(margemMilli),
+    custoUnitario: custoMilli > 0n ? milliParaTexto(custoMilli) : null,
+    margemPercentual: margemMilli === null ? null : milliParaTexto(margemMilli),
     abaixoDoCusto,
   };
 }
@@ -576,9 +577,10 @@ export class PropostasService {
 
   /**
    * Converte o ajuste do DTO na entrada do calculo e nos valores a gravar. NENHUM limpa o ajuste.
-   * PERCENTUAL: porcentagem sobre o preco base; VALOR: novo preco unitario final em reais (D-02a).
+   * PERCENTUAL: porcentagem sobre o preco base; VALOR: novo preco unitario final em reais (D-02a);
+   * MARGEM: margem % sobre o custo do snapshot (D-31).
    */
-  private resolverAjuste(entrada: { tipo: "PERCENTUAL" | "VALOR" | "NENHUM"; valor?: number | null }): {
+  private resolverAjuste(entrada: { tipo: AjustePreco["tipo"] | "NENHUM"; valor?: number | null }): {
     ajuste: AjustePreco | null;
     tipo: string | null;
     valor: string | null;
@@ -588,10 +590,10 @@ export class PropostasService {
       throw new PropostaError("VALOR_INVALIDO", "Informe o valor do ajuste.", 422);
     }
     try {
-      const valor =
-        entrada.tipo === "PERCENTUAL"
-          ? milliParaTexto(parsePercentualMilli(entrada.valor))
-          : centavosParaTexto(parsePrecoDigitadoCentavos(entrada.valor));
+      let valor: string;
+      if (entrada.tipo === "PERCENTUAL") valor = milliParaTexto(parsePercentualMilli(entrada.valor));
+      else if (entrada.tipo === "MARGEM") valor = milliParaTexto(parseMargemMilli(entrada.valor));
+      else valor = centavosParaTexto(parsePrecoDigitadoCentavos(entrada.valor));
       return { ajuste: { tipo: entrada.tipo, valor }, tipo: entrada.tipo, valor };
     } catch (err) {
       return converterErroCalculo(err);
