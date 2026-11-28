@@ -155,6 +155,25 @@ describe("PropostasController (HTTP, tracer 55-06)", () => {
     expect(lido.json.itens).toHaveLength(0);
   });
 
+  it("item avulso (so nome, quantidade e unidade): 201 com avulso, semPreco e idproduto nulo; total 0.00; preco final segue recusado", async () => {
+    const criado = await chamar("POST", "/propostas", {});
+    const id = criado.json.id as string;
+    const r = await chamar("POST", `/propostas/${id}/itens`, { nome: "Tatame 1m x 1m 20cm", quantidade: 48, unidade: "un" });
+    expect(r.status).toBe(201);
+    expect(r.json.total).toBe("0.00");
+    expect(r.json.itens[0]).toMatchObject({ avulso: true, semPreco: true, idproduto: null, nomeAthos: null, unidade: "UN", nome: "Tatame 1m x 1m 20cm" });
+    expect(obterProdutoProposta).not.toHaveBeenCalled();
+
+    const sem = await chamar("POST", `/propostas/${id}/itens`, { quantidade: 1 });
+    expect(sem.status).toBe(422);
+    expect(sem.json.codigo).toBe("NOME_OBRIGATORIO");
+
+    const preco = await chamar("POST", `/propostas/${id}/itens`, { nome: "X", quantidade: 1, precoUnitario: 5 });
+    expect(preco.status).toBe(400);
+    const lido = await chamar("GET", `/propostas/${id}`);
+    expect(lido.json.itens).toHaveLength(1);
+  });
+
   it("produto inexistente -> 422 PRODUTO_INEXISTENTE", async () => {
     obterProdutoProposta.mockResolvedValue(null);
     const criado = await chamar("POST", "/propostas", {});
@@ -194,7 +213,7 @@ describe("PropostasController (HTTP, tracer 55-06)", () => {
     }
   });
 
-  it("edita item (ajuste VALOR, nome), aplica percentual, remove item e edita cabecalho por HTTP", async () => {
+  it("edita item (ajuste VALOR, nome), aplica margem em todos, remove item e edita cabecalho por HTTP", async () => {
     buscarClienteParaProposta.mockReset().mockResolvedValue({ idcliente: 5, razaoSocial: "MUNICIPIO DE ILHABELA", endereco: null });
     const criado = await chamar("POST", "/propostas", { numeroProcesso: "Pregao 1/2026", validadeDias: 5 });
     expect(criado.json).toMatchObject({ numeroProcesso: "Pregao 1/2026", validadeDias: 5 });
@@ -208,11 +227,20 @@ describe("PropostasController (HTTP, tracer 55-06)", () => {
 
     // Preco final nunca vem do navegador.
     expect((await chamar("PATCH", `/propostas/${id}/itens/${itemId}`, { precoUnitario: 1 })).status).toBe(400);
+    expect((await chamar("PATCH", `/propostas/${id}/itens/${itemId}`, { ajuste: { tipo: "PERCENTUAL", valor: 10 } })).status).toBe(400);
     expect((await chamar("PATCH", `/propostas/${id}/itens/${itemId}`, { ajuste: { tipo: "PERCENTUAL", valor: 10.5555 } })).status).toBe(400);
+    const intacto = await chamar("GET", `/propostas/${id}`);
+    expect(intacto.json.itens[0]).toMatchObject({ precoUnitario: "2.90", ajuste: { tipo: "VALOR", valor: "2.90" } });
 
-    const percentual = await chamar("POST", `/propostas/${id}/aplicar-percentual`, { percentual: 10 });
-    expect(percentual.status).toBe(201);
-    expect(percentual.json.itens[0].precoUnitario).toBe("3.81");
+    // Custo 1.000 do produto: margem 350 resulta em 4,50; a rota antiga nao existe mais.
+    const margem = await chamar("POST", `/propostas/${id}/aplicar-margem`, { margem: 350 });
+    expect(margem.status).toBe(201);
+    expect(margem.json.itens[0]).toMatchObject({ precoUnitario: "4.50", ajuste: { tipo: "MARGEM", valor: "350.000" } });
+    expect(margem.json.pulados).toEqual([]);
+    expect((await chamar("POST", `/propostas/${id}/aplicar-percentual`, { percentual: 10 })).status).toBe(404);
+    expect((await chamar("POST", `/propostas/${id}/aplicar-margem`, { margem: 1.2345 })).status).toBe(400);
+    expect((await chamar("POST", `/propostas/${id}/aplicar-margem`, { margem: "abc" })).status).toBe(400);
+    expect((await chamar("POST", `/propostas/${id}/aplicar-margem`, { margem: -100 })).status).toBe(400);
 
     const cab = await chamar("PATCH", `/propostas/${id}`, { idclienteAthos: 5, observacao: "Entregar no almoxarifado" });
     expect(cab.status).toBe(200);
@@ -289,6 +317,21 @@ describe("PropostasController (HTTP, tracer 55-06)", () => {
 
     const lido = await chamar("GET", `/propostas/${id}`);
     expect(lido.json.itens[0].ajuste).toBeNull();
+  });
+
+  it("PATCH com custoUnitario valido responde 200 com o custo novo; negativo ou com 4 casas responde 400", async () => {
+    const criado = await chamar("POST", "/propostas", {});
+    const id = criado.json.id as string;
+    const add = await chamar("POST", `/propostas/${id}/itens`, { idproduto: 60, quantidade: 1 });
+    const itemId = add.json.itens[0].id as string;
+
+    const ok = await chamar("PATCH", `/propostas/${id}/itens/${itemId}`, { custoUnitario: 15.6, unidade: "cx" });
+    expect(ok.status).toBe(200);
+    expect(ok.json.itens[0]).toMatchObject({ custoUnitario: "15.600", unidade: "CX" });
+    expect((await chamar("PATCH", `/propostas/${id}/itens/${itemId}`, { custoUnitario: -1 })).status).toBe(400);
+    expect((await chamar("PATCH", `/propostas/${id}/itens/${itemId}`, { custoUnitario: 1.2345 })).status).toBe(400);
+    const lido = await chamar("GET", `/propostas/${id}`);
+    expect(lido.json.itens[0].custoUnitario).toBe("15.600");
   });
 
   it("ajuste com tipo desconhecido ou margem -100 e recusado pelo ValidationPipe (400)", async () => {

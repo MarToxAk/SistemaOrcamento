@@ -28,7 +28,7 @@ import { AdminOnly } from "../security/admin.decorator";
 import { THROTTLE_SENSITIVE } from "../security/throttle.config";
 import {
   AddItemPropostaDto,
-  AplicarPercentualDto,
+  AplicarMargemDto,
   AtualizarStatusPropostaDto,
   CreatePropostaDto,
   GerarPropostaDto,
@@ -43,6 +43,7 @@ import { PropostasPdfService } from "./propostas-pdf.service";
 import {
   AssinanteRecente,
   ConfigBancariaProposta,
+  PropostaComPulados,
   PropostaDetalhe,
   PropostaGerada,
   PropostaListagem,
@@ -194,13 +195,13 @@ export class PropostasController {
     return this.propostasService.removerItem(id, itemId);
   }
 
-  @Post(":id/aplicar-percentual")
-  @ApiOperation({ summary: "Aplicar a mesma porcentagem ao preco base de todos os itens (0 limpa os ajustes)" })
-  async aplicarPercentual(
+  @Post(":id/aplicar-margem")
+  @ApiOperation({ summary: "Aplicar a mesma margem sobre o custo a todos os itens com custo (pula os sem custo)" })
+  async aplicarMargem(
     @Param("id", new ParseUUIDPipe()) id: string,
-    @Body() dto: AplicarPercentualDto,
-  ): Promise<PropostaDetalhe> {
-    return this.propostasService.aplicarPercentualEmTodos(id, dto);
+    @Body() dto: AplicarMargemDto,
+  ): Promise<PropostaComPulados> {
+    return this.propostasService.aplicarMargemEmTodos(id, dto);
   }
 
   @Post(":id/gerar")
