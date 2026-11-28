@@ -441,13 +441,13 @@ Fora: importar orcamento do Athos (volta para pendencias).
 **Depende de:** PR #87 (ajuste MARGEM) mergeado na main.
 **Requirements**: P56-D1, P56-D2, P56-D3, P56-D4, P56-D5, P56-L1, P56-L2, P56-G1, P56-G2, P56-G3, P56-G4, P56-G5, P56-M1, P56-M2, P56-M3, P56-M4, P56-M5, P56-A1, P56-A2, P56-A3, P56-A4
 **Depends on:** Phase 55
-**Plans:** 14 plans
+**Plans:** 3/14 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 56-01-PLAN.md — Tracer backend + gate de schema: migration aditiva (numeroProposta, sequence, lancandoAthosEm, idproduto/nomeAthos opcionais), gerar local sem Athos com P-0001, validacao BLOCKING em Postgres descartavel (Wave 1)
-- [ ] 56-02-PLAN.md — Proxy por rota: aberto so com chave interna, config e templates/preview admin, allowlist com aplicar-margem, lancar-no-athos, itens/lote e lista/analisar (Wave 1)
-- [ ] 56-03-PLAN.md — Parser puro de "Colar lista" (ponto e virgula, TAB 3 e 4 colunas, numero no inicio ou fim, cabecalho ignorado, ambiguo marcado) (Wave 1)
+- [x] 56-01-PLAN.md — Tracer backend + gate de schema: migration aditiva (numeroProposta, sequence, lancandoAthosEm, idproduto/nomeAthos opcionais), gerar local sem Athos com P-0001, validacao BLOCKING em Postgres descartavel (Wave 1)
+- [x] 56-02-PLAN.md — Proxy por rota: aberto so com chave interna, config e templates/preview admin, allowlist com aplicar-margem, lancar-no-athos, itens/lote e lista/analisar (Wave 1)
+- [x] 56-03-PLAN.md — Parser puro de "Colar lista" (ponto e virgula, TAB 3 e 4 colunas, numero no inicio ou fim, cabecalho ignorado, ambiguo marcado) (Wave 1)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 56-14-PLAN.md — Migrar os testes legados do gerar (HTTP, lancamento legado, ciclo) e cobrir o util de numero; suite completa volta a ficar verde (Wave 2)
