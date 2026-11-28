@@ -84,11 +84,12 @@ export class UpdatePropostaDto extends CreatePropostaDto {}
 
 /**
  * Ajuste de preco de um item. PERCENTUAL: porcentagem sobre o preco base (-99.999 a 1000). VALOR: o novo preco
- * unitario final em reais (substitui o preco base, nao e acrescimo, D-02a). NENHUM: volta ao preco base.
+ * unitario final em reais (substitui o preco base, nao e acrescimo, D-02a). MARGEM: margem % sobre o CUSTO do
+ * produto, maior que -100 (o teto de 100000 e aplicado no util; D-31). NENHUM: volta ao preco base.
  */
 export class AjusteItemDto {
-  @IsIn(["PERCENTUAL", "VALOR", "NENHUM"])
-  tipo!: "PERCENTUAL" | "VALOR" | "NENHUM";
+  @IsIn(["PERCENTUAL", "VALOR", "MARGEM", "NENHUM"])
+  tipo!: "PERCENTUAL" | "VALOR" | "MARGEM" | "NENHUM";
 
   @IsOptional()
   @IsNumber(

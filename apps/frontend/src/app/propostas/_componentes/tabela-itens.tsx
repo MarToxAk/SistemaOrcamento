@@ -2,14 +2,22 @@
 
 import { useEffect, useState } from "react";
 import type { ItemProposta } from "../_shared/tipos";
-import { formatarDinheiro, formatarMargem, linhaEstado } from "../_shared/formatadores";
+import {
+  formatarDinheiro,
+  formatarMargem,
+  linhaEstado,
+  rotuloAjuste,
+  temCusto,
+  tiposDeAjuste,
+} from "../_shared/formatadores";
+import type { TipoAjusteTela } from "../_shared/formatadores";
 
 /** Intencoes enviadas ao servidor ao editar um item. Nunca ha preco final: o servidor recalcula tudo (D-02). */
 export interface IntencaoItem {
   quantidade?: number;
   nome?: string;
   descricaoCurta?: string | null;
-  ajuste?: { tipo: "NENHUM" | "PERCENTUAL" | "VALOR"; valor?: number };
+  ajuste?: { tipo: "NENHUM" | "PERCENTUAL" | "VALOR" | "MARGEM"; valor?: number };
 }
 
 interface TabelaItensProps {
@@ -24,10 +32,11 @@ interface TabelaItensProps {
   onAplicarPercentual: (percentual: number) => Promise<string | null>;
 }
 
-type TipoAjuste = "NENHUM" | "PERCENTUAL" | "VALOR";
+type TipoAjuste = TipoAjusteTela;
 
 const PERCENTUAL_MIN = -99.999;
 const PERCENTUAL_MAX = 1000;
+const MARGEM_MAX = 100000;
 
 /** Texto do servidor ("2.000", "10.500") para o campo de edicao (virgula decimal, sem zeros finais). */
 function paraCampo(texto: string | undefined, minCasas = 0): string {
@@ -54,6 +63,16 @@ function lerPercentual(texto: string): { valor: number } | { erro: string } {
   const valor = Number(limpo);
   if (valor < PERCENTUAL_MIN || valor > PERCENTUAL_MAX) {
     return { erro: "O percentual deve ficar entre -99,999 e 1.000." };
+  }
+  return { valor };
+}
+
+function lerMargem(texto: string): { valor: number } | { erro: string } {
+  const limpo = texto.trim().replace(",", ".");
+  if (!/^-?\d{1,6}(\.\d{1,3})?$/.test(limpo)) return { erro: "Margem inválida (até 3 casas decimais)." };
+  const valor = Number(limpo);
+  if (valor < PERCENTUAL_MIN || valor > MARGEM_MAX) {
+    return { erro: "A margem deve ficar entre -99,999 e 100.000." };
   }
   return { valor };
 }
@@ -149,7 +168,12 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
 
   function confirmarAjuste() {
     if (tipo === "NENHUM") return;
-    const lida = tipo === "PERCENTUAL" ? lerPercentual(valorAjuste) : lerPrecoFinal(valorAjuste);
+    const lida =
+      tipo === "PERCENTUAL"
+        ? lerPercentual(valorAjuste)
+        : tipo === "MARGEM"
+          ? lerMargem(valorAjuste)
+          : lerPrecoFinal(valorAjuste);
     if ("erro" in lida) {
       setErro(lida.erro);
       return;
@@ -225,9 +249,11 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
               disabled={bloqueado}
               onChange={(e) => mudarTipo(e.target.value as TipoAjuste)}
             >
-              <option value="NENHUM">Nenhum</option>
-              <option value="PERCENTUAL">Percentual %</option>
-              <option value="VALOR">Preço final R$</option>
+              {tiposDeAjuste(item.custoUnitario).map((opcao) => (
+                <option key={opcao} value={opcao}>
+                  {rotuloAjuste(opcao)}
+                </option>
+              ))}
             </select>
             {tipo !== "NENHUM" ? (
               <>
@@ -261,6 +287,14 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
             <div className="ti-ajuda">
               O valor digitado vira o preço unitário final do item (substitui o preço base; não é acréscimo).
             </div>
+          ) : null}
+          {tipo === "MARGEM" ? (
+            <div className="ti-ajuda">
+              O preço final é o custo mais a margem sobre o custo, arredondado para cima no centavo (não é desconto).
+            </div>
+          ) : null}
+          {!temCusto(item.custoUnitario) ? (
+            <div className="ti-ajuda">Sem custo no Athos: margem indisponível</div>
           ) : null}
         </td>
         <td className="text-end fw-semibold">{formatarDinheiro(item.precoUnitario)}</td>
@@ -382,7 +416,12 @@ export default function TabelaItens({ itens, total, desabilitado, onEditar, onRe
                 <th className="text-end">Preço final</th>
                 <th className="text-end">Total</th>
                 <th className="text-end">Custo unit.</th>
-                <th className="text-end">Margem líq.</th>
+                <th
+                  className="text-end"
+                  title="Margem sobre o custo: (preço final - custo) / custo"
+                >
+                  Margem s/ custo
+                </th>
                 <th aria-label="Ações" />
               </tr>
             </thead>
