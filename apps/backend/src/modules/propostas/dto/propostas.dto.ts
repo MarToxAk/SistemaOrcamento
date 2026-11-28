@@ -101,21 +101,22 @@ export class AddItemPropostaDto {
 export class UpdatePropostaDto extends CreatePropostaDto {}
 
 /**
- * Ajuste de preco de um item. PERCENTUAL: porcentagem sobre o preco base (-99.999 a 1000). VALOR: o novo preco
- * unitario final em reais (substitui o preco base, nao e acrescimo, D-02a). MARGEM: margem % sobre o CUSTO do
- * produto, maior que -100 (o teto de 100000 e aplicado no util; D-31). NENHUM: volta ao preco base.
+ * Ajuste de preco de um item. VALOR: o novo preco unitario final em reais (substitui o preco base, nao e
+ * acrescimo, D-02a). MARGEM: margem % sobre o CUSTO do item, maior que -100 (o teto de 100000 e aplicado no
+ * util; D-31). NENHUM: item do Athos volta ao preco do cadastro; item avulso volta a "sem preco". O ajuste
+ * PERCENTUAL foi removido da entrada (Fase 56): existe so como leitura de item legado e responde 400 aqui.
  */
 export class AjusteItemDto {
-  @IsIn(["PERCENTUAL", "VALOR", "MARGEM", "NENHUM"])
-  tipo!: "PERCENTUAL" | "VALOR" | "MARGEM" | "NENHUM";
+  @IsIn(["VALOR", "MARGEM", "NENHUM"])
+  tipo!: "VALOR" | "MARGEM" | "NENHUM";
 
   @IsOptional()
   @IsNumber(
     { maxDecimalPlaces: 3 },
-    { message: "valor deve ser numero: percentual (ate 3 casas) ou preco unitario em reais (ate 2 casas)" },
+    { message: "valor deve ser numero: margem (ate 3 casas) ou preco unitario em reais (ate 2 casas)" },
   )
-  @Min(-99.999, { message: "valor abaixo do minimo: percentual maior que -100 ou preco unitario maior que zero" })
-  @Max(1000000, { message: "valor acima do maximo aceito para percentual ou preco unitario" })
+  @Min(-99.999, { message: "valor abaixo do minimo: margem maior que -100 ou preco unitario maior que zero" })
+  @Max(1000000, { message: "valor acima do maximo aceito para margem ou preco unitario" })
   valor?: number;
 }
 
@@ -138,6 +139,19 @@ export class UpdateItemPropostaDto {
   @IsString()
   @MaxLength(300)
   descricaoCurta?: string | null;
+
+  /** Custo unitario em reais (ate 3 casas); zero deixa a margem indisponivel para o item. */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  @Max(1000000)
+  custoUnitario?: number;
+
+  /** Vazio ou null limpa a unidade. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  unidade?: string | null;
 
   @IsOptional()
   @ValidateNested()

@@ -670,37 +670,54 @@ export class PropostasService {
 
   /**
    * Converte o ajuste do DTO na entrada do calculo e nos valores a gravar. NENHUM limpa o ajuste.
-   * PERCENTUAL: porcentagem sobre o preco base; VALOR: novo preco unitario final em reais (D-02a);
-   * MARGEM: margem % sobre o custo do snapshot (D-31).
+   * VALOR: novo preco unitario final em reais (D-02a); MARGEM: margem % sobre o custo do item (D-31).
+   * PERCENTUAL foi removido (Fase 56): a assinatura ainda o aceita so para nao quebrar a leitura legada, mas
+   * chamar com ele (chamador fora do HTTP) responde 422.
    */
   private resolverAjuste(entrada: { tipo: AjustePreco["tipo"] | "NENHUM"; valor?: number | null }): {
     ajuste: AjustePreco | null;
     tipo: string | null;
     valor: string | null;
   } {
+    if (entrada.tipo === "PERCENTUAL") {
+      throw new PropostaError(
+        "VALOR_INVALIDO",
+        "O ajuste por percentual foi removido; use margem sobre o custo ou preco final.",
+        422,
+      );
+    }
     if (entrada.tipo === "NENHUM") return { ajuste: null, tipo: null, valor: null };
     if (entrada.valor === undefined || entrada.valor === null) {
       throw new PropostaError("VALOR_INVALIDO", "Informe o valor do ajuste.", 422);
     }
     try {
-      let valor: string;
-      if (entrada.tipo === "PERCENTUAL") valor = milliParaTexto(parsePercentualMilli(entrada.valor));
-      else if (entrada.tipo === "MARGEM") valor = milliParaTexto(parseMargemMilli(entrada.valor));
-      else valor = centavosParaTexto(parsePrecoDigitadoCentavos(entrada.valor));
+      const valor =
+        entrada.tipo === "MARGEM"
+          ? milliParaTexto(parseMargemMilli(entrada.valor))
+          : centavosParaTexto(parsePrecoDigitadoCentavos(entrada.valor));
       return { ajuste: { tipo: entrada.tipo, valor }, tipo: entrada.tipo, valor };
     } catch (err) {
       return converterErroCalculo(err);
     }
   }
 
-  /** Recalcula SEMPRE no servidor a partir do snapshot do preco base e do custo (D-09, T-55-20). */
-  private recalcularItem(item: PropostaItem, qMilli: bigint, ajuste: AjustePreco | null) {
+  /**
+   * Recalcula SEMPRE no servidor a partir do snapshot do preco base e do custo (D-09, T-55-20). `custoMilli`
+   * sobrescreve o custo gravado (edicao de custo). Sem ajuste e sem preco base (avulso sem preco) o item segue
+   * sem preco: preco e total zero, sem lancar.
+   */
+  private recalcularItem(item: PropostaItem, qMilli: bigint, ajuste: AjustePreco | null, custoMilli?: bigint) {
     try {
+      const precoBaseMilli = milliDe(item.precoBase);
+      if (!ajuste && precoBaseMilli <= 0n) {
+        const { linhas } = calcularLinhasPropostaTolerante([{ qMilli, precoCentavos: 0n }]);
+        return { precoCentavos: 0n, totalC: linhas[0].totalC, margemMilli: null, abaixoDoCusto: false };
+      }
       return calcularItemProposta({
-        precoBaseMilli: milliDe(item.precoBase),
+        precoBaseMilli,
         ajuste,
         qMilli,
-        custoMilli: milliDe(item.custoUnitario),
+        custoMilli: custoMilli ?? milliDe(item.custoUnitario),
       });
     } catch (err) {
       return converterErroCalculo(err);
@@ -740,15 +757,39 @@ export class PropostasService {
       dados.descricaoCurta = descricao;
     }
 
-    let ajuste: AjustePreco | null = ajusteArmazenado(item);
+    if (dto.unidade !== undefined) {
+      const unidade = textoOpcional(dto.unidade);
+      if (unidade && unidade.length > 10) {
+        throw new PropostaError("VALOR_INVALIDO", "A unidade aceita no maximo 10 caracteres.", 422);
+      }
+      dados.unidade = unidade ? unidade.toUpperCase() : null;
+    }
+
+    let custoMilli = milliDe(item.custoUnitario);
+    if (dto.custoUnitario !== undefined) {
+      try {
+        custoMilli = dto.custoUnitario === null ? 0n : paraMilli(dto.custoUnitario);
+      } catch (err) {
+        return converterErroCalculo(err);
+      }
+      dados.custoUnitario = milliParaTexto(custoMilli);
+    }
+
+    // Item LEGADO com ajuste PERCENTUAL (Fase 55): o percentual saiu, entao o preco gravado e mantido como se fosse
+    // VALOR e so o total da linha acompanha a quantidade. ajusteTipo e ajusteValor ficam como estavam, a menos
+    // que dto.ajuste substitua o ajuste.
+    const legado = item.ajusteTipo === "PERCENTUAL";
+    let ajuste: AjustePreco | null = legado ? null : ajusteArmazenado(item);
     if (dto.ajuste !== undefined) {
       const resolvido = this.resolverAjuste(dto.ajuste);
       ajuste = resolvido.ajuste;
       dados.ajusteTipo = resolvido.tipo;
       dados.ajusteValor = resolvido.valor;
+    } else if (legado) {
+      ajuste = { tipo: "VALOR", valor: centavosParaTexto(centavosDe(item.precoUnitario)) };
     }
 
-    const calculo = this.recalcularItem(item, qMilli, ajuste);
+    const calculo = this.recalcularItem(item, qMilli, ajuste, custoMilli);
     const precoUnitario = centavosParaTexto(calculo.precoCentavos);
     dados.precoUnitario = precoUnitario;
     dados.totalLinha = centavosParaTexto(calculo.totalC);

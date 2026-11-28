@@ -227,7 +227,10 @@ describe("PropostasController (HTTP, tracer 55-06)", () => {
 
     // Preco final nunca vem do navegador.
     expect((await chamar("PATCH", `/propostas/${id}/itens/${itemId}`, { precoUnitario: 1 })).status).toBe(400);
+    expect((await chamar("PATCH", `/propostas/${id}/itens/${itemId}`, { ajuste: { tipo: "PERCENTUAL", valor: 10 } })).status).toBe(400);
     expect((await chamar("PATCH", `/propostas/${id}/itens/${itemId}`, { ajuste: { tipo: "PERCENTUAL", valor: 10.5555 } })).status).toBe(400);
+    const intacto = await chamar("GET", `/propostas/${id}`);
+    expect(intacto.json.itens[0]).toMatchObject({ precoUnitario: "2.90", ajuste: { tipo: "VALOR", valor: "2.90" } });
 
     const percentual = await chamar("POST", `/propostas/${id}/aplicar-percentual`, { percentual: 10 });
     expect(percentual.status).toBe(201);
@@ -308,6 +311,21 @@ describe("PropostasController (HTTP, tracer 55-06)", () => {
 
     const lido = await chamar("GET", `/propostas/${id}`);
     expect(lido.json.itens[0].ajuste).toBeNull();
+  });
+
+  it("PATCH com custoUnitario valido responde 200 com o custo novo; negativo ou com 4 casas responde 400", async () => {
+    const criado = await chamar("POST", "/propostas", {});
+    const id = criado.json.id as string;
+    const add = await chamar("POST", `/propostas/${id}/itens`, { idproduto: 60, quantidade: 1 });
+    const itemId = add.json.itens[0].id as string;
+
+    const ok = await chamar("PATCH", `/propostas/${id}/itens/${itemId}`, { custoUnitario: 15.6, unidade: "cx" });
+    expect(ok.status).toBe(200);
+    expect(ok.json.itens[0]).toMatchObject({ custoUnitario: "15.600", unidade: "CX" });
+    expect((await chamar("PATCH", `/propostas/${id}/itens/${itemId}`, { custoUnitario: -1 })).status).toBe(400);
+    expect((await chamar("PATCH", `/propostas/${id}/itens/${itemId}`, { custoUnitario: 1.2345 })).status).toBe(400);
+    const lido = await chamar("GET", `/propostas/${id}`);
+    expect(lido.json.itens[0].custoUnitario).toBe("15.600");
   });
 
   it("ajuste com tipo desconhecido ou margem -100 e recusado pelo ValidationPipe (400)", async () => {
