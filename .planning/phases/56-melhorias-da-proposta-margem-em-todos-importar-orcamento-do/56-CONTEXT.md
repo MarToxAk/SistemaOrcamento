@@ -92,6 +92,18 @@ Decisoes D-01..D-31 da Fase 55 seguem valendo, salvo as revisadas aqui (D-01, D-
 - [Cliente] Q: "Cliente sem cadastro no Athos" → Selected: "cliente digitado via campos de sobrescrita" — mesma motivacao dos itens.
 - [Colar] Q: "Separadores" → Selected: "ponto e virgula, TAB e numero no inicio ou fim" — cobre colar de planilha, PDF e WhatsApp.
 - [Assinante] Q: "Assinante no gerar sem Athos" → Selected: "continua obrigatorio (D-19)" — PDF sai assinado como hoje.
+- [Pos-pesquisa] Q: "Custo e margem visiveis sem senha" → Selected: "visiveis (o vendedor digita o custo; esconder quebraria a funcao); so senhaBalcao fica fora das respostas sem admin" — acesso igual a /orcamento, aceito pelo usuario.
+- [Pos-pesquisa] Q: "Lancar no Athos sem senha" → Selected: "aberto, como o usuario aceitou; guardas: PROPOSTA_ESCRITA_ATIVA, caixa de ciencia, so todos os itens e cliente do Athos, uma vez" — risco aceito: quem tiver o link da proposta consegue lancar.
+- [Pos-pesquisa] Q: "Busca numerica" → Selected: "digitos casam numeroProposta e idorcamentoAthos; prefixo P- casa so numeroProposta".
+- [Pos-pesquisa] Q: "Data/hora de emissao" → Selected: "reusa enviadaEm (America/Sao_Paulo)".
+- [Pos-pesquisa] Q: "Reserva do lancar no Athos" → Selected: "coluna lancandoAthosEm com reversao propria; nunca volta a proposta para RASCUNHO nem apaga pdfSnapshot".
+- [Pos-pesquisa] Q: "Numero na sequence" → Selected: "nextval dentro do UPDATE ... WHERE status='RASCUNHO' (nao queima numero)".
+- [Pos-pesquisa] Q: "Colagem de planilha com coluna ITEM" → Selected: "inteiro na primeira coluna de 4 colunas e numero do item, ignorado".
+- [Pos-pesquisa] Q: "Quantidade com separador de milhar (1.000)" → Selected: "marca a linha para corrigir, nao adivinha".
+- [Pos-pesquisa] Q: "Lancar a partir de qual status" → Selected: "so ENVIADA".
+- [Pos-pesquisa] Q: "Codigo do item avulso no PDF" → Selected: "em branco".
+- [Pos-pesquisa] Q: "Margem 0 em todos" → Selected: "preco = custo (nao limpa o ajuste)".
+- [Pos-pesquisa] Q: "Caminho do PDF novo" → Selected: "propostas/P-0001/... separado do caminho antigo por numero do Athos".
 
 ### Claude's Discretion
 - Layout da tela de itens (linha editavel, botao "Item avulso", modal "Colar lista", previa).
