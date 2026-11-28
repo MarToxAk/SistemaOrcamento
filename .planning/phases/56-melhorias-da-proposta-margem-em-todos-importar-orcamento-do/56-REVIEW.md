@@ -44,6 +44,7 @@ findings:
   info: 1
   total: 6
 status: issues_found
+fix_status: all_fixed (CR-01, WR-01..WR-04, IN-01)
 ---
 
 # Phase 56: Code Review Report
@@ -66,6 +67,8 @@ No necessity findings are emitted. I did not read `necessity-review.md`, so I om
 ## Critical Issues
 
 ### CR-01: "Colar lista" drops every quantity (server returns a string, the frontend expects a number)
+
+**Fix status:** fixed (f4aa8c1). `linhasDaAnalise` and `LinhaAnalisada.quantidade` accept the server string (and numbers); the check fixture now uses `"10"` / `"2.5"`.
 
 **File:** `apps/frontend/src/app/propostas/_shared/formatadores.ts:467` (also `apps/frontend/src/app/propostas/_shared/tipos.ts:190`, `apps/frontend/scripts/checar-propostas-formatadores.mjs:529-540`)
 
@@ -101,6 +104,8 @@ Update the `analiseServidor` fixture in `checar-propostas-formatadores.mjs` to s
 
 ### WR-01: A client override left over from "typed client" silently wins over a later Athos client
 
+**Fix status:** fixed (b93026b). `ClientePainel.selecionar` sends `clienteOverride: null` with `idclienteAthos`; intentional PDF overrides through the API (D-16) are unchanged.
+
 **File:** `apps/frontend/src/app/propostas/_componentes/cliente-painel.tsx:64-87` (backend: `apps/backend/src/modules/propostas/propostas.service.ts:531-585`, `propostas-pdf.util.ts:292-296`)
 
 **Issue:** `selecionar()` only sends `{ idclienteAthos }`. The server's `montarDadosCabecalho` does not touch `clienteOverride`. In the PDF, the override takes precedence over the Athos snapshot (`escolher`), so the typed name, document and address silently win. The same holds for `nomeClienteProposta` (header, list and `bloqueiosParaGerar`) and for `listar()`.
@@ -115,6 +120,8 @@ Alternatively, show the override with a "Remover dados digitados" action when bo
 
 ### WR-02: No UI path to download or regenerate the PDF when generation failed at `gerar`
 
+**Fix status:** fixed (4117714). `acoesDisponiveis` takes `opcoes.emitida` (`numeroExibicao != null`); the PDF action is offered for any issued proposal and the server regenerates from `pdfSnapshot`.
+
 **File:** `apps/frontend/src/app/propostas/_shared/formatadores.ts:304` (backend: `propostas.service.ts:1163-1171`, `obterPdf` at 485-509)
 
 **Issue:** If `gerarOficial` fails after the issuance transaction, `gerar` returns the `aviso` "O PDF pode ser baixado novamente mais tarde.". `pdfDisponivel` is `!!pdfObjectName`, so it stays `false`. `acoesDisponiveis` only offers the `"pdf"` action when `pdfDisponivel === true`. The backend `obterPdf` already regenerates from `pdfSnapshot`, but the button never appears. The operator has no way to obtain the issued, numbered document except to duplicate the proposal, which would issue a new number. The numbered document has already been issued and is irreversible.
@@ -126,6 +133,8 @@ const pdf = pdfDisponivel === true || opcoes?.emitida === true ? ["pdf"] : [];
 ```
 
 ### WR-03: Cancelling or closing during an in-flight "Lançar no Athos" leaves an unrecorded Athos orçamento that cannot be recovered
+
+**Fix status:** fixed (5fa8c6f). `atualizarStatus` returns 409 `LANCAMENTO_EM_ANDAMENTO` while `lancandoAthosEm` is set, and the conditional update includes `lancandoAthosEm: null`. Tests added. Requires human verification (race/logic).
 
 **File:** `apps/backend/src/modules/propostas/propostas.service.ts:1576-1601` (interaction with 1233-1239, 1321-1363, 1470-1472)
 
@@ -144,6 +153,8 @@ Return 409 "Lançamento no Athos em andamento" when the count is 0 and a reserva
 
 ### WR-04: Item and header edits are not serialized with `gerar` (check-then-act on status)
 
+**Fix status:** fixed (f1189e4). Item writes run in an interactive transaction that first locks the row `WHERE status = 'RASCUNHO' FOR UPDATE` (same lock as `gerar`); the header uses `updateMany` guarded by status; `gerar` re-checks `atualizadoEm` under its lock. Tests added. Requires human verification (concurrency, real Postgres not exercised).
+
 **File:** `apps/backend/src/modules/propostas/propostas.service.ts:455-465, 612-689, 695-738, 745-809, 893-972, 974-988, 996-1033` versus `1129-1157`
 
 **Issue:** Every edit path calls `carregarEditavel` (status = RASCUNHO) and later writes with `propostaItem.create/update/delete` plus `proposta.update({ where: { id } })`, with no status guard in the write. `gerar` locks the row and flips it to ENVIADA, but it validates and computes `totalFinal` from a copy loaded earlier.
@@ -160,6 +171,8 @@ Two tabs or an impatient double click make this plausible. The effect is a numbe
 ## Info
 
 ### IN-01: Switching the adjustment type keeps the old value in the input, so "Enter" can apply a price as a margin
+
+**Fix status:** fixed (321a010). `mudarTipo` clears the value when the type changes and restores the stored value when returning to the stored type.
 
 **File:** `apps/frontend/src/app/propostas/_componentes/tabela-itens.tsx:203-210`
 
