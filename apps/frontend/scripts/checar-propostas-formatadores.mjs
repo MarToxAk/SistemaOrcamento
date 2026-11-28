@@ -529,9 +529,9 @@ for (const [entrada, esperado] of resumos) {
 const analiseServidor = {
   linhas: [
     { linha: 1, textoOriginal: "Item;Qtd", ignorada: true },
-    { linha: 2, textoOriginal: "Caneta; 10; CX", nome: "Caneta azul", quantidade: 10, unidade: "CX" },
+    { linha: 2, textoOriginal: "Caneta; 10; CX", nome: "Caneta azul", quantidade: "10", unidade: "CX" },
     { linha: 3, textoOriginal: "???", erro: "Quantidade nao encontrada" },
-    { linha: 4, textoOriginal: "Papel; 2,5", nome: "Papel A4", quantidade: 2.5 },
+    { linha: 4, textoOriginal: "Papel; 2,5", nome: "Papel A4", quantidade: "2.5" },
     { linha: 5, textoOriginal: "so texto", nome: "so texto", erro: "Quantidade nao encontrada" },
   ],
   validas: 2,
@@ -549,6 +549,10 @@ caso("linhasDaAnalise converte a resposta do servidor em linhas editaveis", () =
   assert.equal(linhas[0].ignorada, true);
   assert.deepEqual(f.linhasDaAnalise(null), []);
   assert.deepEqual(f.linhasDaAnalise({ linhas: "x" }), []);
+});
+caso("linhasDaAnalise tambem aceita quantidade numerica (compatibilidade)", () => {
+  const linhas = f.linhasDaAnalise({ linhas: [{ linha: 1, textoOriginal: "x", nome: "x", quantidade: 2.5 }] });
+  assert.equal(linhas[0].quantidade, "2,5");
 });
 caso("montarItensLote sem correcao omite as linhas com erro e usa o texto das quantidades", () => {
   assert.deepEqual(f.montarItensLote(f.linhasDaAnalise(analiseServidor)), [

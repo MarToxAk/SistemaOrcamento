@@ -187,7 +187,8 @@ export interface LinhaAnalisada {
   linha: number;
   textoOriginal: string;
   nome?: string;
-  quantidade?: number;
+  /** O servidor devolve texto decimal canonico ("10", "2.5"); numero tambem e aceito. */
+  quantidade?: string | number;
   unidade?: string;
   erro?: string;
   ignorada?: boolean;

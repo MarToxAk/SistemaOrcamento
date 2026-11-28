@@ -464,7 +464,12 @@ export function linhasDaAnalise(analise: unknown): LinhaPrevia[] {
       linha: typeof o.linha === "number" ? o.linha : resultado.length + 1,
       textoOriginal: typeof o.textoOriginal === "string" ? o.textoOriginal : "",
       nome: typeof o.nome === "string" ? o.nome : "",
-      quantidade: typeof o.quantidade === "number" ? String(o.quantidade).replace(".", ",") : "",
+      quantidade:
+        typeof o.quantidade === "string"
+          ? o.quantidade.replace(".", ",")
+          : typeof o.quantidade === "number"
+            ? String(o.quantidade).replace(".", ",")
+            : "",
       unidade: typeof o.unidade === "string" ? o.unidade : "",
     };
     if (typeof o.erro === "string" && o.erro !== "") linha.erro = o.erro;
