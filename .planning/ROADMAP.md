@@ -50,6 +50,7 @@ Detalhes completos de cada milestone arquivados em `.planning/milestones/v{X.Y}-
 - [ ] **Phase 55: Proposta comercial atacado e revenda para orgaos publicos**
 - [ ] **Phase 56: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1**
 - [ ] **Phase 57: Melhorias da proposta: margem em todos, importar orcamento do Athos e acesso sem senha**
+- [ ] **Phase 58: Padronizacao visual de todas as paginas do frontend**
 
 ### Phase Details
 
@@ -447,9 +448,6 @@ Plans:
    atual, desconto do orcamento, e que o lancamento cria um orcamento novo) - pendencia 2026-11-28-proposta-importar-orcamento-do-athos.
 3. Propostas sem senha com o mesmo acesso de /orcamento e /status (inclui gerar e lancar); Configuracoes segue com
    senha - pendencia 2026-11-28-senha-de-propostas-para-funcionario.
-4. Padronizar o visual de outras paginas no mesmo padrao das paginas novas de Propostas e de Contas a receber
-   (AdminShell, pa-card, tipografia e componentes da skill bom-custo-design), usando a skill ui-ux-pro-max no
-   planejamento (UI-SPEC via /gsd-ui-phase 57). Paginas a padronizar: TODAS as paginas do frontend (decisao do usuario em 2026-11-28) - auditar cada rota de apps/frontend/src/app e alinhar as que fogem do padrao (ex.: /orcamento, /orcamento/novo, /orcamento/[id], /status, /cupons, Configuracoes, pesquisa publica), sem mudar comportamento.
 **Depende de:** PR #87 (ajuste MARGEM) mergeado na main.
 **Requirements**: TBD
 **Depends on:** Phase 56
@@ -457,6 +455,20 @@ Plans:
 
 Plans:
 - [ ] TBD (run /gsd-plan-phase 57 to break down)
+
+### Phase 58: Padronizacao visual de todas as paginas do frontend
+
+**Goal:** Todas as paginas do frontend com a mesma aparencia das paginas novas de Propostas e de Contas a receber
+(AdminShell, pa-card, tipografia e componentes da skill bom-custo-design), sem mudar comportamento. Separada da
+Fase 57 por decisao do usuario em 2026-11-28. Auditar cada rota de apps/frontend/src/app e alinhar as que fogem do
+padrao (ex.: /orcamento, /orcamento/novo, /orcamento/[id], /status, /cupons, Configuracoes, pesquisa publica).
+Usar a skill ui-ux-pro-max no planejamento: /gsd-discuss-phase 58 -> /gsd-ui-phase 58 (UI-SPEC) -> /gsd-plan-phase 58.
+**Requirements**: TBD
+**Depends on:** Phase 57
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 58 to break down)
 
 ---
 
