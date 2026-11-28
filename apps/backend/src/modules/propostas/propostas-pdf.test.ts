@@ -9,6 +9,7 @@ import {
   EmpresaPdf,
   PROPOSTA_MOCK,
   PropostaParaPdf,
+  emissaoEmBrasilia,
   formatarBRL,
   formatarDataBR,
   formatarDocumento,
@@ -343,9 +344,12 @@ describe("montarContextoProposta + template institucional (tracer)", () => {
     expect(ctx.totalGeral).toBe("R$ 25,38");
   });
 
-  it("oficial sem idorcamentoAthos ou data do Athos e recusado", () => {
+  it("oficial sem numero proprio e sem idorcamentoAthos ou data do Athos e recusado", () => {
     expect(() => contexto(propostaBase({ idorcamentoAthos: null }))).toThrow();
     expect(() => contexto(propostaBase({ athosData: null }))).toThrow();
+    expect(() => contexto(propostaBase({ idorcamentoAthos: null, athosData: null, numeroProposta: null }))).toThrow(
+      /numeroProposta/,
+    );
   });
 
   it("PROPOSTA_MOCK renderiza como previa com o template empacotado", () => {
@@ -353,5 +357,111 @@ describe("montarContextoProposta + template institucional (tracer)", () => {
     expect(html).toContain("PRÉVIA");
     expect(texto(html)).toContain("exemplo");
     expect(texto(html)).toContain("Total geral");
+  });
+});
+
+describe("emissaoEmBrasilia (Fase 56)", () => {
+  it("02:30Z de 28/11 vira 23:30 de 27/11 (virada de dia)", () => {
+    expect(emissaoEmBrasilia(new Date("2026-11-28T02:30:00Z"))).toEqual({ data: "2026-11-27", hora: "23:30" });
+    expect(emissaoEmBrasilia("2026-11-28T02:30:00Z")).toEqual({ data: "2026-11-27", hora: "23:30" });
+  });
+
+  it("meio do dia nao muda a data", () => {
+    expect(emissaoEmBrasilia("2026-11-28T13:40:00Z")).toEqual({ data: "2026-11-28", hora: "10:40" });
+  });
+
+  it("virada de ano: 01:00Z de 01/01/2027 vira 22:00 de 31/12/2026", () => {
+    expect(emissaoEmBrasilia("2027-01-01T01:00:00Z")).toEqual({ data: "2026-12-31", hora: "22:00" });
+  });
+
+  it("data invalida lanca Error", () => {
+    expect(() => emissaoEmBrasilia("nao e data")).toThrow(Error);
+    expect(() => emissaoEmBrasilia(new Date("invalido"))).toThrow(Error);
+  });
+});
+
+describe("montarContextoProposta com numero proprio (Fase 56)", () => {
+  function numerada(extra: Record<string, unknown> = {}): PropostaParaPdf {
+    return propostaBase({
+      numeroProposta: 12,
+      enviadaEm: "2026-11-28T02:30:00Z",
+      idorcamentoAthos: null,
+      athosData: null,
+      athosHora: null,
+      ...extra,
+    });
+  }
+
+  it("(a) numero P-0012, emissao de Brasilia a partir de enviadaEm e HTML com o numero", () => {
+    const ctx = contexto(numerada());
+    expect(ctx.numero).toBe("P-0012");
+    expect(ctx.dataEmissao).toBe("27/11/2026");
+    expect(ctx.horaEmissao).toBe("23:30");
+    // validade soma dias a partir da data de emissao de Brasilia (27/11 + 1 dia)
+    expect(ctx.validade).toBe("1 dia (até 28/11/2026)");
+    const t = texto(renderizar(ctx));
+    expect(t).toContain("P-0012");
+    expect(t).toContain("Proposta nº P-0012");
+    expect(t).toContain("27/11/2026");
+    expect(t).toContain("23:30");
+  });
+
+  it("(b) o mesmo instante lido duas vezes gera exatamente o mesmo contexto (nao depende do relogio)", () => {
+    jest.useFakeTimers();
+    try {
+      jest.setSystemTime(new Date("2026-01-01T12:00:00Z"));
+      const primeiro = contexto(numerada());
+      jest.setSystemTime(new Date("2030-06-15T03:00:00Z"));
+      const segundo = contexto(numerada({ enviadaEm: new Date("2026-11-28T02:30:00Z") }));
+      expect(segundo).toEqual(primeiro);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("(c) item avulso (idproduto nulo) sai com codigo em branco e unidade UN", () => {
+    const proposta = numerada();
+    proposta.itens = [{ sequencia: 1, idproduto: null, nome: "Servico avulso", quantidade: "1", precoUnitario: "10.00", unidade: null }];
+    const ctx = contexto(proposta);
+    expect(ctx.itens[0]).toMatchObject({ codigo: "", unidade: "UN", nome: "Servico avulso", total: "R$ 10,00" });
+    const semId = numerada();
+    semId.itens = [{ idproduto: undefined, nome: "Outro", quantidade: "1", precoUnitario: "5.00" }];
+    expect(contexto(semId).itens[0].codigo).toBe("");
+  });
+
+  it("(d) previa aceita item sem preco (total zero); o oficial recusa preco zero", () => {
+    const proposta = numerada();
+    proposta.itens = [{ sequencia: 1, idproduto: null, nome: "Sem preco ainda", quantidade: "2", precoUnitario: "0.00" }];
+    const previa = contexto(proposta, { previa: true, hoje: "2026-03-10" });
+    expect(previa.totalGeral).toBe("R$ 0,00");
+    expect(previa.itens[0]).toMatchObject({ valorUnitario: "R$ 0,00", total: "R$ 0,00" });
+    expect(() => contexto(proposta)).toThrow();
+  });
+
+  it("(e) enviadaEm ausente ou invalida com numero proprio e recusado", () => {
+    expect(() => contexto(numerada({ enviadaEm: null }))).toThrow(/enviadaEm/);
+    expect(() => contexto(numerada({ enviadaEm: undefined }))).toThrow(/enviadaEm/);
+    expect(() => contexto(numerada({ enviadaEm: "lixo" }))).toThrow(Error);
+  });
+
+  it("(f) numero proprio vence os dados do Athos quando os dois existem", () => {
+    const ctx = contexto(propostaBase({ numeroProposta: 7, enviadaEm: "2026-11-28T13:40:00Z" }));
+    expect(ctx.numero).toBe("P-0007");
+    expect(ctx.dataEmissao).toBe("28/11/2026");
+    expect(ctx.horaEmissao).toBe("10:40");
+  });
+
+  it("(g) legada da Fase 55 segue com numero, data e hora do Athos", () => {
+    const ctx = contexto(propostaBase());
+    expect(ctx.numero).toBe("123456");
+    expect(ctx.dataEmissao).toBe("27/11/2026");
+    expect(ctx.horaEmissao).toBe("14:32");
+  });
+
+  it("(h) custo, preco base, ajuste, margem e nome do Athos continuam fora do contexto numerado", () => {
+    const json = JSON.stringify(contexto(numerada()));
+    for (const proibido of ["7.777", "66.675", "ORIGINAL ATHOS", "custoUnitario", "precoBase", "ajuste", "margem", "nomeAthos"]) {
+      expect(json).not.toContain(proibido);
+    }
   });
 });

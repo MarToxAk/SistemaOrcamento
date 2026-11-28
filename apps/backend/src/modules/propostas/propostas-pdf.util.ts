@@ -11,7 +11,8 @@
  */
 
 import { paraCentavos, paraMilli } from "../integrations/athos/athos-orcamento-calc.util";
-import { calcularLinhasProposta } from "./propostas-calc.util";
+import { calcularLinhasProposta, calcularLinhasPropostaTolerante } from "./propostas-calc.util";
+import { formatarNumeroProposta } from "./propostas-numero.util";
 
 export const NAO_INFORMADO = "Não informado";
 
@@ -25,7 +26,8 @@ export type DecimalLike = string | number | { toString(): string };
 /** Somente os campos que o PDF pode ler de um item (lista branca, D-12). */
 export interface PropostaItemParaPdf {
   sequencia?: number;
-  idproduto: number;
+  /** Nulo/ausente no item avulso (Fase 56): o codigo sai em branco no PDF. */
+  idproduto: number | null | undefined;
   nome: string;
   descricaoCurta?: string | null;
   unidade?: string | null;
@@ -35,6 +37,10 @@ export interface PropostaItemParaPdf {
 
 /** Somente os campos que o PDF pode ler da proposta (aceita a linha do Prisma com itens). */
 export interface PropostaParaPdf {
+  /** Numero proprio P-NNNN (Fase 56); quando presente, e o numero do PDF e `enviadaEm` a data de emissao. */
+  numeroProposta?: number | null;
+  /** Instante da emissao (gravado no lancamento); base da data e hora do PDF numerado. */
+  enviadaEm?: Date | string | null;
   idorcamentoAthos?: number | null;
   athosData?: string | null;
   athosHora?: string | null;
@@ -82,7 +88,7 @@ export interface EntradaContextoProposta {
 
 export interface ContextoPropostaPdf {
   previa: boolean;
-  /** idorcamento do Athos como texto; null na previa. */
+  /** "P-NNNN" quando a proposta tem numero proprio; senao o idorcamento do Athos como texto (legada). Null na previa. */
   numero: string | null;
   dataEmissao: string;
   horaEmissao: string | null;
@@ -257,6 +263,25 @@ function decimalTexto(v: DecimalLike): string {
   return typeof v === "string" ? v : String(v);
 }
 
+/** Deslocamento fixo de Brasilia: o Brasil nao tem horario de verao desde 2019 (UTC-3 o ano todo). */
+const BRASILIA_OFFSET_MS = 3 * 60 * 60 * 1000;
+
+/**
+ * Converte o instante de emissao para o relogio de Brasilia (America/Sao_Paulo, UTC-3 fixo, sem Intl nem
+ * ICU, mesma abordagem do `hojeBrasilia` do servico). Devolve a data "YYYY-MM-DD" e a hora "HH:MM".
+ * Funcao pura: o mesmo instante sempre produz o mesmo resultado, nunca consulta o relogio do servidor.
+ * Data invalida lanca `Error`.
+ */
+export function emissaoEmBrasilia(enviadaEm: Date | string): { data: string; hora: string } {
+  const instante = enviadaEm instanceof Date ? enviadaEm : new Date(enviadaEm);
+  const ms = instante.getTime();
+  if (Number.isNaN(ms)) {
+    throw new Error("Data de emissao invalida para o PDF da proposta.");
+  }
+  const iso = new Date(ms - BRASILIA_OFFSET_MS).toISOString();
+  return { data: iso.slice(0, 10), hora: iso.slice(11, 16) };
+}
+
 // ---------------------------------------------------------------------------
 // Contexto
 // ---------------------------------------------------------------------------
@@ -298,13 +323,34 @@ export function montarContextoProposta(entrada: EntradaContextoProposta): Contex
   const { proposta, empresa, banco, previa } = entrada;
   const hoje = entrada.hoje ?? new Date().toISOString().slice(0, 10);
 
-  if (!previa && (proposta.idorcamentoAthos == null || !proposta.athosData)) {
-    throw new Error("PDF oficial exige idorcamentoAthos e athosData (D-17).");
+  const temNumeroProprio = proposta.numeroProposta !== null && proposta.numeroProposta !== undefined;
+  if (!previa && !temNumeroProprio && (proposta.idorcamentoAthos == null || !proposta.athosData)) {
+    throw new Error("PDF oficial exige numeroProposta ou idorcamentoAthos e athosData.");
   }
 
-  const dataEmissaoIso = previa ? hoje : (proposta.athosData as string);
-  const horaBruta = previa ? null : texto(proposta.athosHora);
-  const horaEmissao = horaBruta ? (/^\d{2}:\d{2}/.test(horaBruta) ? horaBruta.slice(0, 5) : horaBruta) : null;
+  let dataEmissaoIso: string;
+  let horaEmissao: string | null;
+  let numero: string | null;
+  if (previa) {
+    dataEmissaoIso = hoje;
+    horaEmissao = null;
+    numero = null;
+  } else if (temNumeroProprio) {
+    // Numerada (Fase 56): a emissao vem de enviadaEm gravado no lancamento, nunca do relogio da leitura.
+    if (proposta.enviadaEm === null || proposta.enviadaEm === undefined) {
+      throw new Error("PDF oficial com numeroProposta exige enviadaEm.");
+    }
+    const emissao = emissaoEmBrasilia(proposta.enviadaEm);
+    dataEmissaoIso = emissao.data;
+    horaEmissao = emissao.hora;
+    numero = formatarNumeroProposta(proposta.numeroProposta as number);
+  } else {
+    // Legada (Fase 55): numero, data e hora do Athos, identicos ao comportamento anterior.
+    dataEmissaoIso = proposta.athosData as string;
+    const horaBruta = texto(proposta.athosHora);
+    horaEmissao = horaBruta ? (/^\d{2}:\d{2}/.test(horaBruta) ? horaBruta.slice(0, 5) : horaBruta) : null;
+    numero = String(proposta.idorcamentoAthos);
+  }
 
   const ordenados = proposta.itens
     .map((item, indice) => ({ item, indice }))
@@ -315,11 +361,13 @@ export function montarContextoProposta(entrada: EntradaContextoProposta): Contex
     qMilli: paraMilli(decimalTexto(item.quantidade)),
     precoCentavos: paraCentavos(decimalTexto(item.precoUnitario)),
   }));
-  const totais = entradasCalc.length > 0 ? calcularLinhasProposta(entradasCalc) : null;
+  // A previa tolera item sem preco (total zero); o oficial continua estrito (preco maior que zero).
+  const calcular = previa ? calcularLinhasPropostaTolerante : calcularLinhasProposta;
+  const totais = entradasCalc.length > 0 ? calcular(entradasCalc) : null;
 
   const itens = ordenados.map((item, i) => ({
     sequencia: i + 1,
-    codigo: String(item.idproduto),
+    codigo: item.idproduto === null || item.idproduto === undefined ? "" : String(item.idproduto),
     nome: item.nome,
     descricaoCurta: texto(item.descricaoCurta),
     unidade: texto(item.unidade) ?? "UN",
@@ -338,7 +386,7 @@ export function montarContextoProposta(entrada: EntradaContextoProposta): Contex
 
   return {
     previa,
-    numero: previa ? null : String(proposta.idorcamentoAthos),
+    numero,
     dataEmissao: formatarDataBR(dataEmissaoIso),
     horaEmissao,
     validade: `${formatarDias(proposta.validadeDias)} (até ${formatarDataBR(somarDias(dataEmissaoIso, proposta.validadeDias))})`,

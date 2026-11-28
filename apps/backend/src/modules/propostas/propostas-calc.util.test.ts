@@ -5,6 +5,7 @@ import {
   ajustarPrecoCentavos,
   calcularItemProposta,
   calcularLinhasProposta,
+  calcularLinhasPropostaTolerante,
   calcularMargem,
   parseMargemMilli,
   parsePercentualMilli,
@@ -319,6 +320,69 @@ describe("propostas-calc.util", () => {
       expect(codigoDe(() => calcularLinhasProposta(Array.from({ length: 201 }, () => linha))).codigo).toBe(
         "LIMITE_ITENS",
       );
+    });
+  });
+
+  describe("calcularLinhasPropostaTolerante (Fase 56, D-05 revisado)", () => {
+    it("aceita preco zero com total zero", () => {
+      const r = calcularLinhasPropostaTolerante([
+        { qMilli: 2000n, precoCentavos: 0n },
+        { qMilli: 1000n, precoCentavos: 250n },
+      ]);
+      expect(r.linhas[0]).toEqual({ valorItemMilli: 0n, totalC: 0n, descontoC: 0n, finalC: 0n });
+      expect(r.linhas[1].totalC).toBe(250n);
+      expect(r.liquidoC).toBe(250n);
+      expect(r.brutoC).toBe(250n);
+    });
+
+    it("so itens sem preco totalizam zero", () => {
+      const r = calcularLinhasPropostaTolerante([{ qMilli: 1000n, precoCentavos: 0n }]);
+      expect(r.liquidoC).toBe(0n);
+    });
+
+    it("preco negativo continua erro PRECO_INVALIDO", () => {
+      expect(codigoDe(() => calcularLinhasPropostaTolerante([{ qMilli: 1000n, precoCentavos: -1n }]))).toEqual({
+        codigo: "PRECO_INVALIDO",
+        indice: 0,
+      });
+    });
+
+    it("quantidade fora da faixa continua recusada", () => {
+      expect(codigoDe(() => calcularLinhasPropostaTolerante([{ qMilli: 0n, precoCentavos: 0n }]))).toEqual({
+        codigo: "QUANTIDADE_INVALIDA",
+        indice: 0,
+      });
+      expect(codigoDe(() => calcularLinhasPropostaTolerante([{ qMilli: 10_000_001n, precoCentavos: 100n }]))).toEqual({
+        codigo: "QUANTIDADE_INVALIDA",
+        indice: 0,
+      });
+    });
+
+    it("limite de 200 linhas: 200 passa, 201 recusa", () => {
+      const linha = { qMilli: 1000n, precoCentavos: 0n };
+      expect(() => calcularLinhasPropostaTolerante(Array.from({ length: MAX_LINHAS_PROPOSTA }, () => linha))).not.toThrow();
+      expect(codigoDe(() => calcularLinhasPropostaTolerante(Array.from({ length: MAX_LINHAS_PROPOSTA + 1 }, () => linha))).codigo).toBe(
+        "LIMITE_ITENS",
+      );
+    });
+
+    it("lista vazia devolve totais zerados em vez de lancar", () => {
+      expect(calcularLinhasPropostaTolerante([])).toEqual({
+        linhas: [],
+        brutoC: 0n,
+        descontoC: 0n,
+        liquidoC: 0n,
+        percentualMilli: 0n,
+      });
+    });
+
+    it("resultado igual ao de calcularLinhasProposta quando todos os precos sao positivos", () => {
+      const linhas = [
+        { qMilli: 2000n, precoCentavos: 290n },
+        { qMilli: 1500n, precoCentavos: 1000n },
+        { qMilli: 3000n, precoCentavos: 346n },
+      ];
+      expect(calcularLinhasPropostaTolerante(linhas)).toEqual(calcularLinhasProposta(linhas));
     });
   });
 
