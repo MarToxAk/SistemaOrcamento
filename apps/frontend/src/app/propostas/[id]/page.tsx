@@ -10,7 +10,9 @@ import type {
   AssinanteProposta,
   CamposCabecalho,
   ItemAvulsoEntrada,
+  PropostaComPulados,
   PropostaDetalhe,
+  PuladoMargem,
 } from "../_shared/tipos";
 import {
   classeStatus,
@@ -194,10 +196,30 @@ function DetalheProposta({ id }: { id: string }) {
     [enviar],
   );
 
-  const aplicarPercentual = useCallback(
-    (percentual: number) =>
-      enviar("POST", "/aplicar-percentual", { percentual }, "Não foi possível aplicar o percentual."),
-    [enviar],
+  /**
+   * Aplica a mesma margem sobre o custo de todos os itens. A resposta e o detalhe da proposta mais `pulados`
+   * (itens sem custo, que ficaram como estavam): le o corpo uma vez, usa o detalhe como novo estado da tela e
+   * devolve os pulados ao componente.
+   */
+  const aplicarMargem = useCallback(
+    async (margem: number): Promise<{ erro: string | null; pulados: PuladoMargem[] }> => {
+      const padrao = "Não foi possível aplicar a margem.";
+      try {
+        const res = await fetch(`/api/propostas/${encodeURIComponent(id)}/aplicar-margem`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ margem }),
+        });
+        const dados: unknown = await res.json().catch(() => null);
+        if (!res.ok) return { erro: mensagemDeErro(dados, padrao), pulados: [] };
+        const { pulados, ...detalhe } = dados as PropostaComPulados;
+        setProposta(detalhe as PropostaDetalhe);
+        return { erro: null, pulados: Array.isArray(pulados) ? pulados : [] };
+      } catch {
+        return { erro: padrao, pulados: [] };
+      }
+    },
+    [id],
   );
 
   if (carregando && !proposta) {
@@ -296,7 +318,7 @@ function DetalheProposta({ id }: { id: string }) {
             desabilitado={desabilitado}
             onEditar={editarItem}
             onRemover={removerItem}
-            onAplicarPercentual={aplicarPercentual}
+            onAplicarMargem={aplicarMargem}
           />
         </div>
       </div>
