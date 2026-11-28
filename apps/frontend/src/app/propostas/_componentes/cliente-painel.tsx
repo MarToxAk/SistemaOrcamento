@@ -5,6 +5,7 @@ import type { PropostaDetalhe } from "../_shared/tipos";
 import TomadorAthosSearch, { type TomadorAthosCliente } from "../../orcamento/[id]/tomador-athos-search";
 import { IndicadorGravacao, useGravacao, type SalvarCabecalho } from "./campos-cabecalho";
 import ClienteDigitado from "./cliente-digitado";
+import SugestaoClienteChatwoot from "./sugestao-cliente-chatwoot";
 
 interface ClientePainelProps {
   proposta: PropostaDetalhe;
@@ -113,6 +114,7 @@ export default function ClientePainel({ proposta, desabilitado, onSalvar }: Clie
 
         {mostrarBusca ? (
           <div className="mb-3">
+            <SugestaoClienteChatwoot onSelecionar={(c) => void selecionar(c)} desabilitado={estado === "salvando"} />
             <TomadorAthosSearch onSelecionar={(c) => void selecionar(c)} disabled={estado === "salvando"} />
             <div className="small text-muted mt-2">
               Órgão não encontrado? Cadastre o cliente no Athos desktop e busque de novo, ou use &quot;Cliente sem
