@@ -140,6 +140,194 @@ describe("propostas-lista.util (P56-L1)", () => {
     });
   });
 
+  describe("planilha com TAB", () => {
+    it("4 colunas com ITEM: a coluna do numero do item e ignorada", () => {
+      const l = umaLinha("1\tBrinquedo A\tUN\t12");
+      expect(l).toMatchObject({ nome: "Brinquedo A", unidade: "UN", quantidade: "12" });
+      expect(l.erro).toBeUndefined();
+    });
+
+    it("linha do pedido real: '3<TAB>Tatame 1m x 1m 20cm<TAB>UN<TAB>48'", () => {
+      expect(umaLinha("3\tTatame 1m x 1m 20cm\tUN\t48")).toMatchObject({
+        nome: "Tatame 1m x 1m 20cm",
+        unidade: "UN",
+        quantidade: "48",
+      });
+    });
+
+    it("3 colunas: nome, unidade, quantidade", () => {
+      expect(umaLinha("Tatame 1m x 1m 20cm\tUN\t48")).toMatchObject({
+        nome: "Tatame 1m x 1m 20cm",
+        unidade: "UN",
+        quantidade: "48",
+      });
+    });
+
+    it("3 colunas: nome, quantidade, unidade", () => {
+      expect(umaLinha("Caneta\t10\tCX")).toMatchObject({ nome: "Caneta", quantidade: "10", unidade: "CX" });
+    });
+
+    it("3 colunas com unidade conhecida antes do nome troca as duas", () => {
+      expect(umaLinha("CX\tCaneta azul\t10")).toMatchObject({ nome: "Caneta azul", quantidade: "10", unidade: "CX" });
+    });
+
+    it("2 colunas por TAB: nome e quantidade", () => {
+      expect(umaLinha("Caneta\t10")).toMatchObject({ nome: "Caneta", quantidade: "10" });
+    });
+
+    it("colunas vazias no fim sao descartadas", () => {
+      expect(umaLinha("Caneta\t10\t\t")).toMatchObject({ nome: "Caneta", quantidade: "10" });
+    });
+
+    it("TAB com uma unica coluna cai nas regras de texto livre", () => {
+      expect(umaLinha("Caneta 10\t")).toMatchObject({ nome: "Caneta", quantidade: "10" });
+    });
+
+    it("inteiro na primeira coluna com menos de 4 colunas NAO e tratado como ITEM", () => {
+      // 3 colunas: o 2 e a unica coluna numerica (quantidade), nao um numero de item.
+      expect(umaLinha("2\tCaneta\tUN")).toMatchObject({ nome: "Caneta", quantidade: "2", unidade: "UN" });
+    });
+
+    it("5 ou mais colunas e erro de colunas demais", () => {
+      const l = umaLinha("1\tBrinquedo A\tUN\t12\textra");
+      expect(l.erro).toContain("colunas demais");
+      expect(l.quantidade).toBeUndefined();
+    });
+
+    it("4 colunas cuja primeira nao e inteira e erro de colunas demais", () => {
+      expect(umaLinha("A1\tBrinquedo A\tUN\t12").erro).toContain("colunas demais");
+      expect(umaLinha("1,5\tBrinquedo A\tUN\t12").erro).toContain("colunas demais");
+    });
+
+    it("duas colunas numericas e erro", () => {
+      const l = umaLinha("Caneta\t10\t20");
+      expect(l.erro).toContain("numerica");
+      expect(l.quantidade).toBeUndefined();
+    });
+
+    it("nenhuma coluna numerica e erro", () => {
+      const l = umaLinha("Caneta\tazul");
+      expect(l.erro).toContain("quantidade");
+      expect(l.quantidade).toBeUndefined();
+    });
+
+    it("unidade com mais de 10 caracteres e erro", () => {
+      const l = umaLinha("Caneta\t10\tCAIXA GRANDE");
+      expect(l.erro).toContain("unidade longa demais");
+      expect(l.quantidade).toBeUndefined();
+    });
+
+    it("milhar ambiguo numa coluna de planilha e erro", () => {
+      const l = umaLinha("1\tParafuso\tUN\t1.000");
+      expect(l.erro).toContain("milhar");
+      expect(l.quantidade).toBeUndefined();
+    });
+  });
+
+  describe("cabecalho", () => {
+    it("'ITEM<TAB>MATERIAL<TAB>UNIDADE<TAB>QUANTIDADE' e ignorada, sem erro", () => {
+      const l = umaLinha("ITEM\tMATERIAL\tUNIDADE\tQUANTIDADE");
+      expect(l.ignorada).toBe(true);
+      expect(l.erro).toBeUndefined();
+    });
+
+    it("compara sem acento e sem diferenciar maiuscula, tambem com ponto e virgula", () => {
+      expect(umaLinha("Descrição; Qtd").ignorada).toBe(true);
+      expect(umaLinha("item\tdescricao\tund\tqtde").ignorada).toBe(true);
+    });
+
+    it("conta em ignoradas, nao em invalidas", () => {
+      const a = analisarListaProposta("ITEM\tMATERIAL\tUNIDADE\tQUANTIDADE\n1\tCaneta\tUN\t5");
+      expect(a.ignoradas).toBe(1);
+      expect(a.invalidas).toBe(0);
+      expect(a.validas).toBe(1);
+    });
+
+    it("uma unica palavra de cabecalho nao basta (pode ser um item)", () => {
+      expect(umaLinha("Material; 10")).toMatchObject({ nome: "Material", quantidade: "10" });
+    });
+
+    it("coluna numerica impede que a linha seja tratada como cabecalho", () => {
+      const l = umaLinha("Item\tQuantidade\t10");
+      expect(l.ignorada).toBeUndefined();
+    });
+  });
+
+  describe("colagem completa de planilha de brinquedos", () => {
+    const colagem = [
+      "ITEM\tMATERIAL\tUNIDADE\tQUANTIDADE",
+      "1\tBola de borracha\tUN\t12",
+      "2\tTatame 1m x 1m 20cm\tUN\t48",
+      "",
+      "3\tCorda de pular\tUN\t20",
+      "4\tPiao de madeira\tUN\t1.000",
+      "5\tQuebra-cabeca 100 pecas\tCX\t8",
+      "   ",
+      "6\tBlocos de montar\tKIT\t15",
+      "7\tMassa de modelar\tCX\t2,5",
+      "8\tBambole\tUN\t30",
+      "Peteca\tUN\t",
+      "10\tBoliche infantil\tJG\t6",
+      "11\tJogo da memoria\tUN\t25",
+      "12\tTunel de tecido\tUN\t4",
+    ].join("\r\n");
+
+    it("conta validas, ignoradas e invalidas e preserva a numeracao de linha", () => {
+      const a = analisarListaProposta(colagem);
+      expect(a.linhas).toHaveLength(13);
+      expect(a.ignoradas).toBe(1);
+      expect(a.invalidas).toBe(2); // 1.000 (milhar ambiguo) e "Peteca" (sem coluna numerica)
+      expect(a.validas).toBe(10);
+      expect(a.linhas[0].ignorada).toBe(true);
+      expect(a.linhas[0].linha).toBe(1);
+      // linha 4 e vazia, linha 8 so tem espacos: nao entram na saida e nao deslocam a numeracao.
+      expect(a.linhas.map((l) => l.linha)).toEqual([1, 2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15]);
+      const piao = a.linhas.find((l) => l.textoOriginal.includes("Piao"));
+      expect(piao?.erro).toContain("milhar");
+      const peteca = a.linhas.find((l) => l.textoOriginal.includes("Peteca"));
+      expect(peteca?.erro).toBeDefined();
+      const massa = a.linhas.find((l) => l.textoOriginal.includes("Massa"));
+      expect(massa).toMatchObject({ quantidade: "2.5", unidade: "CX", nome: "Massa de modelar" });
+    });
+  });
+
+  describe("limites e entrada hostil", () => {
+    it("250 linhas devolvem 250 entradas (o limite de 200 e do servico)", () => {
+      const texto = Array.from({ length: 250 }, (_, i) => `Item ${i + 1}; 1`).join("\n");
+      const a = analisarListaProposta(texto);
+      expect(a.linhas).toHaveLength(250);
+      expect(a.validas).toBe(250);
+    });
+
+    it("20000 caracteres sem quebra de linha processam em menos de 200 ms", () => {
+      for (const texto of ["a".repeat(20000), "1".repeat(20000), "a ".repeat(10000), "1,".repeat(10000)]) {
+        const inicio = Date.now();
+        const a = analisarListaProposta(texto);
+        expect(Date.now() - inicio).toBeLessThan(200);
+        expect(a.linhas).toHaveLength(1);
+        expect(a.linhas[0].erro).toBeDefined();
+      }
+    });
+
+    it("5000 repeticoes de ';' processam rapido e nao estouram", () => {
+      const inicio = Date.now();
+      const a = analisarListaProposta(";".repeat(5000));
+      expect(Date.now() - inicio).toBeLessThan(200);
+      expect(a.linhas).toHaveLength(1);
+      expect(a.linhas[0].erro).toBeDefined();
+      const b = analisarListaProposta("a;".repeat(5000));
+      expect(b.linhas).toHaveLength(1);
+      expect(b.linhas[0].erro).toContain("colunas demais");
+    });
+
+    it("5000 TABs processam rapido", () => {
+      const inicio = Date.now();
+      const a = analisarListaProposta(`x${"\t".repeat(5000)}x`);
+      expect(Date.now() - inicio).toBeLessThan(200);
+      expect(a.linhas[0].erro).toContain("colunas demais");
+    });
+  });
+
   describe("linhas", () => {
     it("linhas vazias sao ignoradas e a numeracao original e preservada", () => {
       const a = analisarListaProposta("Caneta; 10\n\n   \nLapis; 5\nBorracha");
