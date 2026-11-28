@@ -201,7 +201,68 @@ export function linhaEstado(item: {
 }
 
 /**
- * Habilitacao do botao que lanca a proposta no Athos (acao one-way, D-07): exige a ciencia do operador, o
+ * Numero exibido da proposta: o numero proprio ("P-0001", pronto do servidor) ou, em proposta legada sem numero
+ * proprio, o numero do orcamento do Athos como texto. Sem nenhum dos dois = null (rascunho).
+ */
+export function numeroDaProposta(proposta: {
+  numeroExibicao?: string | null;
+  idorcamentoAthos?: number | null;
+}): string | null {
+  const proprio = proposta?.numeroExibicao;
+  if (typeof proprio === "string" && proprio.trim() !== "") return proprio.trim();
+  const athos = proposta?.idorcamentoAthos;
+  if (typeof athos === "number" && Number.isInteger(athos)) return String(athos);
+  return null;
+}
+
+function textoPreenchido(valor: unknown): string | null {
+  if (typeof valor !== "string") return null;
+  const limpo = valor.trim();
+  return limpo === "" ? null : limpo;
+}
+
+/**
+ * Nome do cliente da proposta: o digitado (`clienteOverride.razaoSocial`) vence; senao a razao social do Athos,
+ * senao o nome fantasia. Texto vazio ou so de espacos conta como ausente. Sem nome = null.
+ */
+export function nomeClienteProposta(proposta: {
+  cliente?: { razaoSocial?: string | null; nomeFantasia?: string | null } | null;
+  clienteOverride?: { razaoSocial?: string | null } | null;
+}): string | null {
+  return (
+    textoPreenchido(proposta?.clienteOverride?.razaoSocial) ??
+    textoPreenchido(proposta?.cliente?.razaoSocial) ??
+    textoPreenchido(proposta?.cliente?.nomeFantasia)
+  );
+}
+
+/**
+ * O que falta para gerar, em frases pt-BR e na ordem do servidor (cliente, itens, linhas sem preco). Lista vazia =
+ * pode gerar. E so explicacao: quem decide e o servidor, que recusa o mesmo.
+ */
+export function bloqueiosParaGerar(entrada: {
+  itens: ReadonlyArray<{ sequencia: number; semPreco?: boolean | null }>;
+  clienteNome: string | null | undefined;
+}): string[] {
+  const bloqueios: string[] = [];
+  if (textoPreenchido(entrada?.clienteNome) === null) {
+    bloqueios.push("Informe o cliente da proposta (do Athos ou digitado).");
+  }
+  const itens = Array.isArray(entrada?.itens) ? entrada.itens : [];
+  if (itens.length === 0) {
+    bloqueios.push("Adicione pelo menos um item.");
+  }
+  const semPreco = itens.filter((i) => i?.semPreco === true).map((i) => i.sequencia);
+  if (semPreco.length > 0) {
+    bloqueios.push(
+      `Itens sem preço: ${semPreco.length === 1 ? "linha" : "linhas"} ${semPreco.join(", ")}. Informe o preço final ou aplique a margem.`,
+    );
+  }
+  return bloqueios;
+}
+
+/**
+ * Habilitacao do botao que gera a proposta (acao one-way, D-07): exige a ciencia do operador, o
  * nome do assinante com ao menos um caractere nao espaco e nenhuma chamada pendente (sem duplo disparo).
  */
 export function podeGerar(entrada: { ciencia: boolean; assinanteNome: string; pendente: boolean }): boolean {

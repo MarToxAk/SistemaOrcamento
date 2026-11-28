@@ -19,6 +19,8 @@ import {
   classeStatus,
   formatarDinheiro,
   mensagemDeErro,
+  nomeClienteProposta,
+  numeroDaProposta,
   podeEditar,
   rotuloStatus,
   type ItemLote,
@@ -60,7 +62,7 @@ function BannerStatus({ proposta }: { proposta: PropostaDetalhe }) {
   if (proposta.status === "RASCUNHO") {
     return (
       <div className="alert alert-secondary" role="status">
-        Rascunho: ainda não foi lançado no Athos e pode ser editado.
+        Rascunho: ainda não foi gerado e pode ser editado.
       </div>
     );
   }
@@ -71,10 +73,17 @@ function BannerStatus({ proposta }: { proposta: PropostaDetalhe }) {
       </div>
     );
   }
-  const texto =
-    proposta.idorcamentoAthos != null
-      ? `Proposta nº ${proposta.idorcamentoAthos} lançada no Athos. Não pode ser editada; duplique para alterar.`
-      : "Proposta cancelada antes de ser lançada. Não pode ser editada; duplique para alterar.";
+  const numero = numeroDaProposta(proposta);
+  let texto: string;
+  if (numero === null) {
+    texto = "Proposta cancelada antes de ser gerada. Não pode ser editada; duplique para alterar.";
+  } else if (proposta.numeroExibicao && proposta.idorcamentoAthos != null) {
+    texto = `Proposta ${numero} gerada. Não pode ser editada; duplique para alterar. Lançada no Athos: orçamento nº ${proposta.idorcamentoAthos}.`;
+  } else if (proposta.numeroExibicao) {
+    texto = `Proposta ${numero} gerada. Não pode ser editada; duplique para alterar.`;
+  } else {
+    texto = `Proposta nº ${numero} lançada no Athos. Não pode ser editada; duplique para alterar.`;
+  }
   return (
     <div className="alert alert-warning" role="status">
       {texto}
@@ -277,7 +286,8 @@ function DetalheProposta({ id }: { id: string }) {
     );
   }
 
-  const nomeCliente = proposta.cliente?.razaoSocial ?? proposta.cliente?.nomeFantasia ?? null;
+  const nomeCliente = nomeClienteProposta(proposta);
+  const numeroProposta = numeroDaProposta(proposta);
   // Regra de edicao decidida em um so lugar (D-08) e repassada aos paineis e a tabela.
   const desabilitado = !podeEditar(proposta.status);
 
@@ -287,7 +297,7 @@ function DetalheProposta({ id }: { id: string }) {
         <div className="pa-card-header">
           <div className="d-flex flex-wrap align-items-center gap-2">
             <span className="fw-semibold">
-              {proposta.idorcamentoAthos != null ? `Proposta ${proposta.idorcamentoAthos}` : "Proposta (rascunho)"}
+              {numeroProposta !== null ? `Proposta ${numeroProposta}` : "Proposta (rascunho)"}
             </span>
             <span className={`badge ${classeStatus(proposta.status)}`}>{rotuloStatus(proposta.status)}</span>
           </div>
@@ -296,7 +306,7 @@ function DetalheProposta({ id }: { id: string }) {
           <div className="row g-3">
             <div className="col-md-8">
               <div className="small text-muted">Cliente</div>
-              <div>{nomeCliente ? String(nomeCliente) : "Sem cliente"}</div>
+              <div>{nomeCliente ?? "Sem cliente"}</div>
             </div>
             <div className="col-md-4">
               <div className="small text-muted">Total</div>

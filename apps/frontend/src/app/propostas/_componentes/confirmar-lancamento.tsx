@@ -5,8 +5,10 @@ import type { Assinante } from "../_shared/tipos";
 import { formatarDinheiro, podeGerar } from "../_shared/formatadores";
 
 interface ConfirmarLancamentoProps {
-  /** Resumo do que sera lancado (texto ja formatado pelo servidor/formatadores; nada e calculado aqui). */
+  /** Resumo do que sera gerado (texto ja formatado pelo servidor/formatadores; nada e calculado aqui). */
   resumo: { cliente: string; quantidadeItens: number; total: string };
+  /** O que falta para gerar (mesmo criterio do servidor, que continua decidindo); nao vazio trava o botao. */
+  bloqueios: string[];
   /** Valores iniciais do assinante (os da proposta, mantidos pela pagina). */
   assinanteInicial: Assinante;
   /** Verdadeiro enquanto a chamada de gerar esta em andamento: o botao fica travado (sem duplo disparo). */
@@ -18,12 +20,14 @@ interface ConfirmarLancamentoProps {
 }
 
 /**
- * Confirmacao explicita do lancamento no Athos de producao (D-07): acao one-way, a proposta deixa de ser editavel
- * (D-08) e o cancelamento e so local (D-10). O botao de confirmar e decidido por `podeGerar` (ciencia, assinante
- * preenchido e nenhuma chamada pendente). Todo texto e renderizado como texto React.
+ * Confirmacao explicita de gerar a proposta (Fase 56): emite o PDF oficial com numero proprio, a proposta deixa de
+ * ser editavel (D-08) e o cancelamento e so local (D-10). O botao de confirmar e decidido por `podeGerar` (ciencia,
+ * assinante preenchido e nenhuma chamada pendente) e fica travado enquanto houver `bloqueios`. Todo texto e
+ * renderizado como texto React.
  */
 export default function ConfirmarLancamento({
   resumo,
+  bloqueios,
   assinanteInicial,
   pendente,
   erro,
@@ -42,7 +46,7 @@ export default function ConfirmarLancamento({
     return () => window.removeEventListener("keydown", aoTeclar);
   }, [pendente, onCancelar]);
 
-  const habilitado = podeGerar({ ciencia, assinanteNome: assinante.nome, pendente });
+  const habilitado = bloqueios.length === 0 && podeGerar({ ciencia, assinanteNome: assinante.nome, pendente });
 
   return (
     <>
@@ -52,15 +56,25 @@ export default function ConfirmarLancamento({
           <div className="modal-content">
             <div className="modal-header">
               <h5 className="modal-title" id={titulo}>
-                Gerar proposta e lançar no Athos
+                Gerar proposta
               </h5>
             </div>
             <div className="modal-body">
-              <div className="alert alert-danger" role="alert">
-                Isto cria um orçamento REAL no Athos de produção com os itens e preços desta proposta. Depois de
-                lançada, a proposta não pode mais ser editada (só duplicada) e o cancelamento no sistema é apenas
-                local: o orçamento continua aberto no Athos e deve ser cancelado pelo Balcão.
+              <div className="alert alert-warning" role="alert">
+                Gerar emite o PDF oficial com número próprio. Depois de gerada, a proposta não pode mais ser editada
+                (só duplicada) e o cancelamento é apenas local, no sistema.
               </div>
+
+              {bloqueios.length > 0 ? (
+                <div className="alert alert-danger" role="alert">
+                  <div className="fw-semibold mb-1">Ainda falta para gerar:</div>
+                  <ul className="mb-0 ps-3">
+                    {bloqueios.map((b) => (
+                      <li key={b}>{b}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
 
               <dl className="row small mb-3">
                 <dt className="col-sm-4">Cliente</dt>
@@ -126,7 +140,7 @@ export default function ConfirmarLancamento({
                   onChange={(e) => setCiencia(e.target.checked)}
                 />
                 <label className="form-check-label" htmlFor={`${titulo}-ciencia`}>
-                  Entendi e quero lançar no Athos
+                  Entendi e quero gerar a proposta
                 </label>
               </div>
 
@@ -146,7 +160,7 @@ export default function ConfirmarLancamento({
                 disabled={!habilitado}
                 onClick={() => onConfirmar(assinante)}
               >
-                {pendente ? "Lançando..." : "Gerar proposta e lançar no Athos"}
+                {pendente ? "Gerando..." : "Gerar proposta"}
               </button>
             </div>
           </div>
