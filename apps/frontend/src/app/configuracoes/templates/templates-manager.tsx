@@ -15,6 +15,9 @@ const FAMILIAS: { valor: FamiliaTemplate; rotulo: string }[] = [
   { valor: "PROPOSTA", rotulo: "Proposta" },
 ];
 
+// Quick 261128-g1i: familias que oferecem o download do template base com instrucoes para IA.
+const FAMILIAS_COM_BASE: FamiliaTemplate[] = ["PROPOSTA"];
+
 type PdfTemplateSummary = {
   id: string;
   name: string;
@@ -43,6 +46,7 @@ export default function TemplatesManager() {
   const [uploadErro, setUploadErro] = useState("");
   const [uploadLoading, setUploadLoading] = useState(false);
   const [previewUploadLoading, setPreviewUploadLoading] = useState(false);
+  const [baixandoBase, setBaixandoBase] = useState(false);
 
   // Gate de senha (D-03 opcao "a"): null = ainda checando; true/false definido.
   const [authed, setAuthed] = useState<boolean | null>(null);
@@ -152,6 +156,36 @@ export default function TemplatesManager() {
     window.open(url, "_blank", "noopener,noreferrer");
     // libera o objeto apos um tempo razoavel para a aba abrir o PDF
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
+  async function handleBaixarBase() {
+    setUploadErro("");
+    setBaixandoBase(true);
+    try {
+      const response = await fetch(`/api/admin/templates/base?familia=${familia}`, { cache: "no-store" });
+      if (!response.ok) {
+        if (response.status === 401) {
+          setAuthed(false);
+          setPasswordRequired(true);
+          return;
+        }
+        const data = (await response.json().catch(() => ({}))) as { error?: string; message?: string };
+        throw new Error(data?.error || data?.message || "Falha ao baixar o template base.");
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `template-base-${familia.toLowerCase()}.hbs`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (error) {
+      setUploadErro(error instanceof Error ? error.message : "Falha ao baixar o template base.");
+    } finally {
+      setBaixandoBase(false);
+    }
   }
 
   async function handleAtivar(template: PdfTemplateSummary) {
@@ -546,6 +580,28 @@ export default function TemplatesManager() {
               Cole o conteudo do arquivo <code>.hbs</code>/HTML abaixo ou selecione um arquivo do seu
               computador. Conteudo com scripts ou tags potencialmente perigosas e rejeitado pelo servidor.
             </p>
+
+            {FAMILIAS_COM_BASE.includes(familia) && (
+              <div className="d-flex flex-wrap align-items-center gap-3 mb-3">
+                <p className="text-muted small mb-0 flex-grow-1">
+                  Peca a uma IA um novo layout: baixe o template base, entregue o arquivo a IA e envie o resultado
+                  aqui; ele ja traz as instrucoes e os dados de exemplo.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-outline-primary"
+                  disabled={baixandoBase}
+                  onClick={() => void handleBaixarBase()}
+                >
+                  {baixandoBase ? (
+                    <span className="spinner-border spinner-border-sm me-1" />
+                  ) : (
+                    <i className="bi bi-download me-1" />
+                  )}
+                  Baixar template base
+                </button>
+              </div>
+            )}
 
             {uploadErro && (
               <div className="alert alert-danger" role="alert">

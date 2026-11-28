@@ -16,47 +16,9 @@ type ExpressResponse = any;
 
 import { AdminOnly } from "../security/admin.decorator";
 import { QuotesPdfStorageService } from "../quotes/quotes-pdf-storage.service";
+import { gerarTemplateBase, MOCK_QUOTE_PAYLOAD } from "./pdf-templates.base";
 import { PdfTemplatesService } from "./pdf-templates.service";
 import { PdfTemplateSummary } from "./pdf-templates.types";
-
-/**
- * Payload de orçamento MOCK usado exclusivamente no preview (D-08).
- * Nunca persiste nada no banco/MinIO — apenas alimenta o render hardened
- * para o admin visualizar o layout do template antes de ativar/salvar.
- */
-const MOCK_QUOTE_PAYLOAD = {
-  idorcamento_interno: 999999,
-  idorcamento: 999999,
-  dataorcamento: new Date().toISOString(),
-  cliente: { nome: "Cliente Exemplo", telefone: "(12) 99999-9999", email: "cliente@exemplo.com" },
-  vendedorNome: "Vendedor Exemplo",
-  validade: "10 dias",
-  prazoEntrega: "5 dias úteis",
-  condicaoPagamento: "50% entrada + 50% na entrega",
-  observacoes: "Orçamento de exemplo gerado apenas para preview de template.",
-  itens: [
-    {
-      sequenciaitem: 1,
-      produto: { descricaoproduto: "Produto Exemplo A", descricaocurta: "Exemplo A" },
-      quantidadeitem: 2,
-      valoritem: 50,
-      valordesconto: 0,
-      orcamentovalorfinalitem: 100,
-    },
-    {
-      sequenciaitem: 2,
-      produto: { descricaoproduto: "Produto Exemplo B", descricaocurta: "Exemplo B" },
-      quantidadeitem: 1,
-      valoritem: 75,
-      valordesconto: 0,
-      orcamentovalorfinalitem: 75,
-    },
-  ],
-  carimbos: {
-    itens: [{ numero: 1, carimbo: "BORRACHA", dimensoes: "10x5cm", descricao: "Exemplo de carimbo" }],
-  },
-  totais: { valor: 175, desconto: 0, valoracrescimo: 0 },
-};
 
 /**
  * Converte o texto recebido (query/body) para o enum PdfTemplateFamilia.
@@ -87,6 +49,25 @@ export class PdfTemplatesController {
   @AdminOnly()
   list(@Query("familia") familia?: string): Promise<PdfTemplateSummary[]> {
     return this.pdfTemplatesService.list(resolverFamilia(familia));
+  }
+
+  // ---------------------------------------------------------------------------
+  // GET /pdf-templates/base?familia=ORCAMENTO|PROPOSTA
+  //
+  // Baixa o template base (.hbs) da familia: instrucoes para IA + template padrao anotado +
+  // dados de exemplo. Apenas dados ficticios; nao toca em banco, ConfigService nem Athos.
+  // ---------------------------------------------------------------------------
+  @Get("base")
+  @AdminOnly()
+  baixarBase(@Query("familia") familia: string | undefined, @Res() res: ExpressResponse): void {
+    const resolvida = resolverFamilia(familia);
+    const texto = gerarTemplateBase(resolvida);
+
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="template-base-${resolvida.toLowerCase()}.hbs"`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "no-store");
+    res.send(texto);
   }
 
   @Post()
