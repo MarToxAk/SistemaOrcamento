@@ -34,6 +34,7 @@ import {
   AtualizarStatusPropostaDto,
   CreatePropostaDto,
   GerarPropostaDto,
+  LancarNoAthosDto,
   ListarPropostasQueryDto,
   PreviewTemplatePropostaDto,
   SalvarConfigBancariaDto,
@@ -49,6 +50,7 @@ import {
   PropostaComPulados,
   PropostaDetalhe,
   PropostaGerada,
+  PropostaLancadaNoAthos,
   PropostaListagem,
   PropostaRecuperada,
   PropostasService,
@@ -233,10 +235,33 @@ export class PropostasController {
     return this.propostasService.gerar(id, dto);
   }
 
+  /**
+   * Lancar no Athos: acao OPCIONAL e posterior a gerar; cria o orcamento no Athos de PRODUCAO a partir de uma proposta
+   * ja gerada (ENVIADA), uma unica vez, e NAO muda o PDF emitido, o numero proprio nem o snapshot.
+   *
+   * RISCO ACEITO PELO USUARIO (T-56-26): esta rota e propositalmente ABERTA (sem `@AdminOnly()` e sem senha) por decisao
+   * explicita do usuario. Quem tiver o link da proposta e a chave interna consegue lancar no Athos de producao.
+   * As guardas sao: a flag PROPOSTA_ESCRITA_ATIVA, `confirmar: true` (caixa de ciencia da tela), so proposta ENVIADA,
+   * uma vez so (reserva por compare-and-set), so com cliente e itens do Athos, e o Throttle sensivel.
+   * A senhaBalcao da resposta segue oculta sem chave admin (OcultarSenhaBalcaoInterceptor).
+   */
+  @Post(":id/lancar-no-athos")
+  @Throttle({ default: THROTTLE_SENSITIVE })
+  @ApiOperation({
+    summary: "Lancar no Athos (opcional, uma vez): cria o orcamento a partir de uma proposta ja gerada; o PDF nao muda",
+  })
+  async lancarNoAthos(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Body() dto: LancarNoAthosDto,
+  ): Promise<PropostaLancadaNoAthos> {
+    return this.propostasService.lancarNoAthos(id, dto);
+  }
+
   @Post(":id/recuperar")
   @Throttle({ default: THROTTLE_SENSITIVE })
   @ApiOperation({
-    summary: "Recuperar proposta presa em lancamento (somente apos 120 s): finaliza pelo marcador ref sem novo INSERT no Athos",
+    summary:
+      "Recuperar lancamento preso (LANCANDO legada ou reserva do Lancar no Athos; somente apos 120 s): finaliza pelo marcador ref sem novo INSERT, ou libera a reserva",
   })
   async recuperar(@Param("id", new ParseUUIDPipe()) id: string): Promise<PropostaRecuperada> {
     return this.propostasService.recuperarLancamento(id);
