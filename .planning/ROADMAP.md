@@ -500,6 +500,38 @@ Usar a skill ui-ux-pro-max no planejamento: /gsd-discuss-phase 58 -> /gsd-ui-pha
 Plans:
 - [ ] TBD (run /gsd-plan-phase 58 to break down)
 
+### Phase 57: Melhorias da proposta: margem em todos, importar orcamento do Athos e acesso sem senha
+
+**Goal:** Ajustes da proposta comercial (Fase 55) pedidos pelo usuario em 2026-11-28, reunidos em fase normal do GSD
+(em vez de tarefas rapidas):
+1. Tirar o "Ajuste %" por item (ficam Margem % sobre o custo e Preco final R$) e trocar "Aplicar % em todos" por
+   "Aplicar margem em todos os itens" (itens sem custo pulados com aviso) - pendencia 2026-11-28-proposta-tirar-ajuste-percentual.
+2. Nova proposta a partir de um orcamento do Athos pelo numero (leitura somente; decidir preco do orcamento x preco
+   atual, desconto do orcamento, e que o lancamento cria um orcamento novo) - pendencia 2026-11-28-proposta-importar-orcamento-do-athos.
+3. Propostas sem senha com o mesmo acesso de /orcamento e /status (inclui gerar e lancar); Configuracoes segue com
+   senha - pendencia 2026-11-28-senha-de-propostas-para-funcionario.
+**Depende de:** PR #87 (ajuste MARGEM) mergeado na main.
+**Requirements**: TBD
+**Depends on:** Phase 56
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 57 to break down)
+
+### Phase 58: Padronizacao visual de todas as paginas do frontend
+
+**Goal:** Todas as paginas do frontend com a mesma aparencia das paginas novas de Propostas e de Contas a receber
+(AdminShell, pa-card, tipografia e componentes da skill bom-custo-design), sem mudar comportamento. Separada da
+Fase 57 por decisao do usuario em 2026-11-28. Auditar cada rota de apps/frontend/src/app e alinhar as que fogem do
+padrao (ex.: /orcamento, /orcamento/novo, /orcamento/[id], /status, /cupons, Configuracoes, pesquisa publica).
+Usar a skill ui-ux-pro-max no planejamento: /gsd-discuss-phase 58 -> /gsd-ui-phase 58 (UI-SPEC) -> /gsd-plan-phase 58.
+**Requirements**: TBD
+**Depends on:** Phase 57
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 58 to break down)
+
 ---
 
 > **Fechamento em 2026-11-28 (decisao do usuario):** as fases 41, 42, 43, 44, 45, 46, 47, 48, 49, 51, 52, 53, 54 foram marcadas como concluidas
