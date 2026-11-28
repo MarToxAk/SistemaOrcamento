@@ -39,8 +39,8 @@ function agruparMilhares(inteiro: string): string {
   return inteiro.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 }
 
-/** "3.85" = "R$ 3,85"; "1234567.89" = "R$ 1.234.567,89"; "-3.45" = "-R$ 3,45"; vazio ou invalido = "—". */
-export function formatarDinheiro(texto: string): string {
+/** "3.85" = "R$ 3,85"; "1234567.89" = "R$ 1.234.567,89"; "-3.45" = "-R$ 3,45"; vazio, invalido ou ausente = "—". */
+export function formatarDinheiro(texto: string | null | undefined): string {
   const d = lerDecimal(texto);
   if (!d) return SEM_VALOR;
   const r = arredondar(d, 2);
@@ -57,12 +57,46 @@ export function formatarQuantidade(texto: string): string {
   return `${d.negativo && !ehZero ? "-" : ""}${inteiro}${fracao ? `,${fracao}` : ""}`;
 }
 
-/** Half-up para 1 casa: "66.675" = "66,7%"; "-3.448" = "-3,4%"; "0.000" = "0,0%"; null ou invalido = "—". */
+/**
+ * Margem como markup sobre o custo, (preco - custo) / custo (D-27 revisado). Half-up para 1 casa:
+ * "350.000" = "350,0%"; "-3.333" = "-3,3%"; "0.000" = "0,0%"; null (sem custo) ou invalido = "—".
+ */
 export function formatarMargem(texto: string | null): string {
   const d = lerDecimal(texto);
   if (!d) return SEM_VALOR;
   const r = arredondar(d, 1);
   return `${r.negativo ? "-" : ""}${agruparMilhares(r.inteiro)},${r.fracao}%`;
+}
+
+/** Verdadeiro so para decimal em texto maior que zero ("15.600"); null, vazio, zero, negativo ou invalido = falso. */
+export function temCusto(custoUnitario: string | null | undefined): boolean {
+  const d = lerDecimal(custoUnitario);
+  if (!d) return false;
+  return /[1-9]/.test(d.inteiro) || /[1-9]/.test(d.fracao) ? !d.negativo : false;
+}
+
+export type TipoAjusteTela = "NENHUM" | "PERCENTUAL" | "VALOR" | "MARGEM";
+
+/** Tipos de ajuste oferecidos no seletor, em ordem fixa; MARGEM so quando o item tem custo (D-31). */
+export function tiposDeAjuste(custoUnitario: string | null | undefined): TipoAjusteTela[] {
+  const base: TipoAjusteTela[] = ["NENHUM", "PERCENTUAL", "VALOR"];
+  return temCusto(custoUnitario) ? [...base, "MARGEM"] : base;
+}
+
+/** Rotulo do tipo de ajuste no seletor; tipo desconhecido volta como veio. */
+export function rotuloAjuste(tipo: string): string {
+  switch (tipo) {
+    case "NENHUM":
+      return "Nenhum";
+    case "PERCENTUAL":
+      return "Percentual %";
+    case "VALOR":
+      return "Preço final R$";
+    case "MARGEM":
+      return "Margem %";
+    default:
+      return tipo;
+  }
 }
 
 /** Rotulo de exibicao do status; status desconhecido volta como veio. */

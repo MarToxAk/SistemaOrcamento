@@ -44,7 +44,7 @@ export interface ClienteOverride {
 }
 
 export interface AjusteItem {
-  tipo: "PERCENTUAL" | "VALOR";
+  tipo: "PERCENTUAL" | "VALOR" | "MARGEM";
   valor: string;
 }
 
@@ -62,8 +62,10 @@ export interface ItemProposta {
   ajuste: AjusteItem | null;
   precoUnitario: string;
   totalLinha: string;
-  custoUnitario: string;
-  margemPercentual: string;
+  /** null = produto sem custo no Athos (campo NULL ou zerado). */
+  custoUnitario: string | null;
+  /** Markup sobre o custo, (preco - custo) / custo; null = sem custo. */
+  margemPercentual: string | null;
   abaixoDoCusto: boolean;
 }
 
@@ -171,7 +173,8 @@ export interface ProdutoBusca {
   estoqueDeposito: string;
   permiteFracionar: boolean;
   unidade: string | null;
-  custoUnitario: string;
+  /** null = produto sem custo no Athos. */
+  custoUnitario: string | null;
 }
 
 /** Corpo de erro do backend (PropostaError) ou do proxy ({ error }). */

@@ -59,6 +59,9 @@ for (const [entrada, esperado] of quantidades) {
 // formatarMargem
 const margens = [
   ["66.675", "66,7%"],
+  ["350.000", "350,0%"],
+  ["246.000", "246,0%"],
+  ["-3.333", "-3,3%"],
   ["-3.448", "-3,4%"],
   ["0.000", "0,0%"],
   ["-0.04", "0,0%"],
@@ -72,6 +75,42 @@ for (const [entrada, esperado] of margens) {
     assert.equal(f.formatarMargem(entrada), esperado);
   });
 }
+
+// temCusto (D-12 revisado): so decimal maior que zero
+for (const [entrada, esperado] of [
+  ["15.600", true],
+  ["0.001", true],
+  [null, false],
+  [undefined, false],
+  ["", false],
+  ["0", false],
+  ["0.000", false],
+  ["-1.000", false],
+  ["abc", false],
+]) {
+  caso(`temCusto ${JSON.stringify(entrada)} = ${esperado}`, () => assert.equal(f.temCusto(entrada), esperado));
+}
+
+// tiposDeAjuste (D-31): MARGEM so com custo, ordem fixa
+caso("tiposDeAjuste com custo inclui MARGEM por ultimo, em ordem fixa", () => {
+  assert.deepEqual(f.tiposDeAjuste("15.600"), ["NENHUM", "PERCENTUAL", "VALOR", "MARGEM"]);
+});
+caso("tiposDeAjuste sem custo nao oferece MARGEM", () => {
+  for (const custo of [null, undefined, "", "0", "0.000", "-1.000", "x"]) {
+    assert.deepEqual(f.tiposDeAjuste(custo), ["NENHUM", "PERCENTUAL", "VALOR"]);
+  }
+});
+
+// rotuloAjuste: os mesmos rotulos do seletor
+caso("rotuloAjuste devolve os rotulos do seletor", () => {
+  assert.equal(f.rotuloAjuste("NENHUM"), "Nenhum");
+  assert.equal(f.rotuloAjuste("PERCENTUAL"), "Percentual %");
+  assert.equal(f.rotuloAjuste("VALOR"), "Preço final R$");
+  assert.equal(f.rotuloAjuste("MARGEM"), "Margem %");
+});
+caso("rotuloAjuste desconhecido volta como veio", () => {
+  assert.equal(f.rotuloAjuste("OUTRO"), "OUTRO");
+});
 
 // rotuloStatus e classeStatus
 const status = [
