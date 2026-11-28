@@ -33,18 +33,20 @@ Detalhes completos de cada milestone arquivados em `.planning/milestones/v{X.Y}-
 
 - [x] **Phase 39: Scaffold, Leitura e Spikes de Introspecão** - Spikes de introspecção no DB de referência (192.168.3.198), extração de validarFkExiste para util reutilizável, e endpoint GET de listagem enriquecida de componentes — tudo que não depende do write GRANT (completed 2026-06-30)
 - [x] **Phase 40: Write CRUD (POST + PATCH + DELETE + flag usaprodutocomposto)** - Quatro endpoints de escrita com validação dual de FK, gerenciamento transacional do flag, PK serial via RETURNING e mapeamento completo de erros Postgres; cobertura de testes Jest (completed 2026-09-04, verificação retroativa)
-- [ ] **Phase 43: Baixa automática de contas a receber no Athos**
-- [ ] **Phase 44: API de criação de orçamento no Athos para IA**
-- [ ] **Phase 45: Aviso de boletos a vencer e atrasados (alerta interno + e-mail automatico)**
-- [ ] **Phase 46: Mensagem de orçamento ao cliente com desconto e acréscimo corretos**
-- [ ] **Phase 47: Contas a receber: páginas separadas, boletos e notas fiscais PDF/XML**
-- [ ] **Phase 48: Contas a receber: escolher a ordenação (data, nome, pago)**
-- [ ] **Phase 49: Status ao cliente só no "pronto" e troca de status silenciosa**
+- [x] **Phase 41: Contas a Pagar: Layout, Painéis Fiscais e Fix EFI** *(fechada pelo usuario em 2026-11-28)*
+- [x] **Phase 42: E-mail de boleto com destinatários em cópia (CC)** *(fechada pelo usuario em 2026-11-28)*
+- [x] **Phase 43: Baixa automática de contas a receber no Athos** *(fechada pelo usuario em 2026-11-28)*
+- [x] **Phase 44: API de criação de orçamento no Athos para IA** *(fechada pelo usuario em 2026-11-28)*
+- [x] **Phase 45: Aviso de boletos a vencer e atrasados (alerta interno + e-mail automatico)** *(fechada pelo usuario em 2026-11-28)*
+- [x] **Phase 46: Mensagem de orçamento ao cliente com desconto e acréscimo corretos** *(fechada pelo usuario em 2026-11-28)*
+- [x] **Phase 47: Contas a receber: páginas separadas, boletos e notas fiscais PDF/XML** *(fechada pelo usuario em 2026-11-28)*
+- [x] **Phase 48: Contas a receber: escolher a ordenação (data, nome, pago)** *(fechada pelo usuario em 2026-11-28)*
+- [x] **Phase 49: Status ao cliente só no "pronto" e troca de status silenciosa** *(fechada pelo usuario em 2026-11-28)*
 - [x] **Phase 50: Contas a receber: boleto atualizado com juros e multa** (completed 2026-11-17)
-- [ ] **Phase 51: Chatwoot: etiquetas por fase, cliente frequente e delay humano no fechamento**
-- [ ] **Phase 52: Chatwoot CSAT com recompensa e convite do Google**
-- [ ] **Phase 53: Lançamento automático da venda no caixa do Athos com desconto do cupom**
-- [ ] **Phase 54: Pagamento PIX efetivo, comprovante EFI e NFS-e no orcamento**
+- [x] **Phase 51: Chatwoot: etiquetas por fase, cliente frequente e delay humano no fechamento** *(fechada pelo usuario em 2026-11-28)*
+- [x] **Phase 52: Chatwoot CSAT com recompensa e convite do Google** *(fechada pelo usuario em 2026-11-28)*
+- [x] **Phase 53: Lançamento automático da venda no caixa do Athos com desconto do cupom** *(fechada pelo usuario em 2026-11-28)*
+- [x] **Phase 54: Pagamento PIX efetivo, comprovante EFI e NFS-e no orcamento** *(fechada pelo usuario em 2026-11-28)*
 - [ ] **Phase 55: Proposta comercial atacado e revenda para orgaos publicos**
 
 ### Phase Details
@@ -139,6 +141,8 @@ Plans:
 
 ### Phase 41: Contas a Pagar: Layout, Painéis Fiscais e Fix EFI
 
+**Status:** concluida - fechada pelo usuario em 2026-11-28
+
 **Goal:** Redesenhar o dashboard de Contas a Receber (`/contas-receber`) com layout mais organizado (ordenação por nome/vencido/pago), painel consolidado de boletos a receber no topo, reconciliação automática de pagamento EFI via job agendado (hoje só webhook + botão manual), e indicadores fiscais de organização (aging de inadimplência, NFS-e emitida vs pendente, próximos vencimentos).
 
 **Nota:** título da fase mantém "Contas a Pagar" por conveniência de numeração, mas o escopo real é **Contas a Receber** — termo esclarecido em discuss-phase (ver `41-CONTEXT.md`).
@@ -155,14 +159,16 @@ Plans:
 
 ### Phase 42: E-mail de boleto com destinatários em cópia (CC)
 
+**Status:** concluida - fechada pelo usuario em 2026-11-28
+
 **Goal:** No envio de boleto por e-mail, o operador pode adicionar um ou mais e-mails extras como destinatários em cópia (CC), além do e-mail do cliente. (Escopo detalhado a definir no discuss-phase.)
 **Requirements**: CC-01, CC-02, CC-03, CC-04, CC-05 (IDs locais da fase — definidos em 42-01-PLAN.md)
 **Depends on:** Phase 41
 **Plans:** 2 plans
 
 Plans:
-- [ ] 42-01-PLAN.md — Wave 1 · Tracer: CC ponta a ponta (chips no modal -> proxy -> DTO -> normalização -> sendMail cc) + CC no histórico CobrancaEmailEnvio (D-01..D-05, D-07)
-- [ ] 42-02-PLAN.md — Wave 2 · Lista fixa de CC por cliente: tabela CobrancaEmailCcPadrao + GET/PUT + pré-preenchimento + checkbox "Salvar como padrão deste cliente" (D-01, D-02, D-06, D-07)
+- [x] 42-01-PLAN.md — Wave 1 · Tracer: CC ponta a ponta (chips no modal -> proxy -> DTO -> normalização -> sendMail cc) + CC no histórico CobrancaEmailEnvio (D-01..D-05, D-07)
+- [x] 42-02-PLAN.md — Wave 2 · Lista fixa de CC por cliente: tabela CobrancaEmailCcPadrao + GET/PUT + pré-preenchimento + checkbox "Salvar como padrão deste cliente" (D-01, D-02, D-06, D-07)
 
 ### Phase 43: Baixa automática de contas a receber no Athos
 
@@ -418,6 +424,12 @@ Plans:
 - [ ] 55-12-PLAN.md — checkpoints humanos: decisao one-way de ligar PROPOSTA_ESCRITA_ATIVA e conferencia do primeiro lancamento no Balcao (Wave 10)
 
 ---
+
+> **Fechamento em 2026-11-28 (decisao do usuario):** as fases 41, 42, 43, 44, 45, 46, 47, 48, 49, 51, 52, 53, 54 foram marcadas como concluidas
+> a pedido do usuario, por ja estarem em uso em producao. Nao houve nova verificacao: os relatorios dessas fases
+> estavam como "human_needed", desatualizados (arquivos alterados por fases posteriores) ou inexistentes (43, 49, 53, 54),
+> e os planos de homologacao 54-11 e 54-12 nao foram executados. O `gsd phase.complete` nao foi usado porque exige
+> o verificador rodando de novo em cada fase.
 
 ## Estado atual
 
