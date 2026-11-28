@@ -305,6 +305,13 @@ describe("PesquisaRevogacaoService.revogar", () => {
   beforeEach(() => {
     cancelarTodosEnviosFechamento();
     espiarLogs();
+    // Relogio fixo em AGORA: a fixture expira em 2026-11-27 e o servico compara com a hora atual
+    // (Date.now() e new Date()); sem isso o teste comecou a falhar sozinho depois dessa data.
+    // So a data e falsa: timers e microtasks continuam reais. useRealTimers no afterEach desfaz.
+    jest.useFakeTimers({
+      now: AGORA,
+      doNotFake: ["nextTick", "setImmediate", "clearImmediate", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "queueMicrotask", "hrtime", "performance"],
+    });
   });
 
   afterEach(() => {
