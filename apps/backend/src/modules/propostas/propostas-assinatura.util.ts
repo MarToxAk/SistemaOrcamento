@@ -1,7 +1,5 @@
 import { createHash, createPrivateKey, KeyObject, sign as rsaSign, X509Certificate } from "node:crypto";
 
-import type { ConfigService } from "@nestjs/config";
-
 import { SignPdf } from "@signpdf/signpdf";
 import { ANNOTATION_FLAGS, DEFAULT_BYTE_RANGE_PLACEHOLDER, SIG_FLAGS, Signer } from "@signpdf/utils";
 import forge from "node-forge";
@@ -501,7 +499,7 @@ function juntarCertificados(destino: X509Certificate[], origem: X509Certificate[
 export function resolverConfigAssinatura(config: FonteConfig, agora: Date): ConfigAssinatura {
   try {
     if (config.get<unknown>("PROPOSTA_ASSINATURA_ATIVA") !== "true") return { tipo: "DESLIGADA" };
-    const par = carregarParPemNfseNacional(config as ConfigService);
+    const par = carregarParPemNfseNacional(config);
     const invalida = (motivo: string): ConfigAssinatura => ({ tipo: "INVALIDA", motivo });
     // Sem par utilizavel: so e "sem certificado" (D-02) se NADA foi configurado. Metade do par ou um
     // _PATH que nao existe e um certificado configurado e quebrado: falha fechada (D-08).
@@ -531,7 +529,7 @@ export function resolverConfigAssinatura(config: FonteConfig, agora: Date): Conf
     const certificados: X509Certificate[] = [];
     juntarCertificados(certificados, doPar);
     try {
-      const pemCadeia = lerPemOpcional(config as ConfigService, "PROPOSTA_ASSINATURA_CADEIA_PEM", "PROPOSTA_ASSINATURA_CADEIA_PATH");
+      const pemCadeia = lerPemOpcional(config, "PROPOSTA_ASSINATURA_CADEIA_PEM", "PROPOSTA_ASSINATURA_CADEIA_PATH");
       if (pemCadeia) juntarCertificados(certificados, separarCertificadosPem(pemCadeia));
     } catch {
       avisos.push(AVISO.cadeiaIlegivel);
