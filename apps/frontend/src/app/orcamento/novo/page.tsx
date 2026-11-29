@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CARIMBOS_CONFIG } from "./carimbos-config";
+import styles from "./page.module.css";
 import RecursosBootstrap from "@/components/recursos-bootstrap";
 import AdminShell from "@/components/admin-shell/admin-shell";
 import EmpresaResumo from "@/components/admin-shell/empresa-resumo";
@@ -569,12 +570,16 @@ export default function PreencherOrcamentoPage() {
           subtitle={new Date(form.data || new Date()).toLocaleDateString("pt-BR")}
         >
           <EmpresaResumo />
-          <div className="orcamento-section bg-white rounded-bottom shadow-sm p-4">
-          <form className={`needs-validation${submitted ? " was-validated" : ""}`} noValidate onSubmit={gerarOrcamento}>
-            <div className="row mb-4 justify-content-center">
+          <form className={`${styles.formulario} needs-validation${submitted ? " was-validated" : ""}`} noValidate onSubmit={gerarOrcamento}>
+            <div className="pa-card">
+              <div className="pa-card-header">
+                <h2 className="h6 mb-0 fw-semibold">Carregar orçamento existente</h2>
+              </div>
+              <div className="pa-card-body">
+            <div className="row justify-content-center">
               <div className="col-md-6 text-center">
                 <div className="d-flex gap-2 justify-content-center align-items-end">
-                  <div className="flex-grow-1" style={{maxWidth: 300}}>
+                  <div className={`flex-grow-1 ${styles.campoNumero}`}>
                     <label htmlFor="numeroOrcamento" className="form-label">Número do Orçamento</label>
                     <input
                       type="text"
@@ -588,7 +593,7 @@ export default function PreencherOrcamentoPage() {
                   </div>
                   <button
                     type="button"
-                    className="btn btn-primary btn-lg px-4"
+                    className="btn btn-outline-secondary btn-lg px-4"
                     onClick={buscarOrcamento}
                     disabled={loading || !numeroBusca}
                   >
@@ -598,12 +603,19 @@ export default function PreencherOrcamentoPage() {
               </div>
             </div>
             {erro && (
-              <div className="alert alert-danger text-center">{erro}</div>
+              <div className="pa-empty pa-empty-erro mt-3 text-break" role="alert">{erro}</div>
             )}
             {sucesso && (
-              <div className="alert alert-success text-center">{sucesso}</div>
+              <div className="pa-empty pa-empty-sucesso mt-3 text-break" role="status">{sucesso}</div>
             )}
-            <div className="row mb-4">
+              </div>
+            </div>
+            <div className="pa-card">
+              <div className="pa-card-header">
+                <h2 className="h6 mb-0 fw-semibold">Dados do cliente</h2>
+              </div>
+              <div className="pa-card-body">
+            <div className="row g-3">
               <div className="col-md-6">
                 <label htmlFor="clienteNome" className="form-label">Nome do Cliente <span className="text-danger" aria-hidden="true">*</span></label>
                 <input type="text" className="form-control" id="clienteNome" value={form.cliente} onChange={e => setForm(f => ({...f, cliente: e.target.value}))} required />
@@ -619,7 +631,14 @@ export default function PreencherOrcamentoPage() {
                 <input type="email" className="form-control" id="clienteEmail" value={form.email} onChange={e => setForm(f => ({...f, email: e.target.value}))} />
               </div>
             </div>
-            <div className="row mb-4">
+              </div>
+            </div>
+            <div className="pa-card">
+              <div className="pa-card-header">
+                <h2 className="h6 mb-0 fw-semibold">Condições da proposta</h2>
+              </div>
+              <div className="pa-card-body">
+            <div className="row g-3">
               <div className="col-md-6">
                 <label htmlFor="observacoes" className="form-label">Observações da Proposta</label>
                 <textarea className="form-control" id="observacoes" rows={3} value={form.observacoes} onChange={e => setForm(f => ({...f, observacoes: e.target.value}))}></textarea>
@@ -653,24 +672,28 @@ export default function PreencherOrcamentoPage() {
                 </div>
               </div>
             </div>
-            <div className="row mb-4">
-              <div className="col-12">
-                <h5>Itens do Orçamento</h5>
-                <div className="table-responsive">
-                  <table className="table table-bordered">
-                    <thead className="table-light">
+              </div>
+            </div>
+            <div className="pa-card">
+              <div className="pa-card-header">
+                <h2 className="h6 mb-0 fw-semibold">Itens do Orçamento</h2>
+              </div>
+              <div className="pa-card-body pa-card-body-flush">
+                <div className="pa-table-scroll">
+                  <table className="pa-table">
+                    <thead>
                       <tr>
-                        <th>Descrição</th>
-                        <th className="text-center">Quantidade</th>
-                        <th className="text-end">Valor Unit.</th>
-                        <th className="text-end">Desconto</th>
-                        <th className="text-end">Total</th>
+                        <th scope="col">Descrição</th>
+                        <th scope="col" className="text-center">Quantidade</th>
+                        <th scope="col" className="text-end">Valor Unit.</th>
+                        <th scope="col" className="text-end">Desconto</th>
+                        <th scope="col" className="text-end">Total</th>
                       </tr>
                     </thead>
                     <tbody>
                       {form.itens.map((item, idx) => (
                         <tr key={idx}>
-                          <td>{item.descricao}</td>
+                          <td className="text-break">{item.descricao}</td>
                           <td className="text-center">{item.quantidade}</td>
                           <td className="text-end">{item.valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</td>
                           <td className="text-end">{item.desconto.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</td>
@@ -683,13 +706,14 @@ export default function PreencherOrcamentoPage() {
               </div>
             </div>
             {form.carimbos.length > 0 && (
-              <div className="row mb-4">
-                <div className="col-12">
-                  <div className="p-4 rounded" style={{ background: "#f8f9fa", borderLeft: "4px solid #7dc8aa" }}>
-                    <h5 className="mb-3"><i className="bi bi-stamp me-2"></i>Configuração do Carimbo Personalizado</h5>
+              <div className="pa-card">
+                <div className="pa-card-header">
+                  <h2 className="h6 mb-0 fw-semibold"><i className="bi bi-stamp me-2"></i>Configuração do Carimbo Personalizado</h2>
+                </div>
+                <div className="pa-card-body">
                     {quantidadeBorracha > 0 && quantidadeBorracha < quantidadeCarcaca && (
-                      <div className="alert alert-danger">
-                        <strong>Erro de proporção:</strong> {quantidadeCarcaca} carcaça(s) para apenas {quantidadeBorracha} borracha(s).
+                      <div className="pa-empty pa-empty-erro mb-3 text-break" role="alert">
+                        <span><strong>Erro de proporção:</strong> {quantidadeCarcaca} carcaça(s) para apenas {quantidadeBorracha} borracha(s).</span>
                       </div>
                     )}
                     <>
@@ -708,8 +732,7 @@ export default function PreencherOrcamentoPage() {
                         return (
                             <div
                               key={idx}
-                              className="mb-3 p-3 rounded"
-                              style={entradaBorracha ? { background: "#e8f4f8", borderLeft: "3px solid #17a2b8" } : { background: "#fff3cd", borderLeft: "3px solid #ff9800" }}
+                              className={`mb-3 p-3 rounded ${entradaBorracha ? styles.carimboBorracha : styles.carimboCarcaca}`}
                             >
                               {entradaBorracha ? (
                                 <>
@@ -767,18 +790,17 @@ export default function PreencherOrcamentoPage() {
                         <i className="bi bi-lightbulb me-1"></i>
                         <strong>Esta descrição será associada a:</strong>
                         <ul className="mb-0 mt-2">
-                          {quantidadeCarcaca > 0 && <li>✓ Carcaça(s) do Carimbo Automático (Qtd Total: {quantidadeCarcaca})</li>}
-                          {quantidadeBorracha > quantidadeCarcaca && <li>✓ Borracha(s) adicional(is) sem carcaça (Qtd Total: {quantidadeBorracha - quantidadeCarcaca})</li>}
+                          {quantidadeCarcaca > 0 && <li><i className="bi bi-check2 me-1" aria-hidden="true"></i>Carcaça(s) do Carimbo Automático (Qtd Total: {quantidadeCarcaca})</li>}
+                          {quantidadeBorracha > quantidadeCarcaca && <li><i className="bi bi-check2 me-1" aria-hidden="true"></i>Borracha(s) adicional(is) sem carcaça (Qtd Total: {quantidadeBorracha - quantidadeCarcaca})</li>}
                         </ul>
                       </small>
                     </>
-                  </div>
                 </div>
               </div>
             )}
             <div className="row mt-4">
               <div className="col-12 d-flex justify-content-center">
-                <button type="submit" className="btn btn-primary" disabled={sendingState === 'sending' || loading}>
+                <button type="submit" className="pa-btn-accent" disabled={sendingState === 'sending' || loading}>
                   {sendingState === 'sending' && (
                     <>
                       <span className="spinner-border spinner-border-sm me-2" role="status"></span>
@@ -787,13 +809,13 @@ export default function PreencherOrcamentoPage() {
                   )}
                   {sendingState === 'success' && (
                     <>
-                      <i className="bi bi-check-circle-fill me-2 success-icon"></i>
+                      <i className={`bi bi-check-circle-fill me-2 ${styles.iconeSucesso}`}></i>
                       Enviado
                     </>
                   )}
                   {sendingState === 'error' && (
                     <>
-                      <i className="bi bi-x-circle-fill me-2 error-icon"></i>
+                      <i className={`bi bi-x-circle-fill me-2 ${styles.iconeErro}`}></i>
                       Erro ao enviar
                     </>
                   )}
@@ -802,39 +824,8 @@ export default function PreencherOrcamentoPage() {
               </div>
             </div>
           </form>
-        </div>
         </AdminShell>
       )}
-      <style>{`
-        body { background: #f9f7ed; }
-        .logo { max-width: 180px; max-height: 120px; }
-        .orcamento-header { border-radius: 8px 8px 0 0; display: grid; grid-template-columns: 1fr auto; align-items: start; gap: 1rem; }
-        .orcamento-section { border-radius: 0 0 8px 8px; box-shadow: 0 2px 8px #0001; }
-        .orcamento-header .small { font-size: 0.85rem; opacity: 0.9; }
-        .header-right { text-align: right; display:flex; flex-direction:column; justify-content:flex-start; align-items:flex-end; }
-        .header-left { display:flex; align-items:flex-start; gap:1rem; }
-        .logo-img { max-width:140px; max-height:100px; }
-        @media (max-width: 768px) {
-          .orcamento-header { display:block; text-align: center; }
-          .header-left { display:flex; align-items:center; justify-content:center; gap:1rem; }
-          .header-right { text-align:center; align-items:center; margin-top:0.75rem; }
-          .logo-img { margin: 0 auto; }
-        }
-        @media print { .no-print { display: none !important; } }
-
-        /* Animações do botão de envio */ 
-        .success-icon { color: #28a745; font-size: 1.15rem; animation: pop 420ms cubic-bezier(.2,.9,.2,1); }
-        .error-icon { color: #dc3545; font-size: 1.15rem; animation: shake 620ms ease-in-out; }
-
-        @keyframes pop { 0% { transform: scale(.6); opacity: 0 } 60% { transform: scale(1.08); opacity: 1 } 100% { transform: scale(1); } }
-        @keyframes shake { 0%{ transform: translateX(0) } 20%{ transform: translateX(-3px) } 40%{ transform: translateX(3px) } 60%{ transform: translateX(-2px) } 80%{ transform: translateX(2px) } 100%{ transform: translateX(0) } }
-
-        .needs-validation.was-validated .form-control:valid,
-        .needs-validation.was-validated .form-select:valid {
-          border-color: #ced4da;
-          background-image: none;
-        }
-      `}</style>
     </>
   );
 }

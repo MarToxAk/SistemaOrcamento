@@ -38,7 +38,6 @@
     ],
     "hooks": {
       "useEffect": 2,
-      "useEmpresa": 1,
       "useRouter": 1,
       "useState": 12
     },
@@ -57,5 +56,13 @@
       "valorAcrescimo"
     ]
   },
-  "aceitos": []
+  "aceitos": [
+    {
+      "em": "2026-11-29T18:18:59.410Z",
+      "motivo": "D-08: useEmpresa() removido; o cabecalho legado com dados da empresa foi substituido por AdminShell + EmpresaResumo, que chamam useEmpresa por conta propria (pure markup move, sem mudanca de estado/fetch/handlers)",
+      "diferencas": [
+        "- hooks: useEmpresa x1"
+      ]
+    }
+  ]
 }
