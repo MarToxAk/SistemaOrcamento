@@ -1,0 +1,135 @@
+// Checagem executavel da logica pura do gate do Chatwoot (Fase 58, D-16/D-21/D-22, T-58-12).
+// Requer Node >= 22.18 (type stripping de .ts). Uso: node apps/frontend/scripts/checar-chatwoot-gate.mjs
+import assert from "node:assert/strict";
+
+const [maior, menor] = process.versions.node.split(".").map(Number);
+if (maior < 22 || (maior === 22 && menor < 18)) {
+  console.log("SKIP: requer Node >= 22.18 (type stripping)");
+  process.exit(0);
+}
+
+const g = await import(new URL("../src/components/chatwoot-gate/chatwoot-gate-logica.ts", import.meta.url).href);
+
+function caso(nome, fn) {
+  fn();
+  console.log(`OK ${nome}`);
+}
+
+const pai = { janela: "pai" };
+const outra = { janela: "outra" };
+
+// constantes
+caso("atrasos: retentativa 1200 ms e validacao 3500 ms", () => {
+  assert.equal(g.ATRASO_RETENTATIVA_MS, 1200);
+  assert.equal(g.ATRASO_VALIDACAO_MS, 3500);
+});
+caso("mensagens exatas do gate", () => {
+  assert.equal(g.MENSAGEM_FORA_DO_CHATWOOT, "Esta página deve ser acessada através do Chatwoot");
+  assert.equal(g.MENSAGEM_SEM_CONTEXTO, "Não foi possível validar o contexto da conversa no Chatwoot");
+});
+
+// bypass de desenvolvimento
+caso("bypass: NODE_ENV development vale em qualquer host", () => {
+  assert.equal(g.ehAmbienteDeDesenvolvimento("development", "app.example.com"), true);
+});
+caso("bypass: localhost, 127.0.0.1 e 0.0.0.0 valem em producao", () => {
+  assert.equal(g.ehAmbienteDeDesenvolvimento("production", "localhost"), true);
+  assert.equal(g.ehAmbienteDeDesenvolvimento("production", "127.0.0.1"), true);
+  assert.equal(g.ehAmbienteDeDesenvolvimento("production", "0.0.0.0"), true);
+});
+caso("bypass: host real em producao e host ausente nao valem", () => {
+  assert.equal(g.ehAmbienteDeDesenvolvimento("production", "app.example.com"), false);
+  assert.equal(g.ehAmbienteDeDesenvolvimento("production", undefined), false);
+});
+
+// ids da URL (comportamento de /orcamento preservado, D-21)
+caso("URL: chatid positivo vale como conversa", () => {
+  assert.equal(g.contextoDaUrl("?chatid=12").conversationId, 12);
+});
+caso("URL: chatwootContactId positivo vale como contato", () => {
+  assert.equal(g.contextoDaUrl("?chatwootContactId=7").chatwootContactId, 7);
+});
+caso("URL: chatid e chatwootContactId juntos", () => {
+  assert.deepEqual(g.contextoDaUrl("?chatid=12&chatwootContactId=7"), { conversationId: 12, chatwootContactId: 7 });
+});
+caso("URL: legado preservado, parametros alternativos ficam sombreados por Number(null)=0", () => {
+  // No codigo original parseMaybeNumber(params.get("chatid")) vale 0 (nao undefined) quando falta,
+  // entao o ?? nunca chega em conversationId/conversation_id nem em chatwoot_contact_id/contact_id.
+  assert.equal(g.contextoDaUrl("?conversationId=5").conversationId, undefined);
+  assert.equal(g.contextoDaUrl("?conversation_id=6").conversationId, undefined);
+  assert.equal(g.contextoDaUrl("?contact_id=3").chatwootContactId, undefined);
+  assert.equal(g.contextoDaUrl("?chatwoot_contact_id=2").chatwootContactId, undefined);
+});
+caso("URL: zero, negativo e nao numerico viram undefined", () => {
+  assert.deepEqual(g.contextoDaUrl("?chatid=0&chatwootContactId=-4"), { conversationId: undefined, chatwootContactId: undefined });
+  assert.deepEqual(g.contextoDaUrl("?chatid=abc&chatwootContactId=xyz"), { conversationId: undefined, chatwootContactId: undefined });
+  assert.deepEqual(g.contextoDaUrl(""), { conversationId: undefined, chatwootContactId: undefined });
+});
+
+// payload da mensagem
+caso("mensagem: objeto appContext com conversation.id e contact.id", () => {
+  const r = g.extrairContextoDaMensagem({ event: "appContext", data: { conversation: { id: 123 }, contact: { id: 9 } } });
+  assert.deepEqual(r, { convId: 123, contactId: 9 });
+});
+caso("mensagem: string JSON e aceita", () => {
+  const r = g.extrairContextoDaMensagem(JSON.stringify({ data: { conversation: { id: 8 }, contact: { id: 2 } } }));
+  assert.deepEqual(r, { convId: 8, contactId: 2 });
+});
+caso("mensagem: data em string JSON e meta.sender como contato", () => {
+  const r = g.extrairContextoDaMensagem({ data: JSON.stringify({ conversation: { id: 4 }, meta: { sender: { id: 6 } } }) });
+  assert.deepEqual(r, { convId: 4, contactId: 6 });
+});
+caso("mensagem: payload e conversation no topo", () => {
+  const r = g.extrairContextoDaMensagem({ payload: { conversation: { id: 77 } } });
+  assert.equal(r?.convId, 77);
+  assert.equal(r?.contactId, undefined);
+});
+caso("mensagem: lixo, vazio e ids nao positivos dao null", () => {
+  assert.equal(g.extrairContextoDaMensagem("nao e json"), null);
+  assert.equal(g.extrairContextoDaMensagem(null), null);
+  assert.equal(g.extrairContextoDaMensagem(undefined), null);
+  assert.equal(g.extrairContextoDaMensagem(42), null);
+  assert.equal(g.extrairContextoDaMensagem({}), null);
+  assert.equal(g.extrairContextoDaMensagem({ conversation: { id: 0 } }), null);
+  assert.equal(g.extrairContextoDaMensagem({ conversation: { id: -3 }, contact: { id: 0 } }), null);
+});
+caso("mensagem: so o contato positivo ainda e entregue (handler antigo setava o contato isolado)", () => {
+  const r = g.extrairContextoDaMensagem({ conversation: { id: -3 }, contact: { id: 5 } });
+  assert.deepEqual(r, { convId: undefined, contactId: 5 });
+});
+caso("mensagem: contact.id nao positivo e descartado mas conversa vale", () => {
+  const r = g.extrairContextoDaMensagem({ conversation: { id: 5 }, contact: { id: 0 } });
+  assert.equal(r?.convId, 5);
+  assert.equal(r?.contactId, undefined);
+});
+
+// decisao no timeout
+caso("timeout: fora de iframe", () => {
+  assert.deepEqual(g.decidirEstadoNoTimeout({ noIframe: true, validado: false }), {
+    estado: "invalid",
+    mensagem: "Esta página deve ser acessada através do Chatwoot",
+  });
+});
+caso("timeout: em iframe sem contexto", () => {
+  assert.deepEqual(g.decidirEstadoNoTimeout({ noIframe: false, validado: false }), {
+    estado: "invalid",
+    mensagem: "Não foi possível validar o contexto da conversa no Chatwoot",
+  });
+});
+caso("timeout: em iframe ja validado nao muda nada", () => {
+  assert.equal(g.decidirEstadoNoTimeout({ noIframe: false, validado: true }), null);
+});
+
+// regra de origem (T-58-12 / D-22)
+caso("origem: modo leniente (/orcamento) aceita qualquer fonte, inclusive null", () => {
+  assert.equal(g.aceitaMensagem({ source: pai, pai, exigirOrigemPai: false }), true);
+  assert.equal(g.aceitaMensagem({ source: outra, pai, exigirOrigemPai: false }), true);
+  assert.equal(g.aceitaMensagem({ source: null, pai, exigirOrigemPai: false }), true);
+});
+caso("origem: modo estrito so aceita window.parent", () => {
+  assert.equal(g.aceitaMensagem({ source: pai, pai, exigirOrigemPai: true }), true);
+  assert.equal(g.aceitaMensagem({ source: outra, pai, exigirOrigemPai: true }), false);
+  assert.equal(g.aceitaMensagem({ source: null, pai, exigirOrigemPai: true }), false);
+  assert.equal(g.aceitaMensagem({ source: undefined, pai, exigirOrigemPai: true }), false);
+});
+
