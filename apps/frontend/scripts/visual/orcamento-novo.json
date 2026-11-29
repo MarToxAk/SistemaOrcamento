@@ -1,0 +1,7 @@
+{
+  "rota": "/orcamento/novo",
+  "caminhoReal": "/orcamento/novo?nome=Cliente%20Teste#condPagamento",
+  "slug": "orcamento-novo",
+  "exigeBootstrap": true,
+  "api": []
+}
