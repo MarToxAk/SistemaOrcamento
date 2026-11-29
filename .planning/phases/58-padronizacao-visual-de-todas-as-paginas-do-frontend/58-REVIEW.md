@@ -268,6 +268,28 @@ await analisar(leitura.texto);
 
 **Fix:** Add `role="status"` (or `aria-live="polite"`) to the span.
 
+## Fix Status
+
+Applied on 2026-11-29 on branch `feat/fase-58-padronizacao-visual` (one commit per finding, `fix(58): <ID> ...`).
+
+| ID | Status | Notes |
+|----|--------|-------|
+| CR-01 | fixed: requires human verification | Backend binds the send to the proposal customer: after `getConversation`, the conversation sender (`phone_number`, `email`, `identifier`) must match the proposal's `contatoTelefone`/`contatoEmail` or the phone/e-mail inside `clienteSnapshot`/`clienteOverride` (phones by digits, +55 and 9th digit tolerant; e-mails case-insensitive). No contact on the proposal gives 409 `CLIENTE_SEM_CONTATO`; no match gives 409 `CONVERSA_DE_OUTRO_CLIENTE`. The 404 for a nonexistent conversation is kept. The route stays behind the internal key (orchestrator decision). pt-BR messages mapped in the frontend (`mensagemErroEnvioChatwoot`). Jest cases: phone, e-mail, mismatch, no-contact, log without PII. Note: the 404/409 difference still discloses whether a conversation id exists. |
+| WR-01 | fixed | The per-proposal limiter (3/min) runs after the proposal lookup. A separate global limiter (60/min) counts every attempt, including unknown UUIDs. |
+| WR-02 | fixed: requires human verification | Strict gate (`/propostas`) now also requires `event.origin` to equal the expected parent origin: `NEXT_PUBLIC_CHATWOOT_ORIGIN` (invalid value fails closed), else `location.ancestorOrigins[0]`, else the `document.referrer` origin (ignored when it is the page's own origin); with none of them, only the window check stays. The page's own window is no longer accepted as parent. `/orcamento` unchanged. No CSP/`frame-ancestors` header was added (out of scope by decision). |
+| WR-03 | fixed | The separator is detected on the first line with content; blank lines and separator-only lines before the header are skipped. |
+| WR-04 | fixed | `analisar` clears the preview before each new analysis, so a failure no longer leaves the old preview with the new line map. |
+| WR-05 | fixed | `forwardRef` was inert (`ChatwootModule` has no imports and the service uses a plain constructor injection); replaced with a direct import. |
+| IN-01 | not fixed | Out of the requested scope (diagnostic logging only). |
+| IN-02 | fixed | Unclosed quote gives an explicit error with the opening line; TAB separator supported; file wording ("Divida o arquivo em partes menores"); file input also accepts `.tsv`/`.txt`. The `1,234` thousands ambiguity stays as is (server flags it). |
+| IN-03 | not fixed | Dead URL fallbacks are a deliberate carry-over; changing them needs a behavior-change plan. |
+| IN-04 | partially fixed | The confirm text now shows the conversation number. The re-handshake before sending was not added (not trivial); the server-side customer binding from CR-01 covers the wrong-customer case. |
+| IN-05 | fixed | `/propostas` pages pass `mostrarLinkStatus={false}`; the label is now "Abrir painel de producao (/status)" (no "publico"); the `PublicShell` comment points to `pesquisa-cliente.tsx`. |
+| IN-06 | fixed | Both `showToast` functions (`/status`, `/orcamento`) build DOM nodes with `textContent`; no `innerHTML` is left in `src`. |
+| IN-07 | fixed | The clipboard feedback span is always rendered with `role="status"` and `aria-live="polite"`. |
+
+**Verification:** all `apps/frontend/scripts/checar-*.mjs` exit 0; `tsc --noEmit` clean in frontend and backend; `next build` OK; `jest src/modules/propostas` 745 passed, 13 skipped (pre-existing skips), 0 failed. Run in the main checkout (no worktree).
+
 ---
 
 _Reviewed: 2026-11-29_
