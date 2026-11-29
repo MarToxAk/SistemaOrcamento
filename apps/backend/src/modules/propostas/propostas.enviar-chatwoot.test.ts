@@ -8,6 +8,7 @@ import { Logger } from "@nestjs/common";
 import axios from "axios";
 
 import { PropostaError } from "./propostas.errors";
+import { montarDetalhe } from "./propostas.service";
 import { PropostasChatwootService } from "./propostas-chatwoot.service";
 
 const CONVERSA = 999999001;
@@ -335,5 +336,25 @@ describe("PropostasChatwootService.enviar (Fase 58, D-17 D-24 D-25 D-26)", () =>
       }
       expect(todas.some((l) => l.includes(ID) && l.includes(String(CONVERSA)))).toBe(true);
     });
+  });
+});
+
+describe("montarDetalhe expoe a trilha do envio (D-26)", () => {
+  const base = {
+    id: ID, status: "ENVIADA", totalValor: "10.00", itens: [], validadeDias: 1, prazoEntregaDias: 15,
+    criadoEm: new Date(), atualizadoEm: new Date(),
+  } as any;
+
+  it("campos nulos antes do primeiro envio", () => {
+    const d = montarDetalhe(base);
+    expect(d.chatwootConversationId).toBeNull();
+    expect(d.enviadaChatwootEm).toBeNull();
+  });
+
+  it("devolve conversa e data depois do envio", () => {
+    const quando = new Date("2026-11-29T12:00:00Z");
+    const d = montarDetalhe({ ...base, chatwootConversationId: CONVERSA, enviadaChatwootEm: quando });
+    expect(d.chatwootConversationId).toBe(CONVERSA);
+    expect(d.enviadaChatwootEm).toBe(quando);
   });
 });
