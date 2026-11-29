@@ -22,6 +22,8 @@ export interface OpcoesCertificadoTeste {
   modulusLengthCadeia?: number;
   /** Common name da folha. */
   commonName?: string;
+  /** Folha autoassinada (emissor = titular, assinada pela propria chave); ignora `intermediarias`. */
+  autoassinado?: boolean;
 }
 
 export interface CertificadoTeste {
@@ -80,7 +82,7 @@ function emitirCertificado(o: {
 
 /** Gera raiz + intermediarias + folha, tudo descartavel. */
 export function gerarCertificadoTeste(opcoes: OpcoesCertificadoTeste = {}): CertificadoTeste {
-  const intermediarias = opcoes.intermediarias ?? 1;
+  const intermediarias = opcoes.autoassinado ? 0 : (opcoes.intermediarias ?? 1);
   const agora = Date.now();
   const validoDe = opcoes.validoDe ?? new Date(agora - 86_400_000);
   const validoAte = opcoes.validoAte ?? new Date(agora + 365 * 86_400_000);
@@ -118,8 +120,8 @@ export function gerarCertificadoTeste(opcoes: OpcoesCertificadoTeste = {}): Cert
   const folha = gerarChaves(opcoes.modulusLength ?? 2048);
   const certPem = emitirCertificado({
     commonName,
-    emissorCn,
-    chaveEmissorPem: emissorKey,
+    emissorCn: opcoes.autoassinado ? commonName : emissorCn,
+    chaveEmissorPem: opcoes.autoassinado ? folha.keyPem : emissorKey,
     publica: folha.forgePublica,
     validoDe,
     validoAte,
