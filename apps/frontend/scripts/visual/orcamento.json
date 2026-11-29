@@ -1,0 +1,84 @@
+{
+  "rota": "/orcamento",
+  "slug": "orcamento",
+  "exigeBootstrap": true,
+  "api": [
+    {
+      "metodo": "GET",
+      "padrao": "/api/quotes",
+      "status": 200,
+      "corpo": [
+        {
+          "id": "q-pago-1",
+          "internalNumber": 1001,
+          "statusLabel": "Aprovado",
+          "statusKey": "aprovado",
+          "updatedAt": "2026-11-25T14:00:00.000Z",
+          "orderNumber": "4521",
+          "paymentConfirmedAt": "2026-11-26T10:30:00.000Z",
+          "approved": true,
+          "isAssociated": false,
+          "availableNextStatuses": [],
+          "body": {
+            "idorcamento": 1001,
+            "cliente": { "nome": "Maria da Silva" },
+            "vendedorNome": "Diego",
+            "totais": { "valor": 1234.5 }
+          }
+        },
+        {
+          "id": "q-assoc-aprovado-2",
+          "internalNumber": 1002,
+          "statusLabel": "Em Produção",
+          "statusKey": "em_producao",
+          "updatedAt": "2026-11-27T09:15:00.000Z",
+          "approved": true,
+          "approvedAt": "2026-11-27T09:00:00.000Z",
+          "isAssociated": true,
+          "availableNextStatuses": [],
+          "body": {
+            "idorcamento": 1002,
+            "cliente": { "nome": "Gráfica Parceira Ltda" },
+            "vendedorNome": "Ana",
+            "totais": { "valor": 580 }
+          }
+        },
+        {
+          "id": "q-assoc-pendente-3",
+          "internalNumber": 1003,
+          "statusLabel": "Enviado",
+          "statusKey": "enviado",
+          "updatedAt": "2026-11-28T16:45:00.000Z",
+          "approved": false,
+          "isAssociated": true,
+          "availableNextStatuses": [
+            { "value": "APROVADO", "label": "Aprovado" },
+            { "value": "CANCELADO", "label": "Cancelado" }
+          ],
+          "body": {
+            "idorcamento": 1003,
+            "cliente": { "nome": "João Souza" },
+            "vendedorNome": "Diego",
+            "totais": { "valor": 99.9 }
+          }
+        },
+        {
+          "id": "q-desconhecido-4",
+          "internalNumber": 1004,
+          "statusLabel": "Aguardando Retirada Especial",
+          "statusKey": "status_desconhecido",
+          "updatedAt": "2026-11-29T08:00:00.000Z",
+          "approved": false,
+          "isAssociated": false,
+          "availableNextStatuses": [],
+          "body": {
+            "idorcamento": 1004,
+            "cliente": { "nome": "Associação Beneficente dos Moradores e Amigos da Comunidade da Praia Grande de Ilhabela e Região" },
+            "vendedorNome": "Vendedor Com Nome Muito Comprido Para Testar Quebra",
+            "totais": { "valor": 12345.67 }
+          }
+        }
+      ]
+    }
+  ]
+}
