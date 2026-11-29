@@ -664,16 +664,30 @@ describe("assinatura digital (Fase 57)", () => {
       semVazamento(todosOsLogs(m.espioes));
     });
 
-    it("caminho _PATH inexistente conta como nao configurado e nao vaza o caminho", async () => {
+    it("caminho _PATH inexistente e certificado configurado e quebrado: 503, nada armazenado e nao vaza o caminho", async () => {
       const m = montarAssinando({
         PROPOSTA_ASSINATURA_ATIVA: "true",
         NFSE_NACIONAL_CERT_PATH: "/secret/diretorio-que-nao-e-arquivo",
         NFSE_NACIONAL_KEY_PEM: ok.keyPem,
       });
-      // arquivo inexistente: o leitor devolve null, vale D-02 (sem certificado = sem assinatura)
-      const r = await oficial(m);
-      expect(r.assinado).toBe(false);
-      semVazamento(todosOsLogs(m.espioes));
+
+      const err = await erroDe(oficial(m));
+
+      expect(err.codigo).toBe("PDF_INDISPONIVEL");
+      expect(err.getStatus()).toBe(503);
+      expect(m.storage.armazenarPdf).not.toHaveBeenCalled();
+      expect(JSON.stringify(err.getResponse())).not.toContain("/secret/");
+      expect(todosOsLogs(m.espioes)).not.toContain("/secret/");
+    });
+
+    it("so metade do par (certificado sem chave): 503 e nada armazenado (WR-02)", async () => {
+      const m = montarAssinando({ PROPOSTA_ASSINATURA_ATIVA: "true", NFSE_NACIONAL_CERT_PEM: ok.certPem });
+
+      const err = await erroDe(oficial(m));
+
+      expect(err.codigo).toBe("PDF_INDISPONIVEL");
+      expect(err.getStatus()).toBe(503);
+      expect(m.storage.armazenarPdf).not.toHaveBeenCalled();
     });
 
     it("falha da biblioteca: mensagem generica fixa, texto original ausente do erro e do log", async () => {

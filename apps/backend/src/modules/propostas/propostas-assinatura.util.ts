@@ -433,7 +433,27 @@ export const MOTIVO = {
   chaveFraca: "a chave do certificado A1 precisa ser RSA de 2048 bits ou mais",
   naoConfere: "o certificado A1 nao corresponde a chave privada",
   falhaPreparo: "falha ao preparar o certificado A1",
+  incompleto: "certificado A1 incompleto ou arquivo nao encontrado",
 } as const;
+
+/** Variaveis do A1 compartilhado com a NFS-e Nacional (D-01): se qualquer uma tem valor, ha certificado "configurado". */
+const CHAVES_CERTIFICADO = [
+  "NFSE_NACIONAL_CERT_PEM",
+  "NFSE_NACIONAL_CERT_PATH",
+  "NFSE_NACIONAL_KEY_PEM",
+  "NFSE_NACIONAL_KEY_PATH",
+] as const;
+
+/**
+ * Inspecao somente-leitura (nao toca o leitor da NFS-e): ha algum valor nao vazio nas variaveis do
+ * certificado? Distingue "nada configurado" (D-02) de "configurado mas inutilizavel" (D-08).
+ */
+function algumCertificadoConfigurado(config: FonteConfig): boolean {
+  return CHAVES_CERTIFICADO.some((chave) => {
+    const valor = config.get<unknown>(chave);
+    return typeof valor === "string" && valor.trim() !== "";
+  });
+}
 
 const AVISO = {
   perfilDesconhecido: "Perfil de assinatura desconhecido em PROPOSTA_ASSINATURA_PERFIL; usando o perfil padrao.",
@@ -482,8 +502,10 @@ export function resolverConfigAssinatura(config: FonteConfig, agora: Date): Conf
   try {
     if (config.get<unknown>("PROPOSTA_ASSINATURA_ATIVA") !== "true") return { tipo: "DESLIGADA" };
     const par = carregarParPemNfseNacional(config as ConfigService);
-    if (!par) return { tipo: "SEM_CERTIFICADO" };
     const invalida = (motivo: string): ConfigAssinatura => ({ tipo: "INVALIDA", motivo });
+    // Sem par utilizavel: so e "sem certificado" (D-02) se NADA foi configurado. Metade do par ou um
+    // _PATH que nao existe e um certificado configurado e quebrado: falha fechada (D-08).
+    if (!par) return algumCertificadoConfigurado(config) ? invalida(MOTIVO.incompleto) : { tipo: "SEM_CERTIFICADO" };
 
     let chave: KeyObject;
     try {

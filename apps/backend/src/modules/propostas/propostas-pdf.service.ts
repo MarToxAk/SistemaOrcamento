@@ -215,8 +215,9 @@ export class PropostasPdfService {
   /**
    * Assinatura digital PAdES do PDF oficial (Fase 57). Falha segura (D-08):
    * - flag diferente do texto exato "true" (D-02): devolve o PDF intacto, `assinado` false;
-   * - flag ligada SEM certificado configurado: tambem intacto (D-02) e avisa no log;
-   * - flag ligada COM certificado que nao serve (vencido, nao confere, fraco, ilegivel) ou erro ao
+   * - flag ligada SEM nenhuma variavel de certificado configurada: tambem intacto (D-02) e avisa no log;
+   * - flag ligada COM certificado que nao serve (vencido, nao confere, fraco, ilegivel, metade do par ou
+   *   _PATH inexistente) ou erro ao
    *   assinar: PDF_INDISPONIVEL 503 ANTES de armazenar, nunca um PDF sem assinatura no bucket;
    * - certificado perto do vencimento, perfil desconhecido e cadeia incompleta: assina e avisa no log (D-09, D-12, D-13).
    * Nenhuma mensagem nem log leva PEM, chave, caminho ou texto de biblioteca (T-57-01, T-57-05).

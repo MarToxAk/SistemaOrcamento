@@ -484,10 +484,47 @@ describe("resolverConfigAssinatura (D-02)", () => {
     expect(resolverConfigAssinatura(cfg(envCom(certCompartilhado)), new Date()).tipo).toBe("PRONTA");
   });
 
-  it("flag ligada sem par PEM e SEM_CERTIFICADO (e com so metade do par tambem)", () => {
+  it("flag ligada sem nenhuma variavel do certificado (ou so vazias/espacos) e SEM_CERTIFICADO", () => {
     expect(resolverConfigAssinatura(cfg({ PROPOSTA_ASSINATURA_ATIVA: "true" }), new Date()).tipo).toBe("SEM_CERTIFICADO");
+    const vazias = {
+      PROPOSTA_ASSINATURA_ATIVA: "true",
+      NFSE_NACIONAL_CERT_PEM: "",
+      NFSE_NACIONAL_CERT_PATH: "   ",
+      NFSE_NACIONAL_KEY_PEM: "",
+      NFSE_NACIONAL_KEY_PATH: "",
+    };
+    expect(resolverConfigAssinatura(cfg(vazias), new Date()).tipo).toBe("SEM_CERTIFICADO");
+  });
+
+  it("so metade do par (so certificado ou so chave) e INVALIDA com motivo fixo, nunca SEM_CERTIFICADO (WR-02)", () => {
     const soCert = { PROPOSTA_ASSINATURA_ATIVA: "true", NFSE_NACIONAL_CERT_PEM: certCompartilhado.certPem };
-    expect(resolverConfigAssinatura(cfg(soCert), new Date()).tipo).toBe("SEM_CERTIFICADO");
+    const soChave = { PROPOSTA_ASSINATURA_ATIVA: "true", NFSE_NACIONAL_KEY_PEM: certCompartilhado.keyPem };
+    for (const env of [soCert, soChave]) {
+      const r = resolverConfigAssinatura(cfg(env), new Date());
+      expect(r).toEqual({ tipo: "INVALIDA", motivo: "certificado A1 incompleto ou arquivo nao encontrado" });
+      semVazamento(r);
+    }
+    expect(descreverEstadoAssinatura(cfg(soCert), new Date())).toEqual({
+      ativa: true,
+      assinavel: false,
+      motivo: "Nao foi possivel assinar: certificado A1 incompleto ou arquivo nao encontrado.",
+      avisoCertificado: null,
+    });
+  });
+
+  it("_PATH apontando para arquivo inexistente e INVALIDA e nao vaza o caminho (WR-02)", () => {
+    const caminho = path.join(os.tmpdir(), "assinatura-inexistente-xyz", "cert.pem");
+    const env = {
+      PROPOSTA_ASSINATURA_ATIVA: "true",
+      NFSE_NACIONAL_CERT_PATH: caminho,
+      NFSE_NACIONAL_KEY_PEM: certCompartilhado.keyPem,
+    };
+    const r = resolverConfigAssinatura(cfg(env), new Date());
+    expect(r).toEqual({ tipo: "INVALIDA", motivo: "certificado A1 incompleto ou arquivo nao encontrado" });
+    expect(JSON.stringify(r)).not.toContain("assinatura-inexistente-xyz");
+
+    const soPath = resolverConfigAssinatura(cfg({ PROPOSTA_ASSINATURA_ATIVA: "true", NFSE_NACIONAL_KEY_PATH: caminho }), new Date());
+    expect(soPath.tipo).toBe("INVALIDA");
   });
 
   it("aceita o PEM de uma linha com \\n literal (como a NFS-e)", () => {
