@@ -1,0 +1,120 @@
+# Phase 58: Padronizacao visual de todas as paginas do frontend - Context
+
+**Gathered:** 2026-11-29
+**Status:** Ready for planning
+**Mode:** --auto (recommended options auto-selected under the user's standing instruction "pode aprovar tudo daqui para frente o recomendado")
+
+<domain>
+## Phase Boundary
+
+Make every page under `apps/frontend/src/app` look like the newer pages (Propostas, Contas a receber):
+same `AdminShell` (sidebar + header with title/subtitle/actions), `pa-*` cards/tables/buttons, typography and
+tokens from the `bom-custo-design` skill. **Pure visual change — no behavior change**: same fetches, same
+handlers, same routes, same query params, same data shown, same permissions/password gates.
+
+Out of scope: new features, new fields, backend changes, refactoring business logic, dark mode, removing Bootstrap.
+</domain>
+
+<decisions>
+## Implementation Decisions
+
+### Route inventory (from scouting on 2026-11-29)
+- **D-01:** Already on the standard (leave alone except token/consistency drift found by the UI audit):
+  /propostas, /propostas/[id], /contas-receber (+ /boletos, /notas, /[idcliente]), /configuracoes/cobranca,
+  /configuracoes/pesquisa, /configuracoes/propostas, /cupons.
+- **D-02:** Internal pages to migrate into `AdminShell` with `pa-*` components:
+  `/` (app/page.tsx, "Lista de Orcamentos" with old `orcamento-*` classes), `/orcamento` (591 lines),
+  `/orcamento/novo` (885), `/orcamento/[id]` (1338), `/status` (Producao kanban, 542),
+  `/configuracoes/templates` (templates-manager.tsx).
+- **D-03:** Redirect-only routes stay as they are: `/configuracoes` -> templates, `/orcamento/andamento` -> /status.
+
+### Customer-facing (public) pages
+- **D-04:** `/orcamento/[id]/approve`, `/orcamento/[id]/status` and `/pesquisa/[token]` are opened by customers.
+  They must NOT get the admin sidebar/navigation. They get a light public layout: brand header (logo + company
+  name from `useEmpresa`), the same tokens/typography/cards of bom-custo-design, centered content, mobile-first.
+  Researcher must confirm which of these three are really public (no password) before planning; if
+  `/orcamento/[id]/status` turns out to be internal, it follows D-02.
+
+### Shell placement
+- **D-05:** Move `AdminShell` (and its `pa-*` styles) from `app/contas-receber/admin-shell.tsx` to a shared
+  location (e.g. `src/components/admin-shell/`), keeping a re-export at the old path so existing imports keep
+  working. Same for `RecursosBootstrap`. No visual change to pages already using it.
+- **D-06:** `activeHref` of each migrated page maps to the existing `PA_NAV_ITEMS` entries ("/orcamento" for
+  /, /orcamento, /orcamento/novo, /orcamento/[id]; "/status"; "/configuracoes/templates"). Home `/` keeps its
+  current content (list of quotes) inside the shell — do not turn it into a dashboard.
+
+### Bootstrap and CSS
+- **D-07:** Keep Bootstrap 5.3.2 + bootstrap-icons (already used by the standard pages). Load them through
+  `RecursosBootstrap` (with SRI) instead of the ad-hoc `<Script>`/`<link>` tags without integrity in legacy pages.
+- **D-08:** Replace the legacy `orcamento-*` classes and inline style blocks with `pa-*` / bom-custo-design
+  classes. Remove legacy CSS from globals.css only when no page uses it anymore (grep before deleting).
+- **D-09:** Primary color keeps coming from `--cor-primaria` (EMPRESA_COR_PRIMARIA); no hard-coded brand colors.
+
+### Big pages
+- **D-10:** For `/orcamento/[id]` (1338 lines) and `/orcamento/novo` (885), change only JSX markup and classes.
+  Extracting presentational subcomponents is allowed only when it is a pure move of markup (same props, no logic
+  moved). State, effects, fetch calls and handlers stay byte-identical where possible.
+- **D-11:** One plan per page (or small group), so a regression is easy to revert. Shell extraction (D-05) goes
+  first, in its own wave.
+
+### Chatwoot / narrow viewport
+- **D-12:** Pages opened inside the Chatwoot Dashboard App iframe (/propostas, /orcamento*) must stay usable at
+  ~400px width: sidebar collapsed by default on narrow screens (AdminShell already has the toggle), tables
+  scroll horizontally, no horizontal page scroll.
+
+### Design source
+- **D-13:** Use the `bom-custo-design` skill (colors_and_type.css, ui_kits, Layout v2) as the visual source of
+  truth and the `ui-ux-pro-max` skill for review. Produce a UI-SPEC via `/gsd-ui-phase 58` before planning
+  (roadmap requirement).
+
+### Verification
+- **D-14:** "No behavior change" is checked by: `next build` passes; existing `.mjs` check scripts pass; a
+  diff review per page confirming fetch URLs, handlers and state are unchanged; screenshots (before/after) of each
+  migrated page at desktop and ~400px width when a browser is available.
+- **D-15:** Final human UAT: user opens each migrated page in production and in Chatwoot.
+
+### Claude's Discretion
+- Exact file split, naming of shared components, order of pages inside waves, how to express empty/loading
+  states as long as they use the standard pa-* look.
+</decisions>
+
+<canonical_refs>
+## Canonical References
+
+- `.planning/ROADMAP.md` (Phase 58 entry) - goal and listed routes
+- `/root/SistemaOrcamento/.claude/skills/bom-custo-design/SKILL.md`, `README.md`, `colors_and_type.css`,
+  `Layout v2.html`, `ui_kits/` - visual source of truth
+- `apps/frontend/src/app/contas-receber/admin-shell.tsx` - AdminShell, PA_NAV_ITEMS, pa-* styles
+- `apps/frontend/src/app/contas-receber/_shared/recursos-bootstrap.tsx` - Bootstrap/icon loader with SRI
+- `apps/frontend/src/app/propostas/page.tsx`, `apps/frontend/src/app/contas-receber/page.tsx` - reference pages
+- `apps/frontend/src/app/globals.css` - legacy `orcamento-*` classes
+- `.planning/codebase/CONVENTIONS.md`, `.planning/codebase/STRUCTURE.md`
+</canonical_refs>
+
+<code_context>
+## Existing Code Insights
+
+- AdminShell props: `activeHref`, `title`, `subtitle?`, `actions?`, `children`; sidebar toggle `pa-sidebar-aberta`.
+- Standard pages wrap content in `PasswordGate` where data is sensitive (contas-receber); legacy pages have their
+  own gating — keep whatever each page has today.
+- Legacy pages load Bootstrap via `next/script` + `<link>` without SRI and use `container my-5` layouts.
+- `useEmpresa()` provides EMPRESA_NOME / EMPRESA_LOGO_URL; root layout sets `--cor-primaria`.
+- Frontend check scripts in `apps/frontend/scripts/*.mjs` need Node >= 22.18.
+</code_context>
+
+<specifics>
+## Specific Ideas
+
+- User explicitly asked this phase to use the ui-ux-pro-max skill and to follow the look of Propostas and
+  Contas a receber.
+</specifics>
+
+<deferred>
+## Deferred Ideas
+
+- Dark mode; replacing Bootstrap with Tailwind/shadcn; a real dashboard on `/`.
+</deferred>
+
+---
+*Phase: 58-padronizacao-visual-de-todas-as-paginas-do-frontend*
+*Context gathered: 2026-11-29 (auto mode)*
