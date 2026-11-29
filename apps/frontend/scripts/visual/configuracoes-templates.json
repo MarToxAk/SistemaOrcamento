@@ -1,0 +1,41 @@
+{
+  "rota": "/configuracoes/templates",
+  "slug": "configuracoes-templates",
+  "exigeBootstrap": true,
+  "api": [
+    {
+      "metodo": "GET",
+      "padrao": "/api/admin/templates",
+      "status": 200,
+      "corpo": [
+        {
+          "id": "tpl-1",
+          "name": "Classico Bom Custo",
+          "slug": "classico",
+          "kind": "PRESET",
+          "familia": "ORCAMENTO",
+          "isActive": true,
+          "createdAt": "2026-11-01T12:00:00.000Z"
+        },
+        {
+          "id": "tpl-2",
+          "name": "Layout promocional de verao com um nome extremamente longo para testar a quebra de linha no cartao da galeria sem espacos_ou_hifens_em_algum_ponto_1234567890",
+          "slug": "promocional-verao",
+          "kind": "CUSTOM",
+          "familia": "ORCAMENTO",
+          "isActive": false,
+          "createdAt": "2026-11-10T12:00:00.000Z"
+        },
+        {
+          "id": "tpl-3",
+          "name": "Moderno",
+          "slug": "moderno",
+          "kind": "PRESET",
+          "familia": "ORCAMENTO",
+          "isActive": false,
+          "createdAt": "2026-11-12T12:00:00.000Z"
+        }
+      ]
+    }
+  ]
+}
