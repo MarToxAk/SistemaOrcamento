@@ -79,7 +79,7 @@ export function ehAmbienteDeDesenvolvimento(nodeEnv: string | undefined, hostnam
 // Ids vindos da URL. Mantem a avaliacao original: parseMaybeNumber(params.get(x)) devolve 0
 // (nao undefined) quando o parametro falta, porque Number(null) === 0; por isso o encadeamento
 // com ?? so enxerga o primeiro parametro da lista (chatid / chatwootContactId). Comportamento
-// de /orcamento preservado de proposito (D-21); ver deferred-items.md da fase 58.
+// de /orcamento preservado de proposito (D-21); ver 58-06-SUMMARY.md (Deferred Issues).
 export function contextoDaUrl(search: string): {
   conversationId: number | undefined;
   chatwootContactId: number | undefined;

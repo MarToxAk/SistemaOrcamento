@@ -1,6 +1,7 @@
 // Checagem executavel da logica pura do gate do Chatwoot (Fase 58, D-16/D-21/D-22, T-58-12).
 // Requer Node >= 22.18 (type stripping de .ts). Uso: node apps/frontend/scripts/checar-chatwoot-gate.mjs
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 const [maior, menor] = process.versions.node.split(".").map(Number);
 if (maior < 22 || (maior === 22 && menor < 18)) {
@@ -133,3 +134,35 @@ caso("origem: modo estrito so aceita window.parent", () => {
   assert.equal(g.aceitaMensagem({ source: undefined, pai, exigirOrigemPai: true }), false);
 });
 
+// equivalencia estatica de /orcamento (D-21): o handshake saiu da pagina e vive no hook
+const raiz = new URL("../src/", import.meta.url);
+const paginaOrcamento = readFileSync(new URL("app/orcamento/page.tsx", raiz), "utf8");
+const arquivoHook = readFileSync(new URL("components/chatwoot-gate/use-chatwoot-gate.ts", raiz), "utf8");
+const arquivoLogica = readFileSync(new URL("components/chatwoot-gate/chatwoot-gate-logica.ts", raiz), "utf8");
+
+caso("estatico: /orcamento usa o hook e o componente do gate", () => {
+  assert.ok(paginaOrcamento.includes("useChatwootGate("), "useChatwootGate( ausente");
+  assert.ok(paginaOrcamento.includes("<ChatwootGateEstado"), "<ChatwootGateEstado ausente");
+});
+caso("estatico: /orcamento nao tem mais o handshake inline", () => {
+  assert.ok(!paginaOrcamento.includes('window.addEventListener("message"'), "listener de message ainda na pagina");
+  assert.ok(!paginaOrcamento.includes("chatwoot-dashboard-app:fetch-info"), "fetch-info ainda na pagina");
+  assert.ok(!paginaOrcamento.includes("window.setTimeout"), "timer ainda na pagina");
+  assert.ok(!/\b1200\b/.test(paginaOrcamento), "atraso 1200 ainda na pagina");
+  assert.ok(!paginaOrcamento.includes("Autenticando com Chatwoot"), "markup do gate ainda na pagina");
+});
+caso("estatico: o hook posta fetch-info para window.parent com alvo '*' exatamente duas vezes", () => {
+  const n = (arquivoHook.match(/window\.parent\?\.postMessage\([^;]*,\s*"\*"\)/g) ?? []).length;
+  assert.equal(n, 2);
+});
+caso("estatico: os atrasos vivem na logica e o hook os usa sem numeros literais", () => {
+  assert.ok(arquivoHook.includes("ATRASO_RETENTATIVA_MS") && arquivoHook.includes("ATRASO_VALIDACAO_MS"));
+  assert.ok(!/\b(1200|3500)\b/.test(arquivoHook), "numero literal de atraso no hook");
+  assert.ok(/ATRASO_RETENTATIVA_MS\s*=\s*1200/.test(arquivoLogica) && /ATRASO_VALIDACAO_MS\s*=\s*3500/.test(arquivoLogica));
+});
+caso("estatico: ordem dos efeitos em /orcamento (EventSource, gate, fetch)", () => {
+  const iEs = paginaOrcamento.indexOf("new EventSource(");
+  const iGate = paginaOrcamento.indexOf("useChatwootGate()");
+  const iFetch = paginaOrcamento.indexOf("const fetchQuotes");
+  assert.ok(iEs >= 0 && iGate > iEs && iFetch > iGate, `ordem inesperada: ${iEs} ${iGate} ${iFetch}`);
+});

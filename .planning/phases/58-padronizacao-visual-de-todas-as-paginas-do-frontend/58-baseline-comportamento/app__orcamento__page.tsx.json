@@ -23,32 +23,45 @@
       "getQuoteDetailHref",
       "getQuoteIdentifier",
       "handleEnviarLink",
-      "handleMessage",
       "handleStatusChange",
-      "normalizeChatwootPayload",
-      "parseIncomingMessagePayload",
-      "parseMaybeNumber",
-      "parseObjectMaybe",
-      "requestChatwootInfo",
       "showToast"
     ],
     "hooks": {
-      "useEffect": 3,
+      "useChatwootGate": 1,
+      "useEffect": 2,
       "useEmpresa": 1,
-      "useState": 10
+      "useState": 6
     },
     "estado": [
       "activeFilter",
-      "chatwootContactId",
-      "conversationId",
       "linkSendingId",
       "loadingQuotes",
       "quotes",
       "quotesError",
-      "statusSavingId",
-      "validationMessage",
-      "validationState"
+      "statusSavingId"
     ]
   },
-  "aceitos": []
+  "aceitos": [
+    {
+      "em": "2026-11-29T17:54:32.190Z",
+      "motivo": "D-21: handshake do Chatwoot movido verbatim para useChatwootGate",
+      "diferencas": [
+        "- funcoes: handleMessage",
+        "- funcoes: normalizeChatwootPayload",
+        "- funcoes: parseIncomingMessagePayload",
+        "- funcoes: parseMaybeNumber",
+        "- funcoes: parseObjectMaybe",
+        "- funcoes: requestChatwootInfo",
+        "- hooks: useEffect x3",
+        "+ hooks: useEffect x2",
+        "- hooks: useState x10",
+        "+ hooks: useState x6",
+        "+ hooks: useChatwootGate x1",
+        "- estado: chatwootContactId",
+        "- estado: conversationId",
+        "- estado: validationMessage",
+        "- estado: validationState"
+      ]
+    }
+  ]
 }

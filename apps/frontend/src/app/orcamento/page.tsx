@@ -4,6 +4,8 @@
 import Script from "next/script";
 import { useEffect, useState } from "react";
 import { useEmpresa } from "@/lib/empresa";
+import { ChatwootGateEstado } from "@/components/chatwoot-gate/chatwoot-gate-estado";
+import { useChatwootGate } from "@/components/chatwoot-gate/use-chatwoot-gate";
 
 type QuoteRow = {
   id: string;
@@ -25,61 +27,6 @@ type QuoteRow = {
     totais?: { valor?: number };
   };
 };
-
-function parseMaybeNumber(value: unknown): number | undefined {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function parseObjectMaybe(value: unknown): Record<string, any> | null {
-  if (!value) return null;
-  if (typeof value === "object") return value as Record<string, any>;
-  if (typeof value !== "string") return null;
-
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    return typeof parsed === "object" && parsed ? (parsed as Record<string, any>) : null;
-  } catch {
-    return null;
-  }
-}
-
-function parseIncomingMessagePayload(data: unknown): Record<string, any> | null {
-  if (!data) return null;
-  if (typeof data === "object") return data as Record<string, any>;
-  if (typeof data !== "string") return null;
-
-  try {
-    const parsed = JSON.parse(data) as unknown;
-    return typeof parsed === "object" && parsed ? (parsed as Record<string, any>) : null;
-  } catch {
-    return null;
-  }
-}
-
-function normalizeChatwootPayload(raw: Record<string, any>) {
-  const dataObj = parseObjectMaybe(raw.data) ?? parseObjectMaybe(raw.payload) ?? raw;
-  const nestedDataObj = parseObjectMaybe(dataObj?.data) ?? dataObj;
-
-  const conversation =
-    nestedDataObj?.conversation ??
-    dataObj?.conversation ??
-    nestedDataObj?.meta?.conversation ??
-    raw?.conversation ??
-    {};
-
-  const contact =
-    nestedDataObj?.contact ??
-    dataObj?.contact ??
-    nestedDataObj?.meta?.sender ??
-    dataObj?.meta?.sender ??
-    raw?.meta?.sender ??
-    raw?.contact ??
-    raw?.sender ??
-    {};
-
-  return { conversation, contact };
-}
 
 function getCreateQuoteHref() {
   if (typeof window === "undefined") {
@@ -159,14 +106,10 @@ const FILTER_OPTIONS = [
 
 export default function OrcamentoListaPage() {
   const { EMPRESA_NOME, EMPRESA_CNPJ, EMPRESA_ENDERECO, EMPRESA_EMAIL, EMPRESA_TELEFONES, EMPRESA_LOGO_URL } = useEmpresa();
-  const [validationState, setValidationState] = useState<"checking" | "valid" | "invalid">("checking");
-  const [validationMessage, setValidationMessage] = useState("");
   const [quotes, setQuotes] = useState<QuoteRow[]>([]);
   const [loadingQuotes, setLoadingQuotes] = useState(false);
   const [quotesError, setQuotesError] = useState("");
   const [statusSavingId, setStatusSavingId] = useState<string | null>(null);
-  const [conversationId, setConversationId] = useState<number | undefined>(undefined);
-  const [chatwootContactId, setChatwootContactId] = useState<number | undefined>(undefined);
   const [activeFilter, setActiveFilter] = useState<string>("");
   const [linkSendingId, setLinkSendingId] = useState<string | null>(null);
   const createQuoteHref = getCreateQuoteHref();
@@ -186,87 +129,7 @@ export default function OrcamentoListaPage() {
     return () => es.close();
   }, []);
 
-  useEffect(() => {
-    const isDevBypass =
-      (typeof process !== "undefined" && process.env.NODE_ENV === "development") ||
-      (typeof window !== "undefined" &&
-        (window.location.hostname === "localhost" ||
-          window.location.hostname === "127.0.0.1" ||
-          window.location.hostname === "0.0.0.0"));
-    if (isDevBypass) {
-      setValidationState("valid");
-      setValidationMessage("");
-      return;
-    }
-
-    let validated = false;
-
-    const params = new URLSearchParams(window.location.search);
-    const convParam =
-      parseMaybeNumber(params.get("chatid")) ??
-      parseMaybeNumber(params.get("conversationId")) ??
-      parseMaybeNumber(params.get("conversation_id"));
-    const contactParam =
-      parseMaybeNumber(params.get("chatwootContactId")) ??
-      parseMaybeNumber(params.get("chatwoot_contact_id")) ??
-      parseMaybeNumber(params.get("contact_id"));
-
-    if (convParam && convParam > 0) {
-      setConversationId(convParam);
-    }
-    if (contactParam && contactParam > 0) {
-      setChatwootContactId(contactParam);
-    }
-
-    const handleMessage = (event: MessageEvent) => {
-      const payload = parseIncomingMessagePayload(event.data);
-      if (!payload) return;
-
-      const { conversation, contact } = normalizeChatwootPayload(payload);
-      const convId = parseMaybeNumber(conversation?.id);
-      const contactId = parseMaybeNumber(contact?.id);
-      if (convId !== undefined && convId > 0) {
-        validated = true;
-        setConversationId(convId);
-        setValidationState("valid");
-        setValidationMessage("");
-      }
-
-      if (contactId !== undefined && contactId > 0) {
-        setChatwootContactId(contactId);
-      }
-    };
-
-    const requestChatwootInfo = () => {
-      try {
-        window.parent?.postMessage("chatwoot-dashboard-app:fetch-info", "*");
-        window.parent?.postMessage({ event: "chatwoot-dashboard-app:fetch-info" }, "*");
-      } catch {
-        // noop
-      }
-    };
-
-    window.addEventListener("message", handleMessage);
-    requestChatwootInfo();
-
-    const retryId = window.setTimeout(() => requestChatwootInfo(), 1200);
-    const validationTimeout = window.setTimeout(() => {
-      const isInIframe = window.parent !== window;
-      if (!isInIframe) {
-        setValidationMessage("Esta página deve ser acessada através do Chatwoot");
-        setValidationState("invalid");
-      } else if (!validated) {
-        setValidationMessage("Não foi possível validar o contexto da conversa no Chatwoot");
-        setValidationState("invalid");
-      }
-    }, 3500);
-
-    return () => {
-      window.removeEventListener("message", handleMessage);
-      window.clearTimeout(retryId);
-      window.clearTimeout(validationTimeout);
-    };
-  }, []);
+  const { validationState, validationMessage, conversationId, chatwootContactId } = useChatwootGate();
 
   useEffect(() => {
     if (validationState !== "valid") {
@@ -361,39 +224,7 @@ export default function OrcamentoListaPage() {
       <Script src="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.js" strategy="beforeInteractive" />
       <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" />
       <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" />
-      {validationState === "checking" && (
-        <div className="container my-5">
-          <div className="row justify-content-center">
-            <div className="col-md-6 text-center">
-              <div className="spinner-border text-primary mb-3" role="status">
-                <span className="visually-hidden">Carregando...</span>
-              </div>
-              <h5 className="text-muted">Autenticando com Chatwoot...</h5>
-              <p className="text-secondary small">Por favor, aguarde...</p>
-            </div>
-          </div>
-        </div>
-      )}
-      {validationState === "invalid" && (
-        <div className="container my-5">
-          <div className="row justify-content-center">
-            <div className="col-md-6">
-              <div className="alert alert-danger d-flex gap-2 align-items-start" role="alert">
-                <i className="bi bi-exclamation-triangle-fill mt-1" style={{fontSize: "1.25rem"}}></i>
-                <div>
-                  <h5 className="alert-heading mb-2">Acesso Restrito</h5>
-                  <p className="mb-0">Esta página só pode ser acessada através do <strong>Chatwoot Dashboard</strong>.</p>
-                  <hr className="my-2" />
-                  <p className="mb-0 small text-muted">{validationMessage || "Por favor, volte ao Chatwoot."}</p>
-                  <a href="/status" className="btn btn-sm btn-outline-primary mt-3">
-                    Abrir painel publico de producao (/status)
-                  </a>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <ChatwootGateEstado validationState={validationState} validationMessage={validationMessage} />
       {validationState === "valid" && (
       <div className="container my-5">
         <div className="orcamento-header d-flex align-items-center justify-content-between flex-wrap gap-3 p-3 rounded-top" style={{background: "linear-gradient(135deg,#c5f2e8 0%,#cbe1f9 25%,#e7d8f9 50%,#f9e7f5 75%,#f0cacb 100%)", color: "#222"}}>
