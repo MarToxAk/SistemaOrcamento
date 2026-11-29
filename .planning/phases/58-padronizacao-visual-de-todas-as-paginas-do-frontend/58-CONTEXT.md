@@ -85,7 +85,7 @@ Out of scope: new features, new fields, backend changes, refactoring business lo
   (exception to "no behavior change"). The propostas page must keep its existing Chatwoot contact suggestion
   (`sugestao-cliente-chatwoot.tsx`, which accepts postMessage only when `source === window.parent`). It is a
   client-side block, same strength as the orcamento pages; the `/api/propostas` proxy rules (exigeAdmin) are unchanged.
-  `/status` currently has NO Chatwoot block and stays as it is unless the user decides otherwise.
+  `/status` currently has NO Chatwoot block and STAYS open outside Chatwoot (confirmed by the user on 2026-11-29: used outside Chatwoot).
 
 ### Send the proposal through Chatwoot (user request 2026-11-29)
 - **D-17:** From `/propostas/[id]` (opened inside Chatwoot), a button "Enviar ao cliente pelo Chatwoot" sends the
