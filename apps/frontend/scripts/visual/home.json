@@ -1,0 +1,45 @@
+{
+  "rota": "/",
+  "slug": "home",
+  "exigeBootstrap": true,
+  "api": [
+    {
+      "metodo": "GET",
+      "padrao": "/api/quotes",
+      "status": 200,
+      "corpo": [
+        {
+          "id": "q-0001",
+          "internalNumber": 1,
+          "body": {
+            "idorcamento": 4567,
+            "cliente": {
+              "nome": "Associacao Beneficente dos Moradores e Amigos da Comunidade da Praia Grande de Ilhabela Sociedade Civil"
+            }
+          },
+          "statusKey": "APROVADO",
+          "statusLabel": "Aprovado",
+          "chatwootConversationUrl": "https://chatwoot.example.invalid/app/accounts/1/conversations/10",
+          "createdAt": "2026-11-20T12:00:00.000Z",
+          "updatedAt": "2026-11-27T15:30:00.000Z"
+        },
+        {
+          "id": "q-0002",
+          "internalNumber": 2,
+          "body": { "idorcamento": 4568, "cliente": { "nome": "Maria Souza" } },
+          "statusKey": "EM_PRODUCAO",
+          "statusLabel": "Em producao",
+          "createdAt": "2026-11-21T12:00:00.000Z",
+          "updatedAt": "2026-11-28T10:00:00.000Z"
+        },
+        {
+          "id": "q-0003",
+          "internalNumber": 3,
+          "body": { "idorcamento": 4569, "cliente": { "nome": "Joao Pereira" } },
+          "createdAt": "2026-11-22T12:00:00.000Z",
+          "updatedAt": "2026-11-28T11:00:00.000Z"
+        }
+      ]
+    }
+  ]
+}

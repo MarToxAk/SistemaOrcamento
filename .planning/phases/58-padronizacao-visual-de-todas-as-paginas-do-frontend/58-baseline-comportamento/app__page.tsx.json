@@ -18,7 +18,6 @@
     ],
     "hooks": {
       "useEffect": 1,
-      "useEmpresa": 1,
       "useState": 3
     },
     "estado": [
@@ -27,5 +26,13 @@
       "quotes"
     ]
   },
-  "aceitos": []
+  "aceitos": [
+    {
+      "em": "2026-11-29T18:14:56.955Z",
+      "motivo": "D-02: cabecalho de marca substituido pelo AdminShell; useEmpresa nao e mais necessario",
+      "diferencas": [
+        "- hooks: useEmpresa x1"
+      ]
+    }
+  ]
 }
