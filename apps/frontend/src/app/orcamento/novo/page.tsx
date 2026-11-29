@@ -1,9 +1,11 @@
 "use client";
-import Script from "next/script";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CARIMBOS_CONFIG } from "./carimbos-config";
-import { useEmpresa } from "@/lib/empresa";
+import RecursosBootstrap from "@/components/recursos-bootstrap";
+import AdminShell from "@/components/admin-shell/admin-shell";
+import EmpresaResumo from "@/components/admin-shell/empresa-resumo";
+import { ChatwootGateEstado } from "@/components/chatwoot-gate/chatwoot-gate-estado";
 
 type ItemForm = {
   descricao: string;
@@ -134,7 +136,6 @@ const DADOS_EXEMPLO = {
 };
 
 export default function PreencherOrcamentoPage() {
-  const { EMPRESA_NOME, EMPRESA_CNPJ, EMPRESA_ENDERECO, EMPRESA_EMAIL, EMPRESA_TELEFONES, EMPRESA_LOGO_URL } = useEmpresa();
   const [form, setForm] = useState({ ...DADOS_EXEMPLO });
   const [numeroBusca, setNumeroBusca] = useState("");
   const [conversationId, setConversationId] = useState<number | undefined>(undefined);
@@ -550,70 +551,24 @@ export default function PreencherOrcamentoPage() {
 
   return (
     <>
-      <Script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" strategy="beforeInteractive" />
-      <Script src="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.js" strategy="beforeInteractive" />
-      <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" />
-      <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" />
-      
-      {validationState === "checking" && (
-        <div className="container my-5">
-          <div className="row justify-content-center">
-            <div className="col-md-6 text-center">
-              <div className="spinner-border text-primary mb-3" role="status">
-                <span className="visually-hidden">Carregando...</span>
-              </div>
-              <h5 className="text-muted">Autenticando com Chatwoot...</h5>
-              <p className="text-secondary small">Por favor, aguarde...</p>
-            </div>
-          </div>
-        </div>
+      <RecursosBootstrap />
+
+      {validationState !== "valid" && (
+        <ChatwootGateEstado
+          validationState={validationState}
+          validationMessage={validationMessage}
+          mensagemPadrao="Por favor, volte ao Chatwoot e clique na opção de orçamento novamente."
+          mostrarLinkStatus={false}
+        />
       )}
 
-      {validationState === "invalid" && (
-        <div className="container my-5">
-          <div className="row justify-content-center">
-            <div className="col-md-6">
-              <div className="alert alert-danger d-flex gap-2 align-items-start" role="alert">
-                <i className="bi bi-exclamation-triangle-fill mt-1" style={{fontSize: "1.25rem"}}></i>
-                <div>
-                  <h5 className="alert-heading mb-2">Acesso Restrito</h5>
-                  <p className="mb-0">
-                    Esta página só pode ser acessada através do <strong>Chatwoot Dashboard</strong>.
-                  </p>
-                  <hr className="my-2" />
-                  <p className="mb-0 small text-muted">
-                    {validationMessage || "Por favor, volte ao Chatwoot e clique na opção de orçamento novamente."}
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-      
       {validationState === "valid" && (
-        <div className="container my-5">
-          <div className="orcamento-header p-3 rounded-top" style={{background: "linear-gradient(135deg,#c5f2e8 0%,#cbe1f9 25%,#e7d8f9 50%,#f9e7f5 75%,#f0cacb 100%)", color: "#222"}}>
-            <div className="header-left d-flex align-items-start gap-3 flex-grow-1">
-              {EMPRESA_LOGO_URL && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={EMPRESA_LOGO_URL} alt={EMPRESA_NOME} className="me-3 logo-img" style={{maxWidth:140, maxHeight:100, background: "#fff", borderRadius:8, padding:6}} />
-              )}
-              <div className="header-info">
-                <h3 className="mb-0">{EMPRESA_NOME}</h3>
-                {EMPRESA_CNPJ && <div className="small">CNPJ: {EMPRESA_CNPJ}</div>}
-                {EMPRESA_ENDERECO && <div className="small">{EMPRESA_ENDERECO}</div>}
-                <div className="small">
-                  {EMPRESA_TELEFONES && <>Telefones: {EMPRESA_TELEFONES}<br /></>}
-                  {EMPRESA_EMAIL && <>E-mail: {EMPRESA_EMAIL}</>}
-                </div>
-              </div>
-            </div>
-            <div className="header-right d-flex flex-column align-items-end justify-content-start ms-3" style={{minWidth:160}}>
-              <h5 className="mb-1">Orçamento Nº {form.numero}</h5>
-              <div>{new Date(form.data || new Date()).toLocaleDateString("pt-BR")}</div>
-            </div>
-          </div>
+        <AdminShell
+          activeHref="/orcamento"
+          title={`Orçamento Nº ${form.numero}`}
+          subtitle={new Date(form.data || new Date()).toLocaleDateString("pt-BR")}
+        >
+          <EmpresaResumo />
           <div className="orcamento-section bg-white rounded-bottom shadow-sm p-4">
           <form className={`needs-validation${submitted ? " was-validated" : ""}`} noValidate onSubmit={gerarOrcamento}>
             <div className="row mb-4 justify-content-center">
@@ -848,7 +803,7 @@ export default function PreencherOrcamentoPage() {
             </div>
           </form>
         </div>
-      </div>
+        </AdminShell>
       )}
       <style>{`
         body { background: #f9f7ed; }
