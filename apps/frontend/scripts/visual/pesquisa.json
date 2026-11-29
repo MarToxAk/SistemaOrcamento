@@ -1,0 +1,7 @@
+{
+  "rota": "/pesquisa/[token]",
+  "caminhoReal": "/pesquisa/teste-token",
+  "slug": "pesquisa",
+  "exigeBootstrap": false,
+  "api": []
+}
