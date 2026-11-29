@@ -3,17 +3,17 @@ gsd_state_version: "1.0"
 milestone: v2.5
 milestone_name: API de Produtos Compostos (Kits) no Athos
 current_phase: 57
-current_phase_name: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1
-status: verifying
-stopped_at: context exhaustion at 75% (2026-11-28)
-last_updated: "2026-11-29T00:25:36.798Z"
+current_phase_name: Padronizacao visual de todas as paginas do frontend
+status: executing
+stopped_at: Phase 58 UI-SPEC approved
+last_updated: "2026-11-29T17:37:36.214Z"
 last_activity: 2026-11-28
 last_activity_desc: Phase 57 execution started
-state_head: 8fc55a2c36e5fe8c4f3937f86d1e43464e5720d3
+state_head: 788cf9a6002e1740e822eb92738b9469412e882f
 progress:
   total_phases: 20
   completed_phases: 4
-  total_plans: 115
+  total_plans: 135
   completed_plans: 111
   percent: 20
 ---
@@ -28,9 +28,9 @@ Milestone: v2.5 — API de Produtos Compostos (Kits) no Athos
 
 ## Current Position
 
-Phase: 57 (Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1) — EXECUTING
+Phase: 58 (Padronizacao visual de todas as paginas do frontend) — READY TO EXECUTE
 Plan: 7 of 7
-Status: Phase complete — ready for verification
+Status: Ready to execute
 Last activity: 2026-11-28 — Phase 57 execution started
 
 Progress: [██░░░░░░░░] 20% (2/2 phases complete)
@@ -342,9 +342,9 @@ Motivo do deferimento: pertencem ao ciclo v2.2 (não ao v2.3 White-Label). São 
 
 ## Session
 
-**Last session:** 2026-11-28T14:17:48.689Z
-**Stopped at:** context exhaustion at 75% (2026-11-28)
-**Resume file:** .planning/phases/55-proposta-comercial-atacado-e-revenda-para-orgaos-publicos/55-ROTEIRO-ATIVACAO.md
+**Last session:** 2026-11-29T16:44:31.675Z
+**Stopped at:** Phase 58 UI-SPEC approved
+**Resume file:** .planning/phases/58-padronizacao-visual-de-todas-as-paginas-do-frontend/58-UI-SPEC.md
 
 ## Decisions
 
@@ -393,3 +393,5 @@ Motivo do deferimento: pertencem ao ciclo v2.2 (não ao v2.3 White-Label). São 
 
 - Phase 52 (2026-11-22): decision-coverage gate returned could-not-parse (smart-discuss CONTEXT has no D-NN ids by design). Proceeded with override; decision coverage was verified manually by gsd-plan-checker (iterations 1-2, all CONTEXT decisions mapped to plan tasks). verify-phase should re-surface.
 - Phase 56 (2026-11-28): decision-coverage gate returned could-not-parse (CONTEXT bullets have no D-NN ids). Proceeded with override under the user's standing 'approve recommended' instruction; gsd-plan-checker verified all CONTEXT decisions (incl. [Pos-pesquisa]) against plan tasks in iterations 1-2. verify-phase should re-surface.
+
+- 2026-11-29 Phase 58 decision-coverage gate: 29/30 by text match; D-13 flagged uncovered but is listed in `requirements` of 58-08 and 58-10 (design source = bom-custo-design / approved UI-SPEC). Override recorded by orchestrator; plan-checker iteration 2 passed with 0 blockers (1 advisory warning: 58-07 has 10 files).

@@ -135,7 +135,7 @@ export class ChatwootService {
     messages?: unknown;
     uuid?: string;
     inbox_id?: number;
-    meta?: { sender?: { id?: number; phone_number?: string | null } };
+    meta?: { sender?: { id?: number; phone_number?: string | null; email?: string | null; identifier?: string | null } };
   } | null> {
     const baseUrl = this.config.get<string>("CHATWOOT_BASE_URL");
     const accountId = this.config.get<string>("CHATWOOT_ACCOUNT_ID");

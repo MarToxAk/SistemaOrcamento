@@ -1,0 +1,39 @@
+{
+  "rota": "/propostas",
+  "slug": "propostas",
+  "exigeBootstrap": true,
+  "api": [
+    {
+      "metodo": "GET",
+      "padrao": "/api/propostas",
+      "status": 200,
+      "corpo": {
+        "itens": [
+          {
+            "id": "0b7e2a52-3c1d-4f6a-9d0e-5a1b2c3d4e5f",
+            "status": "ENVIADA",
+            "idclienteAthos": 101,
+            "clienteNome": "Prefeitura Municipal de Exemplo",
+            "numeroProcesso": "123/2026",
+            "numeroProposta": 12,
+            "numeroExibicao": "P-0012",
+            "total": "1.234,50",
+            "quantidadeItens": 3,
+            "idorcamentoAthos": 4567,
+            "senhaBalcao": null,
+            "pdfDisponivel": true,
+            "pdfAssinado": false,
+            "criadoEm": "2026-11-20T12:00:00.000Z",
+            "atualizadoEm": "2026-11-27T15:30:00.000Z",
+            "enviadaEm": "2026-11-27T15:30:00.000Z",
+            "fechadaEm": null,
+            "canceladaEm": null
+          }
+        ],
+        "total": 1,
+        "pagina": 1,
+        "tamanho": 20
+      }
+    }
+  ]
+}

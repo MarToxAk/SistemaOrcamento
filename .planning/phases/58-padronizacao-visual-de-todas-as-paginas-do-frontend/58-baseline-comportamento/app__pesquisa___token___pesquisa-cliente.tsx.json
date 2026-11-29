@@ -1,0 +1,61 @@
+{
+  "arquivo": "app/pesquisa/[token]/pesquisa-cliente.tsx",
+  "base": "9117662cd2dcbc591b295e3229319cecd97f9bd2",
+  "gravadoEm": "2026-11-29T17:40:30.839Z",
+  "impressao": {
+    "fetch": [
+      "`/pesquisa/${encodeURIComponent(token)}/responder`"
+    ],
+    "eventSource": [],
+    "navegacao": [],
+    "handlers": {
+      "onChange=": 2,
+      "onClick=": 2,
+      "onComentario=": 1,
+      "onCopiar=": 2,
+      "onEnviar=": 1,
+      "onSelecionarNota=": 1,
+      "onSubmit=": 1
+    },
+    "funcoes": [
+      "BlocoGoogle",
+      "CartaoCupom",
+      "ErroCarregamento",
+      "Formulario",
+      "Indisponivel",
+      "JaRespondida",
+      "Obrigado",
+      "PesquisaCliente",
+      "copiarCodigo",
+      "corAtual",
+      "enviar",
+      "formatarDataBR",
+      "formatarPercentual",
+      "formatarReais",
+      "selecionarNota",
+      "viewParaEstado"
+    ],
+    "hooks": {
+      "useEffect": 2,
+      "useRef": 5,
+      "useState": 6
+    },
+    "estado": [
+      "comentario",
+      "copiado",
+      "enviando",
+      "erroEnvio",
+      "fase",
+      "nota"
+    ]
+  },
+  "aceitos": [
+    {
+      "em": "2026-11-29T18:21:11.775Z",
+      "motivo": "D-04: cabecalho local substituido pelo PublicShell",
+      "diferencas": [
+        "- funcoes: Cabecalho"
+      ]
+    }
+  ]
+}

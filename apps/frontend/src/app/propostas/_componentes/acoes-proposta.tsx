@@ -10,6 +10,7 @@ import {
   nomeClienteProposta,
   numeroDaProposta,
 } from "../_shared/formatadores";
+import { estadoEnvioChatwoot, formatarEnviadaChatwoot, mensagemErroEnvioChatwoot } from "../_shared/enviar-chatwoot";
 import ConfirmarLancamento from "./confirmar-lancamento";
 import ConfirmarLancarAthos from "./confirmar-lancar-athos";
 
@@ -20,6 +21,8 @@ interface AcoesPropostaProps {
   onAssinanteChange: (assinante: Assinante) => void;
   /** Recarrega a proposta do servidor depois de uma acao. */
   onAtualizar: () => Promise<void>;
+  /** Conversa do app de painel do Chatwoot (vem do gate); usada pela acao de envio. */
+  conversationId?: number;
 }
 
 type Tom = "success" | "warning" | "danger" | "info";
@@ -61,7 +64,13 @@ function nomeDoArquivo(disposicao: string | null, padrao: string): string {
  * script); o navegador so envia intencoes e mostra a resposta do servidor (mensagem e aviso como texto React,
  * nunca HTML). Um unico estado pendente trava todos os botoes enquanto uma chamada esta em curso.
  */
-export default function AcoesProposta({ proposta, assinante, onAssinanteChange, onAtualizar }: AcoesPropostaProps) {
+export default function AcoesProposta({
+  proposta,
+  assinante,
+  onAssinanteChange,
+  onAtualizar,
+  conversationId,
+}: AcoesPropostaProps) {
   const router = useRouter();
   const base = `/api/propostas/${encodeURIComponent(proposta.id)}`;
   const numero = numeroDaProposta(proposta);
@@ -295,6 +304,22 @@ export default function AcoesProposta({ proposta, assinante, onAssinanteChange, 
     mudarStatus("CANCELADA");
   }
 
+  /** Envia o PDF oficial ao cliente pela conversa do Chatwoot (D-17); o texto da mensagem e montado pelo servidor. */
+  function enviarPeloChatwoot() {
+    if (!envio.habilitado || typeof conversationId !== "number") return;
+    if (!window.confirm(`Enviar a proposta${sufixo} ao cliente pela conversa nº ${conversationId} do Chatwoot?`)) return;
+    void executar("enviar-chatwoot", async () => {
+      setMensagem(null);
+      const r = await chamar("POST", "/enviar-chatwoot", { conversationId });
+      if (!r.ok) {
+        setMensagem({ tom: "danger", texto: mensagemErroEnvioChatwoot(r.dados, "Não foi possível enviar a proposta pelo Chatwoot.") });
+        return;
+      }
+      setMensagem({ tom: "success", texto: "Proposta enviada ao cliente pelo Chatwoot." });
+      await recarregar();
+    });
+  }
+
   function botao(id: string): ReactNode {
     const ocupado = pendente !== null;
     switch (id) {
@@ -401,6 +426,13 @@ export default function AcoesProposta({ proposta, assinante, onAssinanteChange, 
   });
   const clienteNome = nomeClienteProposta(proposta);
   const bloqueios = bloqueiosParaGerar({ itens: proposta.itens, clienteNome });
+  const envio = estadoEnvioChatwoot({
+    status: proposta.status,
+    pdfDisponivel: proposta.pdfDisponivel,
+    conversationId,
+    enviadaChatwootEm: proposta.enviadaChatwootEm,
+  });
+  const enviadaEm = formatarEnviadaChatwoot(proposta.enviadaChatwootEm);
 
   return (
     <div className="mb-3">
@@ -418,6 +450,25 @@ export default function AcoesProposta({ proposta, assinante, onAssinanteChange, 
       ) : null}
 
       {acoes.length > 0 ? <div className="d-flex flex-wrap gap-2">{acoes.map((id) => botao(id))}</div> : null}
+
+      <div className="mt-2">
+        <button
+          type="button"
+          className="btn btn-sm btn-outline-primary"
+          disabled={!envio.habilitado || pendente !== null}
+          aria-describedby={envio.dica ? "dica-enviar-chatwoot" : undefined}
+          onClick={enviarPeloChatwoot}
+        >
+          <i className="bi bi-chat-dots me-1" />
+          {pendente === "enviar-chatwoot" ? "Enviando..." : "Enviar ao cliente pelo Chatwoot"}
+        </button>
+        {envio.dica ? (
+          <div id="dica-enviar-chatwoot" className="small text-muted mt-1">
+            {envio.dica}
+          </div>
+        ) : null}
+        {enviadaEm ? <div className="small text-muted mt-1">{enviadaEm}</div> : null}
+      </div>
 
       {mensagem ? (
         <div className={`alert alert-${mensagem.tom} mt-3 mb-0`} role="status">

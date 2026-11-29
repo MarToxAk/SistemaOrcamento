@@ -1,0 +1,68 @@
+{
+  "arquivo": "app/orcamento/novo/page.tsx",
+  "base": "9117662cd2dcbc591b295e3229319cecd97f9bd2",
+  "gravadoEm": "2026-11-29T17:40:30.832Z",
+  "impressao": {
+    "fetch": [
+      "\"/api/quotes\"",
+      "`/api/quotes/athos/${numeroBusca}?format=mapped`"
+    ],
+    "eventSource": [],
+    "navegacao": [
+      "router.push(href",
+      "window.location.href =href"
+    ],
+    "handlers": {
+      "onChange=": 12,
+      "onClick=": 1,
+      "onSubmit=": 1
+    },
+    "funcoes": [
+      "PreencherOrcamentoPage",
+      "applyChatwootData",
+      "atualizarCarimbo",
+      "buscarOrcamento",
+      "descricaoTemCorValida",
+      "ehBorrachaPersonalizada",
+      "ehCarimboModelo",
+      "gerarOrcamento",
+      "handleMessage",
+      "normalizeChatwootPayload",
+      "normalizePhone",
+      "parseIncomingMessagePayload",
+      "parseMaybeNumber",
+      "parseObjectMaybe",
+      "parseOptionalNumber",
+      "requestChatwootInfo",
+      "sugerirCarcacaTexto"
+    ],
+    "hooks": {
+      "useEffect": 2,
+      "useRouter": 1,
+      "useState": 12
+    },
+    "estado": [
+      "chatwootContactId",
+      "conversationId",
+      "erro",
+      "form",
+      "loading",
+      "numeroBusca",
+      "sendingState",
+      "submitted",
+      "sucesso",
+      "validationMessage",
+      "validationState",
+      "valorAcrescimo"
+    ]
+  },
+  "aceitos": [
+    {
+      "em": "2026-11-29T18:18:59.410Z",
+      "motivo": "D-08: useEmpresa() removido; o cabecalho legado com dados da empresa foi substituido por AdminShell + EmpresaResumo, que chamam useEmpresa por conta propria (pure markup move, sem mudanca de estado/fetch/handlers)",
+      "diferencas": [
+        "- hooks: useEmpresa x1"
+      ]
+    }
+  ]
+}

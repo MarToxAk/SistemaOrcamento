@@ -124,6 +124,9 @@ export interface PropostaDetalhe {
   criadoEm: Date;
   atualizadoEm: Date;
   enviadaEm: Date | null;
+  /** Conversa do Chatwoot que recebeu o PDF por ultimo e quando (Fase 58, D-26); nulos ate o primeiro envio. */
+  chatwootConversationId: number | null;
+  enviadaChatwootEm: Date | null;
   fechadaEm: Date | null;
   canceladaEm: Date | null;
   itens: PropostaItemDetalhe[];
@@ -428,6 +431,8 @@ export function montarDetalhe(p: PropostaComItens, estadoAssinatura: EstadoAssin
     criadoEm: p.criadoEm,
     atualizadoEm: p.atualizadoEm,
     enviadaEm: p.enviadaEm ?? null,
+    chatwootConversationId: p.chatwootConversationId ?? null,
+    enviadaChatwootEm: p.enviadaChatwootEm ?? null,
     fechadaEm: p.fechadaEm ?? null,
     canceladaEm: p.canceladaEm ?? null,
     itens,
