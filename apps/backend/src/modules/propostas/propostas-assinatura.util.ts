@@ -143,6 +143,14 @@ export class CadesPemSigner extends Signer {
     }
   }
 
+  /**
+   * Tamanho exato (bytes) do CMS que este signer produz. Independe do conteudo do PDF (o digest tem
+   * tamanho fixo), entao serve para checar a capacidade do placeholder antes de assinar (IN-01).
+   */
+  tamanhoCms(): number {
+    return this.montarCms(Buffer.alloc(0)).length;
+  }
+
   private montarCms(pdfBuffer: Buffer): Buffer {
     const folhaDer = this.folha.raw;
     const tbs = (asn1.fromDer(bin(folhaDer)).value as forge.asn1.Asn1[])[0];
@@ -432,6 +440,7 @@ export const MOTIVO = {
   naoConfere: "o certificado A1 nao corresponde a chave privada",
   falhaPreparo: "falha ao preparar o certificado A1",
   incompleto: "certificado A1 incompleto ou arquivo nao encontrado",
+  cadeiaGrande: "certificado A1 e cadeia grandes demais para caber na assinatura",
 } as const;
 
 /** Variaveis do A1 compartilhado com a NFS-e Nacional (D-01): se qualquer uma tem valor, ha certificado "configurado". */
@@ -543,6 +552,12 @@ export function resolverConfigAssinatura(config: FonteConfig, agora: Date): Conf
     let signer: CadesPemSigner;
     try {
       signer = new CadesPemSigner(chave, certificados, perfil.politica ?? undefined);
+    } catch {
+      return invalida(MOTIVO.falhaPreparo);
+    }
+    // O CMS precisa caber no placeholder do /Contents (IN-01): sem isso toda assinatura falharia depois.
+    try {
+      if (signer.tamanhoCms() * 2 > TAMANHO_PLACEHOLDER_HEX) return invalida(MOTIVO.cadeiaGrande);
     } catch {
       return invalida(MOTIVO.falhaPreparo);
     }

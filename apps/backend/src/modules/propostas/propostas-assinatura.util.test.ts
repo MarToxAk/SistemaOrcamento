@@ -614,6 +614,25 @@ describe("resolverConfigAssinatura (D-02)", () => {
     }
   });
 
+  it("certificado + cadeia maiores que o placeholder: INVALIDA com motivo fixo e detalhe nao assinavel (IN-01)", () => {
+    // titular gigante estoura os 16 KB de CMS sem precisar gerar dezenas de chaves
+    const grande = gerarCertificadoTeste({ intermediarias: 0, commonName: "A".repeat(17000) });
+    const r = resolverConfigAssinatura(cfg(envCom(grande)), new Date());
+    expect(r).toEqual({ tipo: "INVALIDA", motivo: "certificado A1 e cadeia grandes demais para caber na assinatura" });
+    semVazamento(r);
+    const estado = descreverEstadoAssinatura(cfg(envCom(grande)), new Date());
+    expect(estado.assinavel).toBe(false);
+    expect(estado.motivo).toBe("Nao foi possivel assinar: certificado A1 e cadeia grandes demais para caber na assinatura.");
+  });
+
+  it("4096 bits com 2 intermediarias ainda cabe: PRONTA (IN-01)", () => {
+    const cheio = gerarCertificadoTeste({ intermediarias: 2, modulusLength: 4096 });
+    const r = resolverConfigAssinatura(cfg(envCom(cheio)), new Date());
+    expect(r.tipo).toBe("PRONTA");
+    if (r.tipo !== "PRONTA") return;
+    expect(r.signer.tamanhoCms() * 2).toBeLessThanOrEqual(32768);
+  });
+
   it("12 dias de folga: PRONTA com diasRestantes 12 e aviso exato; 400 dias: sem aviso", () => {
     const base = new Date(Math.floor(Date.now() / 1000) * 1000);
     const perto = gerarCertificadoTeste({
