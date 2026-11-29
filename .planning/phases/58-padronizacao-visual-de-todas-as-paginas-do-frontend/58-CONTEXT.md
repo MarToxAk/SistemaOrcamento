@@ -12,6 +12,7 @@ same `AdminShell` (sidebar + header with title/subtitle/actions), `pa-*` cards/t
 tokens from the `bom-custo-design` skill. **Pure visual change — no behavior change**: same fetches, same
 handlers, same routes, same query params, same data shown, same permissions/password gates.
 
+Exception: D-16 (Chatwoot-only block on /propostas, requested by the user).
 Out of scope: new features, new fields, backend changes, refactoring business logic, dark mode, removing Bootstrap.
 </domain>
 
@@ -72,6 +73,19 @@ Out of scope: new features, new fields, backend changes, refactoring business lo
   diff review per page confirming fetch URLs, handlers and state are unchanged; screenshots (before/after) of each
   migrated page at desktop and ~400px width when a browser is available.
 - **D-15:** Final human UAT: user opens each migrated page in production and in Chatwoot.
+
+### Chatwoot-only access for Propostas (user request 2026-11-29)
+- **D-16:** `/propostas` and `/propostas/[id]` get the SAME Chatwoot-only block that `/orcamento`, `/orcamento/novo`
+  and `/orcamento/[id]` already have: on load, post `chatwoot-dashboard-app:fetch-info` to `window.parent`; if not in
+  an iframe -> "Esta página deve ser acessada através do Chatwoot"; if in an iframe but no conversation context
+  arrives within ~3.5s -> "Não foi possível validar o contexto da conversa no Chatwoot"; while waiting ->
+  "Autenticando com Chatwoot...". Extract the existing logic from `app/orcamento/page.tsx` (lines ~200-265) into a
+  shared hook/component (e.g. `src/components/chatwoot-gate/`) and reuse it in both the orcamento pages and propostas,
+  keeping orcamento behavior byte-for-byte equivalent. This is the ONLY intentional behavior change of the phase
+  (exception to "no behavior change"). The propostas page must keep its existing Chatwoot contact suggestion
+  (`sugestao-cliente-chatwoot.tsx`, which accepts postMessage only when `source === window.parent`). It is a
+  client-side block, same strength as the orcamento pages; the `/api/propostas` proxy rules (exigeAdmin) are unchanged.
+  `/status` currently has NO Chatwoot block and stays as it is unless the user decides otherwise.
 
 ### Claude's Discretion
 - Exact file split, naming of shared components, order of pages inside waves, how to express empty/loading
