@@ -70,3 +70,29 @@ caso("corDoFoco invalida devolve o resultado do padrao", () => {
   assert.equal(c.corDoFoco("lixo"), c.corDoFoco("#0d6efd"));
   assert.equal(c.corDoFoco(undefined), c.corDoFoco("#0d6efd"));
 });
+
+// Checagens estaticas no fonte do componente (server-compativel, sem admin, regra D3 aplicada pelos helpers).
+const fonte = readFileSync(new URL("../src/components/public-shell/public-shell.tsx", import.meta.url), "utf8");
+
+function estatico(nome, ok) {
+  if (!ok) {
+    console.log(`FALHA ${nome}`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log(`OK ${nome}`);
+}
+
+estatico("public-shell.tsx sem diretiva de cliente", !/["']use client["']/.test(fonte));
+estatico("public-shell.tsx sem chamada de hook use[A-Z]", !/\buse[A-Z]\w*\s*\(/.test(fonte));
+estatico("public-shell.tsx sem useEmpresa", !fonte.includes("useEmpresa"));
+estatico("public-shell.tsx sem referencia ao admin-shell", !fonte.includes("admin-shell"));
+estatico("public-shell.tsx sem PA_NAV_ITEMS", !fonte.includes("PA_NAV_ITEMS"));
+estatico("public-shell.tsx nao carrega Bootstrap", !/bootstrap(\.bundle)?\.min\.(css|js)/.test(fonte));
+estatico("public-shell.tsx contem pa-public-btn", fonte.includes("pa-public-btn"));
+estatico("public-shell.tsx contem pa-public-card", fonte.includes("pa-public-card"));
+estatico("public-shell.tsx usa corDoTextoSobre", fonte.includes("corDoTextoSobre"));
+estatico("public-shell.tsx usa corDoFoco", fonte.includes("corDoFoco"));
+estatico("public-shell.tsx exporta PublicContato", /export function PublicContato/.test(fonte));
+estatico("public-shell.tsx sanitiza o whatsapp para digitos", fonte.includes('replace(/\\D/g, "")'));
+estatico("public-shell.tsx nao define regra de body", !/(^|\s)body\s*\{/.test(fonte));
