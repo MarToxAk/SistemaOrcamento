@@ -329,3 +329,11 @@ export class SalvarConfigBancariaDto {
   @Transform(aparar) @IsString() @MinLength(2) @MaxLength(200) titular!: string;
   @Transform(aparar) @IsString() @MaxLength(20) @IsCpfCnpj() documentoTitular!: string;
 }
+
+/** Envio do PDF oficial da proposta para uma conversa do Chatwoot (Fase 58, D-17). */
+export class EnviarPropostaChatwootDto {
+  @IsInt()
+  @Min(1)
+  @Max(INT4_MAX)
+  conversationId!: number;
+}
