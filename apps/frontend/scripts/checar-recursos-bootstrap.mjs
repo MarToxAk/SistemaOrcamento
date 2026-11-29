@@ -90,7 +90,9 @@ export function violacoesLegado(fonte, { permitirStyle = false } = {}) {
   const m = fonte.match(RE_CLASSE_LEGADA);
   if (m) motivos.push(`classe legada "${m[0].slice(-30)}"`);
   for (const t of TEXTOS_LEGADOS) {
-    if (fonte.includes(t)) motivos.push(`texto legado "${t}"`);
+    // Limite de token: "pa-btn-accent" (classe padrao) nao e o legado "btn-accent".
+    const re = new RegExp(`(?<![\\w-])${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`);
+    if (re.test(fonte)) motivos.push(`texto legado "${t}"`);
   }
   if (!permitirStyle && /<style[\s>]/.test(fonte)) motivos.push("elemento <style>");
   return motivos;
@@ -122,6 +124,11 @@ function autoteste() {
   assert.ok(violacoesLegado(`<div className="orcamento-header p-3">`).length > 0);
   assert.ok(violacoesLegado(`.orcamento-card { }`).length > 0);
   ok("chave orcamento-nao-encontrado nao e classe legada; className orcamento-header e");
+
+  assert.deepEqual(violacoesLegado(`<a className="pa-btn-accent">x</a>`), []);
+  assert.ok(violacoesLegado(`<a className="btn btn-accent">x</a>`).length > 0);
+  assert.ok(violacoesLegado(`<div className="container my-5">`).length > 0);
+  ok("pa-btn-accent nao e o legado btn-accent; btn-accent e container my-5 sim");
 
   assert.ok(violacoesLegado(`<style>x</style>`).length > 0);
   assert.deepEqual(violacoesLegado(`<style>x</style>`, { permitirStyle: true }), []);
