@@ -1,0 +1,20 @@
+{
+  "rota": "/cupons",
+  "slug": "cupons",
+  "exigeBootstrap": true,
+  "falhasConhecidas": [
+    {
+      "check": "overflow",
+      "largura": 400,
+      "motivo": "defeito anterior a Fase 58: a linha de filtros Todos/Disponiveis/Usados/Vencidos/Cancelados forca pa-main a 490 px; remover esta entrada quando o plano dono de /cupons ou do AdminShell corrigir"
+    }
+  ],
+  "api": [
+    {
+      "metodo": "GET",
+      "padrao": "/api/admin/pesquisa-cupons",
+      "status": 200,
+      "corpo": { "itens": [], "proximoCursor": null }
+    }
+  ]
+}
