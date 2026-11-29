@@ -206,9 +206,12 @@ export class CadesPemSigner extends Signer {
   }
 }
 
-const texto = (t: string): PDFString | PDFHexString =>
-  // eslint-disable-next-line no-control-regex
-  /[^\x00-\x7f]/.test(t) ? PDFHexString.fromText(t) : PDFString.of(t);
+/**
+ * Texto do dicionario da assinatura (/Reason, /Name). Sempre em hex UTF-16BE: `PDFString.of` do pdf-lib
+ * nao escapa `(`, `)` nem `\`, e um valor ASCII com parentese solto corromperia o dicionario (que e
+ * serializado como bytes crus, sem reanalise) mesmo com a assinatura "valida" sobre os bytes quebrados.
+ */
+const texto = (t: string): PDFHexString => PDFHexString.fromText(t);
 
 export interface OpcoesPlaceholder {
   page: PDFPage;

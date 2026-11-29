@@ -7,7 +7,17 @@ import os from "node:os";
 import path from "node:path";
 
 import forge from "node-forge";
-import { PDFArray, PDFDocument, PDFRawStream, PDFRef, StandardFonts, decodePDFRawStream } from "pdf-lib";
+import {
+  PDFArray,
+  PDFDict,
+  PDFDocument,
+  PDFHexString,
+  PDFName,
+  PDFRawStream,
+  PDFRef,
+  StandardFonts,
+  decodePDFRawStream,
+} from "pdf-lib";
 
 import { carregarParPemNfseNacional } from "../integrations/nfse/nfse-nacional-cert.util";
 import {
@@ -334,6 +344,30 @@ describe("(h) nome da empresa fora do WinAnsi", () => {
     const pdf = await assinar(cert, { empresa: "EMPRESA → TESTE \u{1F600} Ωmega LTDA" });
     const r = verificarAssinaturaPdf(pdf);
     expect(r.digestOk && r.assinaturaOk && r.cobreTudo).toBe(true);
+  });
+});
+
+describe("(h2) empresa e motivo com parentese solto e barra invertida (WR-01)", () => {
+  it("o PDF assinado continua parseavel, o dicionario preserva o texto e a assinatura verifica", async () => {
+    const empresa = "Foo (ME";
+    const motivo = "Proposta \\ P-0001 )";
+    const perfil = PERFIS.padrao;
+    const pdf = await assinarPdf(await criarPdfSimples(1), criarSigner(certCompartilhado, perfil), perfil, {
+      empresa,
+      cnpj: CNPJ,
+      motivo,
+      quando: QUANDO,
+    });
+
+    const r = verificarAssinaturaPdf(pdf);
+    expect(r.digestOk && r.assinaturaOk && r.cobreTudo).toBe(true);
+
+    // o pdf-lib reanalisa o arquivo inteiro: um literal de string quebrado derrubaria o carregamento
+    const doc = await PDFDocument.load(pdf);
+    const perms = doc.catalog.lookup(PDFName.of("Perms"), PDFDict);
+    const sig = perms.lookup(PDFName.of("DocMDP"), PDFDict);
+    expect(sig.lookup(PDFName.of("Name"), PDFHexString).decodeText()).toBe(empresa);
+    expect(sig.lookup(PDFName.of("Reason"), PDFHexString).decodeText()).toBe(motivo);
   });
 });
 
