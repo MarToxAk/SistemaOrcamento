@@ -141,6 +141,10 @@ export interface PropostaDetalhe {
   athosData: string | null;
   athosHora: string | null;
   pdfDisponivel: boolean;
+  /** Verdadeiro quando o PDF guardado leva a assinatura ICP-Brasil (estado do servidor). */
+  pdfAssinado: boolean;
+  /** Estado da assinatura; os textos (motivo e aviso) vem prontos do servidor. */
+  assinatura: { assinado: boolean; motivo: string | null; avisoCertificado: string | null };
   duplicadaDeId: string | null;
   criadoEm: string;
   atualizadoEm: string;
@@ -163,6 +167,7 @@ export interface PropostaResumo {
   idorcamentoAthos: number | null;
   senhaBalcao: number | null;
   pdfDisponivel: boolean;
+  pdfAssinado: boolean;
   criadoEm: string;
   atualizadoEm: string;
   enviadaEm: string | null;
