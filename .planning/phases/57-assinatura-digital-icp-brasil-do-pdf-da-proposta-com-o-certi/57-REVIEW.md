@@ -70,6 +70,8 @@ No blockers. There are two warnings (a PDF-corruption path in the signature dict
 
 ### WR-01: Unescaped `/Name` and `/Reason` literal strings can corrupt the signature dictionary, and the corrupted PDF is stored as "assinado"
 
+**Status:** FIXED (commit 2368db1) - texto() now always uses PDFHexString.fromText; test (h2) with empresa "Foo (ME" and a backslash re-parses the signed PDF and verifies the signature.
+
 **File:** `apps/backend/src/modules/propostas/propostas-assinatura.util.ts:209-211` (used at 248 and 250)
 **Issue:** `texto()` returns `PDFString.of(t)` for ASCII input. In pdf-lib 1.17.1 `PDFString.of` does NOT escape (the source says "we will not bother escaping them"). `copyBytesInto` writes `(` + raw value + `)`.
 - `/Name` is `o.empresa`, which comes from the `EMPRESA_NOME` env var via the snapshot.
@@ -93,6 +95,8 @@ Add a test with `empresa = "ACME (ME"` that re-parses the output with `PDFDocume
 
 ### WR-02: A partially configured or mistyped certificate is treated as "no certificate" and ships unsigned PDFs with only a log warning
 
+**Status:** FIXED (commit 1083c5f) - Any non-empty NFSE_NACIONAL_CERT_*/KEY_* variable with an unusable pair is now INVALIDA (503, fixed message "certificado A1 incompleto ou arquivo nao encontrado"); SEM_CERTIFICADO only when all four are empty. NFS-e loadPem semantics unchanged. Tests for half pair and missing _PATH.
+
 **File:** `apps/backend/src/modules/integrations/nfse/nfse-nacional-cert.util.ts:26-41, 74-77` and `apps/backend/src/modules/propostas/propostas-assinatura.util.ts:481-482`
 **Issue:** `loadPem` returns `null` silently when the `_PATH` file does not exist (`fs.existsSync` false) or when only one of cert and key is set. `carregarParPemNfseNacional` then returns `null`, and `resolverConfigAssinatura` returns `SEM_CERTIFICADO`.
 - With `PROPOSTA_ASSINATURA_ATIVA=true`, `assinarSeAtivo` returns the unsigned PDF, stores it, and sets `pdfAssinado=false`.
@@ -113,11 +117,15 @@ if (!par) return algumConfigurado ? { tipo: "INVALIDA", motivo: MOTIVO.incomplet
 
 ### IN-01: Chain size is not checked against the 16 KB placeholder at config time
 
+**Status:** FIXED (commit bc4073e) - CadesPemSigner.tamanhoCms() gives the exact CMS size; resolverConfigAssinatura returns INVALIDA ("certificado A1 e cadeia grandes demais para caber na assinatura") when size*2 exceeds the placeholder. Tests for oversized and 4096-bit + 2 intermediates.
+
 **File:** `apps/backend/src/modules/propostas/propostas-assinatura.util.ts:49, 509-514, 522`
 **Issue:** `TAMANHO_PLACEHOLDER_HEX` is fixed at 32768 hex characters (16 KB of CMS). `PROPOSTA_ASSINATURA_CADEIA_PEM` can carry any number of certificates, and `resolverConfigAssinatura` and `descreverEstadoAssinatura` report `assinavel: true`. If the chain pushes the CMS past 16 KB, every signing attempt fails inside `SignPdf` with the generic 503. The detail view promises the next proposal will be signed.
 **Fix:** In `resolverConfigAssinatura`, after building the signer, compare the estimated CMS size (sum of `c.raw.length` plus about 1.5 KB) with `TAMANHO_PLACEHOLDER_HEX / 2`. Return `INVALIDA` with a fixed reason if it exceeds the limit. Alternatively, cap the number of chain certificates.
 
 ### IN-02: No chain or key-usage validation beyond the leaf validity window
+
+**Status:** SKIPPED - out of scope / accepted
 
 **File:** `apps/backend/src/modules/propostas/propostas-assinatura.util.ts:404-417, 514`
 **Issue:** The check covers only the leaf `validFrom`/`validTo`, RSA of at least 2048 bits, and key/cert match.
@@ -129,11 +137,15 @@ if (!par) return algumConfigurado ? { tipo: "INVALIDA", motivo: MOTIVO.incomplet
 
 ### IN-03: The visible "Assinado digitalmente por {empresa} - CNPJ {cnpj}" text is not tied to the certificate subject
 
+**Status:** SKIPPED - out of scope / accepted
+
 **File:** `apps/backend/src/modules/propostas/propostas-assinatura.util.ts:296-298, 350`
 **Issue:** The visible text uses the snapshot's `EMPRESA_NOME` and `EMPRESA_CNPJ`. The certificate that actually signs is the one in `NFSE_NACIONAL_*`. If the two diverge (for example, the cert belongs to another CNPJ), the page text and the signer identity contradict each other with no warning.
 **Fix:** Compare the CNPJ in `folha.subject` (e-CNPJ puts it in the CN or in an OID 2.16.76.1.3.3 SAN) with `empresa.cnpj`, and log a fixed-text warning on mismatch. Or take the displayed name from the certificate.
 
 ### IN-04: Untyped widening cast of the config source
+
+**Status:** FIXED (commit ecb0098) - NFS-e cert helpers take Pick<ConfigService, "get">; casts removed.
 
 **File:** `apps/backend/src/modules/propostas/propostas-assinatura.util.ts:481, 509`
 **Issue:** `config as ConfigService` forces a minimal `FonteConfig` into the Nest `ConfigService` type only to satisfy `carregarParPemNfseNacional` and `lerPemOpcional`. Those helpers only call `.get<string>`, so the cast hides the real contract and breaks if the helpers later use another `ConfigService` method.
@@ -141,12 +153,28 @@ if (!par) return algumConfigurado ? { tipo: "INVALIDA", motivo: MOTIVO.incomplet
 
 ### IN-05: Test fixture and combining-character regex literals ship in the production build
 
+**Status:** FIXED (commit 40d418d) - "**/__fixtures__/**" excluded from tsconfig.build.json (dist verified free of __fixtures__); regex uses escaped \u0300-\u036f.
+
 **File:** `apps/backend/src/modules/propostas/__fixtures__/certificado-teste.ts` and `apps/backend/src/modules/propostas/propostas-assinatura.util.ts:320`
 **Issue:**
 - `tsconfig.build.json` excludes only `*.spec.ts` and `*.test.ts`, so `__fixtures__/certificado-teste.ts` (forge cert and key generation) is compiled into `dist`. It is harmless because nothing imports it at runtime, but it is dead code in the image.
 - Line 320 embeds raw combining characters (U+0300 to U+036F) inside the regex literal `[̀-ͯ]`. This is invisible and fragile under editors and normalizers.
 
 **Fix:** Add `"**/__fixtures__/**"` to the `tsconfig.build.json` exclude list. Write the regex as `/[̀-ͯ]/g`.
+
+## Fix Status (iteration 1)
+
+| Finding | Status | Commit |
+|---|---|---|
+| WR-01 | fixed | 2368db1 |
+| WR-02 | fixed | 1083c5f |
+| IN-01 | fixed | bc4073e |
+| IN-02 | skipped: out of scope / accepted | - |
+| IN-03 | skipped: out of scope / accepted | - |
+| IN-04 | fixed | ecb0098 |
+| IN-05 | fixed | 40d418d |
+
+Verification ran in the main checkout (no worktree).
 
 ---
 
