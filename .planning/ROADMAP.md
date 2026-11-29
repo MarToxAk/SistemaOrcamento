@@ -510,7 +510,7 @@ padrao (ex.: /orcamento, /orcamento/novo, /orcamento/[id], /status, /cupons, Con
 Usar a skill ui-ux-pro-max no planejamento: /gsd-discuss-phase 58 -> /gsd-ui-phase 58 (UI-SPEC) -> /gsd-plan-phase 58.
 **Requirements**: TBD
 **Depends on:** Phase 57
-**Plans:** 10/20 plans executed
+**Plans:** 19/20 plans executed
 
 Plans:
 **Wave 1**
@@ -530,15 +530,15 @@ Plans:
 - [x] 58-09-PLAN.md — /propostas e /propostas/[id] atras do gate Chatwoot (origem estrita) e e2e Playwright dos cenarios do gate no build de producao (Wave 3)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 58-11-PLAN.md — Botao Enviar ao cliente pelo Chatwoot: rota liberada no proxy, estado puro do botao, dica, confirmacao e linha Enviada pelo Chatwoot em (Wave 4)
-- [ ] 58-12-PLAN.md — Pagina / (lista de orcamentos) no AdminShell (Wave 4)
-- [ ] 58-13-PLAN.md — /orcamento no AdminShell mantendo o gate e os toasts (Wave 4)
-- [ ] 58-14-PLAN.md — /orcamento/novo no AdminShell, so marcacao e classes (Wave 4)
-- [ ] 58-15-PLAN.md — /orcamento/[id] no AdminShell com modal de PDF pa-modal, so marcacao e classes (Wave 4)
-- [ ] 58-16-PLAN.md — /status (kanban de producao) no AdminShell com a familia pa-kanban (Wave 4)
-- [ ] 58-17-PLAN.md — /configuracoes/templates no AdminShell mantendo o gate inline (Wave 4)
-- [ ] 58-18-PLAN.md — Paginas publicas de aprovacao e status do pedido no PublicShell, com SRI e contraste D3 (Wave 4)
-- [ ] 58-19-PLAN.md — Pesquisa publica /pesquisa/[token] no PublicShell, so CSS de icones (Wave 4)
+- [x] 58-11-PLAN.md — Botao Enviar ao cliente pelo Chatwoot: rota liberada no proxy, estado puro do botao, dica, confirmacao e linha Enviada pelo Chatwoot em (Wave 4)
+- [x] 58-12-PLAN.md — Pagina / (lista de orcamentos) no AdminShell (Wave 4)
+- [x] 58-13-PLAN.md — /orcamento no AdminShell mantendo o gate e os toasts (Wave 4)
+- [x] 58-14-PLAN.md — /orcamento/novo no AdminShell, so marcacao e classes (Wave 4)
+- [x] 58-15-PLAN.md — /orcamento/[id] no AdminShell com modal de PDF pa-modal, so marcacao e classes (Wave 4)
+- [x] 58-16-PLAN.md — /status (kanban de producao) no AdminShell com a familia pa-kanban (Wave 4)
+- [x] 58-17-PLAN.md — /configuracoes/templates no AdminShell mantendo o gate inline (Wave 4)
+- [x] 58-18-PLAN.md — Paginas publicas de aprovacao e status do pedido no PublicShell, com SRI e contraste D3 (Wave 4)
+- [x] 58-19-PLAN.md — Pesquisa publica /pesquisa/[token] no PublicShell, so CSS de icones (Wave 4)
 
 **Wave 5** *(blocked on Wave 4 completion)*
 - [ ] 58-20-PLAN.md — Limpeza do globals.css, regra do body, ultimo emoji, correcao da nota de arquitetura e gate completo da fase com checklist de UAT (Wave 5)
