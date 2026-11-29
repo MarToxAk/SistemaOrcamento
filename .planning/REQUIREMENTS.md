@@ -18,6 +18,16 @@ Requisitos do milestone v2.5. API REST de composicao de produtos (`produto_compo
 - [x] **COMP-07**: Spikes de introspecao na DB de referencia read-only (192.168.3.198) realizados antes de escrever DTO/INSERT: tipo-base + CHECK do dominio `quantidade`, presenca de constraint UNIQUE em `(idprodutomaster, idprodutodetail)`, e inventario de triggers/rules em `produto_composto`
 - [x] **COMP-08**: `validarFkExiste` extraido para `athos-fk.util.ts` reutilizavel (refactor sem mudanca de comportamento; cobertura preservada pelos testes existentes do produto)
 
+### Assinatura digital da proposta (P57) — Fase 57
+
+- **P57-S1**: PDF oficial da proposta assinado em PAdES (SHA-256, cadeia incluida) com o A1 e-CNPJ da NFS-e Nacional, valido no validar.iti.gov.br
+- **P57-S2**: Liga/desliga PROPOSTA_ASSINATURA_ATIVA (padrao desligado); sem certificado ou desligado o PDF sai sem assinatura e o gerar nunca quebra
+- **P57-S3**: Texto visivel de assinatura no rodape da ultima pagina (empresa, CNPJ, data/hora de Brasilia), sem imagem
+- **P57-S4**: Arquivo guardado no bucket ja assinado; regeneracao do snapshot assina de forma deterministica; previa nunca assinada; propostas antigas intocadas
+- **P57-S5**: Falha ou certificado vencido: proposta segue emitida, PDF nao guardado sem assinatura, aviso no detalhe e nova tentativa no download; aviso de vencimento em menos de 30 dias
+- **P57-S6**: Selo "Assinado digitalmente" na tela e na lista quando o PDF guardado esta assinado
+- **P57-S7**: Testes de assinatura com certificado de teste gerado no teste (nunca o real); builds e suites verdes
+
 ### Proposta dinamica sem Athos (P56) — Fase 56
 
 - **P56-D1**: Item avulso sem cadastro no Athos: nome (obrigatorio), unidade (padrao UN), quantidade e custo; idproduto/nomeAthos opcionais por migration idempotente
@@ -95,6 +105,13 @@ Reconhecidos, mas deferidos — fora do roadmap atual.
 | P56-A2 | Phase 56 | Pending |
 | P56-A3 | Phase 56 | Pending |
 | P56-A4 | Phase 56 | Pending |
+| P57-S1 | Phase 57 | Pending |
+| P57-S2 | Phase 57 | Pending |
+| P57-S3 | Phase 57 | Pending |
+| P57-S4 | Phase 57 | Pending |
+| P57-S5 | Phase 57 | Pending |
+| P57-S6 | Phase 57 | Pending |
+| P57-S7 | Phase 57 | Pending |
 
 **Coverage:**
 - v1 requirements: 8 total

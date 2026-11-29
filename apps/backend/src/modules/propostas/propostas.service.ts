@@ -29,6 +29,7 @@ import {
 import { PropostaError } from "./propostas.errors";
 import { AnaliseLista, analisarListaProposta } from "./propostas-lista.util";
 import { formatarNumeroProposta, numeroExibicaoProposta, parseNumeroProposta } from "./propostas-numero.util";
+import type { EstadoAssinaturaServidor } from "./propostas-assinatura.util";
 import { PropostasPdfService } from "./propostas-pdf.service";
 import type { PdfSnapshotProposta, PropostaParaPdf } from "./propostas-pdf.util";
 import {
@@ -77,6 +78,15 @@ export interface PropostaItemDetalhe {
   semPreco: boolean;
 }
 
+/** Estado da assinatura digital do PDF oficial no detalhe (Fase 57). Vocabulario fechado: nunca PEM, caminho nem texto de biblioteca. */
+export interface AssinaturaDetalhe {
+  assinado: boolean;
+  /** Por que o PDF guardado nao esta assinado (ou ainda nao existe); null quando assinado ou sem o que explicar. */
+  motivo: string | null;
+  /** "Certificado A1 vence em N dia(s)." quando o certificado vence em menos de 30 dias; null caso contrario. */
+  avisoCertificado: string | null;
+}
+
 export interface PropostaDetalhe {
   id: string;
   status: string;
@@ -106,6 +116,10 @@ export interface PropostaDetalhe {
   athosData: string | null;
   athosHora: string | null;
   pdfDisponivel: boolean;
+  /** true quando o PDF oficial guardado esta assinado digitalmente (Fase 57, D-10). */
+  pdfAssinado: boolean;
+  /** Estado da assinatura para a tela; o motivo e calculado a cada leitura e nunca guardado (D-14). */
+  assinatura: AssinaturaDetalhe;
   duplicadaDeId: string | null;
   criadoEm: Date;
   atualizadoEm: Date;
@@ -138,6 +152,8 @@ export interface PropostaResumo {
   numeroExibicao: string | null;
   senhaBalcao: number | null;
   pdfDisponivel: boolean;
+  /** true quando o PDF oficial guardado esta assinado digitalmente (selo da lista, D-10). */
+  pdfAssinado: boolean;
   criadoEm: Date;
   atualizadoEm: Date;
   enviadaEm: Date | null;
@@ -228,6 +244,17 @@ const CODIGOS_ATHOS_DEFINITIVOS: ReadonlySet<string> = new Set([
   "FORMA_PAGAMENTO_INVALIDA",
   "PERMISSAO_NEGADA",
 ]);
+
+/** Mensagem fixa de um PropostaError PDF_INDISPONIVEL (ex.: falha ao assinar); null para qualquer outro erro. */
+function mensagemFixaDoPdfIndisponivel(err: unknown): string | null {
+  if (!(err instanceof PropostaError) || err.codigo !== "PDF_INDISPONIVEL") return null;
+  const corpo = err.getResponse();
+  if (typeof corpo === "object" && corpo !== null && "mensagem" in corpo) {
+    const m = (corpo as { mensagem?: unknown }).mensagem;
+    return typeof m === "string" && m.trim() !== "" ? m : null;
+  }
+  return null;
+}
 
 /** Status em que o PDF oficial existe (proposta lancada no Athos). */
 const STATUS_COM_PDF: readonly string[] = ["ENVIADA", "FECHADA", "CANCELADA"];
@@ -333,8 +360,43 @@ export function calcularDisponibilidadeLancamento(p: {
   return { disponivel: p.status === "ENVIADA" && motivos.length === 0, motivos };
 }
 
+export const MOTIVO_PDF_AINDA_NAO_GERADO = "O PDF assinado ainda nao foi gerado; ao baixar, o sistema tenta gerar e assinar de novo.";
+export const MOTIVO_EMITIDA_ANTES_DA_ASSINATURA = "Proposta emitida antes da assinatura digital; o arquivo guardado nao e reescrito.";
+
+/**
+ * Estado da assinatura no detalhe (Fase 57, D-02, D-07, D-08, D-14). Funcao pura, calculada a cada leitura a partir do
+ * estado atual do servidor: o motivo nunca e guardado, entao nao fica velho quando a flag liga ou o certificado renova.
+ * `estado` nulo (indisponivel) nunca gera motivo. Os textos vem do vocabulario fechado do util de assinatura ou das
+ * duas frases fixas acima: nunca PEM, caminho nem mensagem de biblioteca.
+ */
+export function calcularAssinaturaDetalhe(
+  p: { status: string; numeroProposta?: number | null; idorcamentoAthos?: number | null; pdfObjectName?: string | null; pdfAssinado?: boolean | null },
+  estado: EstadoAssinaturaServidor | null,
+): AssinaturaDetalhe {
+  const assinado = p.pdfAssinado === true;
+  const avisoCertificado = estado?.ativa === true ? estado.avisoCertificado : null;
+  const base = { assinado, avisoCertificado };
+  if (assinado || !estado) return { ...base, motivo: null };
+
+  // Ativa mas sem certificado utilizavel: o motivo do servidor explica (D-02).
+  const ativaSemCertificado = estado.ativa && !estado.assinavel;
+  const emitida = STATUS_COM_PDF.includes(p.status) && (p.numeroProposta != null || p.idorcamentoAthos != null);
+  if (!emitida) {
+    // Rascunho: aviso antecipado so quando a assinatura esta ligada e nao vai funcionar.
+    return { ...base, motivo: ativaSemCertificado ? estado.motivo : null };
+  }
+  if (!p.pdfObjectName) {
+    if (ativaSemCertificado) return { ...base, motivo: estado.motivo };
+    if (estado.ativa && estado.assinavel) return { ...base, motivo: MOTIVO_PDF_AINDA_NAO_GERADO };
+    return { ...base, motivo: null };
+  }
+  // Emitida com arquivo guardado sem assinatura.
+  if (!estado.ativa || ativaSemCertificado) return { ...base, motivo: estado.motivo };
+  return { ...base, motivo: MOTIVO_EMITIDA_ANTES_DA_ASSINATURA };
+}
+
 /** Monta a resposta administrativa da proposta (com custo e margem por item). Nunca expoe pdfSnapshot. */
-export function montarDetalhe(p: PropostaComItens): PropostaDetalhe {
+export function montarDetalhe(p: PropostaComItens, estadoAssinatura: EstadoAssinaturaServidor | null = null): PropostaDetalhe {
   const itens = [...p.itens].sort((a, b) => a.sequencia - b.sequencia).map(itemParaDetalhe);
   return {
     id: p.id,
@@ -360,6 +422,8 @@ export function montarDetalhe(p: PropostaComItens): PropostaDetalhe {
     athosData: p.athosData ?? null,
     athosHora: p.athosHora ?? null,
     pdfDisponivel: !!p.pdfObjectName,
+    pdfAssinado: p.pdfAssinado === true,
+    assinatura: calcularAssinaturaDetalhe(p, estadoAssinatura ?? null),
     duplicadaDeId: p.duplicadaDeId ?? null,
     criadoEm: p.criadoEm,
     atualizadoEm: p.atualizadoEm,
@@ -482,7 +546,19 @@ export class PropostasService {
   }
 
   async obter(id: string): Promise<PropostaDetalhe> {
-    return montarDetalhe(await this.carregar(id));
+    return montarDetalhe(await this.carregar(id), this.estadoAssinaturaSeguro());
+  }
+
+  /**
+   * Estado atual da assinatura para o detalhe. Ler a proposta nunca falha por causa da assinatura (D-14): qualquer erro
+   * (configuracao, metodo ausente) vira null e o detalhe sai sem motivo nem aviso. Sem rede nem armazenamento.
+   */
+  private estadoAssinaturaSeguro(): EstadoAssinaturaServidor | null {
+    try {
+      return this.propostasPdf.estadoAssinatura() ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -520,8 +596,13 @@ export class PropostasService {
     }
 
     const paraPdf = await this.obterParaPdf(id);
-    const { objectName } = await this.propostasPdf.gerarOficial(paraPdf, proposta.pdfSnapshot as unknown as PdfSnapshotProposta);
-    await this.prisma.proposta.update({ where: { id }, data: { pdfObjectName: objectName, pdfGeradoEm: new Date() } });
+    // Falha ao assinar (ex.: certificado A1 vencido) propaga o 503 e nao grava nada: a proposta continua sem arquivo e o
+    // proximo download tenta regenerar e assinar de novo (D-08, D-14). Nunca serve um PDF novo sem assinatura.
+    const { objectName, assinado } = await this.propostasPdf.gerarOficial(paraPdf, proposta.pdfSnapshot as unknown as PdfSnapshotProposta);
+    await this.prisma.proposta.update({
+      where: { id },
+      data: { pdfObjectName: objectName, pdfGeradoEm: new Date(), pdfAssinado: assinado === true },
+    });
     return { buffer: await this.propostasPdf.baixarOficial(objectName), nomeArquivo };
   }
 
@@ -1184,12 +1265,19 @@ export class PropostasService {
     let aviso: string | undefined;
     try {
       const paraPdf = await this.obterParaPdf(id);
-      const { objectName } = await this.propostasPdf.gerarOficial(paraPdf, snapshot);
-      await this.prisma.proposta.update({ where: { id }, data: { pdfObjectName: objectName, pdfGeradoEm: new Date() } });
+      const { objectName, assinado } = await this.propostasPdf.gerarOficial(paraPdf, snapshot);
+      await this.prisma.proposta.update({
+        where: { id },
+        data: { pdfObjectName: objectName, pdfGeradoEm: new Date(), pdfAssinado: assinado === true },
+      });
       pdfDisponivel = true;
     } catch (err) {
       this.logger.error(`Proposta ${id} (${numeroExibicao}): emitida, mas o PDF oficial falhou: ${err instanceof Error ? err.message : String(err)}`);
       aviso = `A proposta foi gerada com o numero ${numeroExibicao}, mas o PDF oficial nao pode ser gerado agora. O PDF pode ser baixado novamente mais tarde.`;
+      // D-08: a falha de assinatura traz a mensagem FIXA do PropostaError (vocabulario fechado, sem PEM/caminho); o
+      // texto de qualquer outro erro nunca entra no aviso.
+      const motivo = mensagemFixaDoPdfIndisponivel(err);
+      if (motivo) aviso = `${aviso} ${motivo}`;
     }
 
     return {
@@ -1432,8 +1520,11 @@ export class PropostasService {
         throw new Error("pdfSnapshot ausente na proposta");
       }
       const paraPdf = await this.obterParaPdf(id);
-      const { objectName } = await this.propostasPdf.gerarOficial(paraPdf, snapshot);
-      await this.prisma.proposta.update({ where: { id }, data: { pdfObjectName: objectName, pdfGeradoEm: new Date() } });
+      const { objectName, assinado } = await this.propostasPdf.gerarOficial(paraPdf, snapshot);
+      await this.prisma.proposta.update({
+        where: { id },
+        data: { pdfObjectName: objectName, pdfGeradoEm: new Date(), pdfAssinado: assinado === true },
+      });
       pdfDisponivel = true;
     } catch (err) {
       this.logger.error(
@@ -1710,6 +1801,7 @@ export class PropostasService {
           numeroExibicao: numeroExibicaoProposta(p),
           senhaBalcao: p.senhaBalcao ?? null,
           pdfDisponivel: !!p.pdfObjectName,
+          pdfAssinado: p.pdfAssinado === true,
           criadoEm: p.criadoEm,
           atualizadoEm: p.atualizadoEm,
           enviadaEm: p.enviadaEm ?? null,

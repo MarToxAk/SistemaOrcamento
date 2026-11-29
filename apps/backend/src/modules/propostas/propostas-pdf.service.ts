@@ -10,6 +10,12 @@ import { PrismaService } from "../database/prisma.service";
 import { PdfTemplatesRepository } from "../pdf-templates/pdf-templates.repository";
 import { QuotesPdfStorageService } from "../quotes/quotes-pdf-storage.service";
 import { PropostaError } from "./propostas.errors";
+import {
+  EstadoAssinaturaServidor,
+  assinarPdf,
+  descreverEstadoAssinatura,
+  resolverConfigAssinatura,
+} from "./propostas-assinatura.util";
 import { CalcPropostaError } from "./propostas-calc.util";
 import { formatarNumeroProposta } from "./propostas-numero.util";
 import {
@@ -156,7 +162,10 @@ export class PropostasPdfService {
    * de `enviadaEm` e o objeto fica em `propostas/P-NNNN/Proposta-P-NNNN.pdf`. Sem ele vale a regra legada
    * da Fase 55 (numero e data do Athos) e o caminho numerico `propostas/<idorcamento>/` fica intacto.
    */
-  async gerarOficial(proposta: PropostaParaPdf, snapshot: PdfSnapshotProposta): Promise<{ objectName: string }> {
+  async gerarOficial(
+    proposta: PropostaParaPdf,
+    snapshot: PdfSnapshotProposta,
+  ): Promise<{ objectName: string; assinado?: boolean }> {
     const valido = validarSnapshot(snapshot);
     const numero = this.numeroDeExibicao(proposta);
 
@@ -180,10 +189,79 @@ export class PropostasPdfService {
       rodape: `Proposta comercial nº ${numero} - ${valido.empresa.nome}`,
     });
 
+    // Assina ANTES de guardar: o arquivo no bucket ja e o assinado (D-06).
+    const final = await this.assinarSeAtivo(pdf, {
+      empresa: valido.empresa.nome,
+      cnpj: valido.empresa.cnpj,
+      numero,
+    });
+
     const objectName = `${PREFIXO_OBJETO}/${numero}/Proposta-${numero}.pdf`;
-    await this.storage.armazenarPdf(objectName, pdf);
-    this.logger.log(`PDF oficial da proposta ${numero} armazenado (${pdf.length} bytes)`);
-    return { objectName };
+    await this.storage.armazenarPdf(objectName, final.buffer);
+    this.logger.log(
+      `PDF oficial da proposta ${numero} armazenado (${final.buffer.length} bytes, assinado=${final.assinado})`,
+    );
+    return { objectName, assinado: final.assinado };
+  }
+
+  /**
+   * Estado da assinatura digital calculado SO da configuracao do servidor (sem I/O de rede, sem
+   * banco), para o detalhe da proposta. Nunca lanca e nunca devolve PEM, caminho ou texto de biblioteca.
+   */
+  estadoAssinatura(): EstadoAssinaturaServidor {
+    return descreverEstadoAssinatura(this.configService, new Date());
+  }
+
+  /**
+   * Assinatura digital PAdES do PDF oficial (Fase 57). Falha segura (D-08):
+   * - flag diferente do texto exato "true" (D-02): devolve o PDF intacto, `assinado` false;
+   * - flag ligada SEM nenhuma variavel de certificado configurada: tambem intacto (D-02) e avisa no log;
+   * - flag ligada COM certificado que nao serve (vencido, nao confere, fraco, ilegivel, metade do par ou
+   *   _PATH inexistente) ou erro ao
+   *   assinar: PDF_INDISPONIVEL 503 ANTES de armazenar, nunca um PDF sem assinatura no bucket;
+   * - certificado perto do vencimento, perfil desconhecido e cadeia incompleta: assina e avisa no log (D-09, D-12, D-13).
+   * Nenhuma mensagem nem log leva PEM, chave, caminho ou texto de biblioteca (T-57-01, T-57-05).
+   */
+  private async assinarSeAtivo(
+    pdf: Buffer,
+    dados: { empresa: string; cnpj: string; numero: string },
+  ): Promise<{ buffer: Buffer; assinado: boolean }> {
+    // Um unico "agora" para a validade do certificado, o texto visivel e o /M da assinatura.
+    const agora = new Date();
+    const config = resolverConfigAssinatura(this.configService, agora);
+
+    switch (config.tipo) {
+      case "DESLIGADA":
+        return { buffer: pdf, assinado: false };
+      case "SEM_CERTIFICADO":
+        this.logger.warn(
+          `PROPOSTA_ASSINATURA_ATIVA esta ligada, mas nao ha certificado A1 configurado: o PDF da proposta ${dados.numero} sai sem assinatura.`,
+        );
+        return { buffer: pdf, assinado: false };
+      case "INVALIDA":
+        this.logger.error(`Assinatura da proposta ${dados.numero} recusada: ${config.motivo}.`);
+        throw pdfIndisponivel(`Nao foi possivel assinar o PDF da proposta: ${config.motivo}.`);
+      case "PRONTA":
+        break;
+    }
+
+    for (const aviso of config.avisos) this.logger.warn(aviso);
+    if (config.avisoVencimento) this.logger.warn(config.avisoVencimento);
+
+    try {
+      const assinado = await assinarPdf(pdf, config.signer, config.perfil, {
+        empresa: dados.empresa,
+        cnpj: dados.cnpj,
+        motivo: `Proposta comercial ${dados.numero}`,
+        quando: agora,
+      });
+      return { buffer: assinado, assinado: true };
+    } catch (err) {
+      this.logger.error(`Falha ao assinar o PDF da proposta ${dados.numero}: ${err instanceof Error ? err.name : "erro"}`);
+      throw pdfIndisponivel(
+        "Nao foi possivel assinar digitalmente o PDF da proposta. Verifique o certificado A1 configurado no servidor.",
+      );
+    }
   }
 
   /**

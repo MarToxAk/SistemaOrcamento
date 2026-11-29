@@ -11,6 +11,7 @@ import {
   type ListaPropostas,
   type PropostaStatus,
 } from "./_shared/tipos";
+import { SeloAssinatura } from "./_componentes/selo-assinatura";
 
 const FILTROS: { valor: PropostaStatus | ""; rotulo: string }[] = [
   { valor: "", rotulo: "Todas" },
@@ -162,6 +163,7 @@ function ListaDePropostas() {
                       <span className={`pa-pill pa-pill-${STATUS_PILL[p.status] ?? "secondary"}`}>
                         {STATUS_ROTULO[p.status] ?? p.status}
                       </span>
+                      {p.pdfAssinado === true ? <SeloAssinatura className="ms-1" /> : null}
                     </td>
                     <td>{dataCurta(p.atualizadoEm)}</td>
                     <td className="text-end">

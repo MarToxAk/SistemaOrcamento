@@ -117,6 +117,7 @@ export function criarPrismaPropostaFake() {
         canceladaEm: null,
         pdfObjectName: null,
         pdfGeradoEm: null,
+        pdfAssinado: false,
         pdfSnapshot: null,
         duplicadaDeId: null,
         criadoEm: agora,

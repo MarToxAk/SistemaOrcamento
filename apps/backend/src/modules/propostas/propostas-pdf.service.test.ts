@@ -13,9 +13,12 @@ jest.mock("node:fs", () => {
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+import type { Logger } from "@nestjs/common";
 import { PdfTemplateFamilia } from "@prisma/client";
 
+import { CertificadoTeste, criarPdfSimples, gerarCertificadoTeste, verificarAssinaturaPdf } from "./__fixtures__/certificado-teste";
 import { PropostaError } from "./propostas.errors";
+import * as utilAssinatura from "./propostas-assinatura.util";
 import { PropostasPdfService } from "./propostas-pdf.service";
 import { PdfSnapshotProposta, PropostaParaPdf } from "./propostas-pdf.util";
 
@@ -204,7 +207,11 @@ describe("PropostasPdfService.gerarOficial", () => {
 
     expect(prisma.propostaConfig.findUnique).toHaveBeenCalledTimes(0);
     expect(repo.getActiveSource).toHaveBeenCalledTimes(0);
-    expect(config.get).toHaveBeenCalledTimes(0);
+    // Fase 57: a unica leitura de configuracao permitida no oficial e a da assinatura digital
+    // (flag e par PEM da NFS-e); nada de EMPRESA_* nem de dados do snapshot.
+    const chavesLidas = config.get.mock.calls.map(([k]: [string]) => k);
+    expect(chavesLidas.filter((k: string) => k.startsWith("EMPRESA_"))).toEqual([]);
+    expect(chavesLidas.filter((k: string) => k !== "PROPOSTA_ASSINATURA_ATIVA" && !k.startsWith("NFSE_NACIONAL_"))).toEqual([]);
 
     const [source, ctx] = storage.renderHtmlFromSource.mock.calls[0];
     expect(source).toBe(snap.template.source);
@@ -463,5 +470,335 @@ describe("PropostasPdfService download", () => {
     expect(await service.existeOficial("propostas/1/Proposta-1.pdf")).toBe(true);
     expect(storage.downloadObjectBuffer).toHaveBeenCalledWith("propostas/1/Proposta-1.pdf");
     expect(storage.objectExists).toHaveBeenCalledWith("propostas/1/Proposta-1.pdf");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Fase 57 plano 02: assinatura digital com falha segura (D-02, D-06, D-08, D-09, D-12, D-13)
+// ---------------------------------------------------------------------------
+describe("assinatura digital (Fase 57)", () => {
+  jest.setTimeout(120000);
+
+  const DIA = 86_400_000;
+  const SENTINELA = "LIXO_SENTINELA_ABC_987";
+  // Marcadores montados por concatenacao: nenhum literal de chave privada PEM no repositorio.
+  const MARCADOR_PEM = ["-----", "BEGIN"].join("");
+  const MARCADOR_CHAVE = ["PRIVATE", "KEY"].join(" ");
+
+  let ok: CertificadoTeste;
+  let vencido: CertificadoTeste;
+  let outraChave: CertificadoTeste;
+  let fraco: CertificadoTeste;
+  let perto: CertificadoTeste;
+  let pdfReal: Buffer;
+
+  beforeAll(async () => {
+    ok = gerarCertificadoTeste({ intermediarias: 1 });
+    vencido = gerarCertificadoTeste({
+      intermediarias: 0,
+      validoDe: new Date(Date.now() - 400 * DIA),
+      validoAte: new Date(Date.now() - 10 * DIA),
+    });
+    outraChave = gerarCertificadoTeste({ intermediarias: 0 });
+    fraco = gerarCertificadoTeste({ intermediarias: 0, modulusLength: 1024 });
+    // 12 dias e meio: o `floor` dos dias nao depende de milissegundos gastos pelo teste
+    perto = gerarCertificadoTeste({
+      intermediarias: 1,
+      validoDe: new Date(Date.now() - DIA),
+      validoAte: new Date(Date.now() + 12 * DIA + DIA / 2),
+    });
+    pdfReal = await criarPdfSimples(2);
+  });
+
+  function numerada(): PropostaParaPdf {
+    return proposta({ numeroProposta: 7, enviadaEm: "2026-11-28T12:00:00Z", idorcamentoAthos: null, athosData: null, athosHora: null });
+  }
+
+  function envAssinatura(cert: CertificadoTeste, extra: Record<string, string | undefined> = {}): Record<string, string | undefined> {
+    return {
+      PROPOSTA_ASSINATURA_ATIVA: "true",
+      NFSE_NACIONAL_CERT_PEM: cert.certPem + cert.cadeiaPem,
+      NFSE_NACIONAL_KEY_PEM: cert.keyPem,
+      ...extra,
+    };
+  }
+
+  /** Servico com render real (PDF de verdade) e logger espionado; nada vai para o console. */
+  function montarAssinando(extraEnv: Record<string, string | undefined>) {
+    const m = montar();
+    Object.assign(m.env, extraEnv);
+    m.storage.renderPdfMultipagina.mockResolvedValue(pdfReal);
+    const logger = (m.service as unknown as { logger: Logger }).logger;
+    const espioes = {
+      warn: jest.spyOn(logger, "warn").mockImplementation(() => undefined),
+      error: jest.spyOn(logger, "error").mockImplementation(() => undefined),
+      log: jest.spyOn(logger, "log").mockImplementation(() => undefined),
+    };
+    return { ...m, espioes };
+  }
+
+  function semVazamento(valor: unknown): void {
+    const txt = typeof valor === "string" ? valor : JSON.stringify(valor);
+    expect(txt).not.toContain(MARCADOR_PEM);
+    expect(txt).not.toContain(MARCADOR_CHAVE);
+    expect(txt).not.toContain(SENTINELA);
+    expect(txt).not.toContain("/secret/");
+  }
+
+  function todosOsLogs(espioes: Record<string, jest.SpyInstance>): string {
+    return JSON.stringify(Object.values(espioes).map((e) => e.mock.calls));
+  }
+
+  async function erroDe(promessa: Promise<unknown>): Promise<PropostaError> {
+    try {
+      await promessa;
+    } catch (err) {
+      expect(err).toBeInstanceOf(PropostaError);
+      return err as PropostaError;
+    }
+    throw new Error("era esperado um PropostaError");
+  }
+
+  async function oficial(m: ReturnType<typeof montarAssinando>) {
+    const snap = await m.service.capturarSnapshot();
+    return m.service.gerarOficial(numerada(), snap);
+  }
+
+  describe("flag e ausencia de certificado (D-02)", () => {
+    it.each([undefined, "false", "TRUE", "1", "yes", ""])("flag %j: guarda exatamente o PDF renderizado e assinado false", async (flag) => {
+      const m = montarAssinando(envAssinatura(ok, { PROPOSTA_ASSINATURA_ATIVA: flag }));
+
+      const r = await oficial(m);
+
+      expect(r.assinado).toBe(false);
+      const [, guardado] = m.storage.armazenarPdf.mock.calls[0] as unknown as [string, Buffer];
+      expect(guardado.equals(pdfReal)).toBe(true);
+      expect(guardado.toString("latin1")).not.toContain("/ByteRange");
+      expect(m.espioes.error).not.toHaveBeenCalled();
+    });
+
+    it("flag ligada sem par PEM: guarda sem assinatura, assinado false, um aviso e nenhum erro", async () => {
+      const m = montarAssinando({ PROPOSTA_ASSINATURA_ATIVA: "true" });
+
+      const r = await oficial(m);
+
+      expect(r.assinado).toBe(false);
+      expect(m.storage.armazenarPdf).toHaveBeenCalledTimes(1);
+      const [, guardado] = m.storage.armazenarPdf.mock.calls[0] as unknown as [string, Buffer];
+      expect(guardado.equals(pdfReal)).toBe(true);
+      expect(m.espioes.warn).toHaveBeenCalledTimes(1);
+      expect(m.espioes.error).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("assinatura valida", () => {
+    it("assina: o bucket recebe o PDF assinado e a cadeia vai no CMS", async () => {
+      const m = montarAssinando(envAssinatura(ok));
+
+      const r = await oficial(m);
+
+      expect(r).toEqual({ objectName: "propostas/P-0007/Proposta-P-0007.pdf", assinado: true });
+      expect(m.storage.armazenarPdf).toHaveBeenCalledTimes(1);
+      const [nome, guardado] = m.storage.armazenarPdf.mock.calls[0] as unknown as [string, Buffer];
+      expect(nome).toBe("propostas/P-0007/Proposta-P-0007.pdf");
+      expect(guardado.toString("latin1")).toContain("/ByteRange");
+      const v = verificarAssinaturaPdf(guardado);
+      expect(v.digestOk).toBe(true);
+      expect(v.assinaturaOk).toBe(true);
+      expect(v.cobreTudo).toBe(true);
+      expect(v.numCerts).toBe(2);
+      expect(m.espioes.warn).not.toHaveBeenCalled();
+    });
+
+    it("aceita o PEM de uma linha com \\n literal", async () => {
+      const m = montarAssinando(
+        envAssinatura(ok, {
+          NFSE_NACIONAL_CERT_PEM: (ok.certPem + ok.cadeiaPem).replace(/\n/g, "\\n"),
+          NFSE_NACIONAL_KEY_PEM: ok.keyPem.replace(/\n/g, "\\n"),
+        }),
+      );
+      const r = await oficial(m);
+      expect(r.assinado).toBe(true);
+      const [, guardado] = m.storage.armazenarPdf.mock.calls[0] as unknown as [string, Buffer];
+      expect(verificarAssinaturaPdf(guardado).assinaturaOk).toBe(true);
+    });
+  });
+
+  describe("falha segura (D-08, D-09)", () => {
+    it("certificado vencido: 503 PDF_INDISPONIVEL com 'certificado A1 vencido' e nada armazenado", async () => {
+      const m = montarAssinando(envAssinatura(vencido));
+
+      const err = await erroDe(oficial(m));
+
+      expect(err.codigo).toBe("PDF_INDISPONIVEL");
+      expect(err.getStatus()).toBe(503);
+      expect(JSON.stringify(err.getResponse())).toContain("certificado A1 vencido");
+      expect(m.storage.renderPdfMultipagina).toHaveBeenCalled();
+      expect(m.storage.armazenarPdf).not.toHaveBeenCalled();
+      semVazamento(JSON.stringify(err.getResponse()));
+      semVazamento(todosOsLogs(m.espioes));
+    });
+
+    it.each([
+      ["chave que nao confere com o certificado", () => envAssinatura(ok, { NFSE_NACIONAL_KEY_PEM: outraChave.keyPem })],
+      ["chave RSA de 1024 bits", () => envAssinatura(fraco)],
+      ["PEM de lixo", () => envAssinatura(ok, { NFSE_NACIONAL_CERT_PEM: SENTINELA, NFSE_NACIONAL_KEY_PEM: SENTINELA })],
+      [
+        "certificado com bloco quebrado",
+        () =>
+          envAssinatura(ok, {
+            NFSE_NACIONAL_CERT_PEM: [MARCADOR_PEM, " CERTIFICATE-----\n", SENTINELA, "\n-----END CERTIFICATE-----\n"].join(""),
+          }),
+      ],
+    ])("%s: 503, nada armazenado e nada vaza", async (_nome, montarEnv) => {
+      const m = montarAssinando(montarEnv());
+
+      const err = await erroDe(oficial(m));
+
+      expect(err.codigo).toBe("PDF_INDISPONIVEL");
+      expect(err.getStatus()).toBe(503);
+      expect(m.storage.armazenarPdf).not.toHaveBeenCalled();
+      semVazamento(err.message);
+      semVazamento(JSON.stringify(err.getResponse()));
+      semVazamento(JSON.stringify({ ...err }));
+      semVazamento(todosOsLogs(m.espioes));
+    });
+
+    it("caminho _PATH inexistente e certificado configurado e quebrado: 503, nada armazenado e nao vaza o caminho", async () => {
+      const m = montarAssinando({
+        PROPOSTA_ASSINATURA_ATIVA: "true",
+        NFSE_NACIONAL_CERT_PATH: "/secret/diretorio-que-nao-e-arquivo",
+        NFSE_NACIONAL_KEY_PEM: ok.keyPem,
+      });
+
+      const err = await erroDe(oficial(m));
+
+      expect(err.codigo).toBe("PDF_INDISPONIVEL");
+      expect(err.getStatus()).toBe(503);
+      expect(m.storage.armazenarPdf).not.toHaveBeenCalled();
+      expect(JSON.stringify(err.getResponse())).not.toContain("/secret/");
+      expect(todosOsLogs(m.espioes)).not.toContain("/secret/");
+    });
+
+    it("so metade do par (certificado sem chave): 503 e nada armazenado (WR-02)", async () => {
+      const m = montarAssinando({ PROPOSTA_ASSINATURA_ATIVA: "true", NFSE_NACIONAL_CERT_PEM: ok.certPem });
+
+      const err = await erroDe(oficial(m));
+
+      expect(err.codigo).toBe("PDF_INDISPONIVEL");
+      expect(err.getStatus()).toBe(503);
+      expect(m.storage.armazenarPdf).not.toHaveBeenCalled();
+    });
+
+    it("falha da biblioteca: mensagem generica fixa, texto original ausente do erro e do log", async () => {
+      const m = montarAssinando(envAssinatura(ok));
+      const espiao = jest.spyOn(utilAssinatura, "assinarPdf").mockRejectedValueOnce(new Error(`${SENTINELA} em /secret/chave.pem`));
+
+      let err: PropostaError;
+      try {
+        err = await erroDe(oficial(m));
+      } finally {
+        espiao.mockRestore();
+      }
+
+      expect(err.codigo).toBe("PDF_INDISPONIVEL");
+      expect(err.getStatus()).toBe(503);
+      expect(JSON.stringify(err.getResponse())).toContain("Nao foi possivel assinar digitalmente o PDF da proposta");
+      semVazamento(JSON.stringify(err.getResponse()));
+      semVazamento(todosOsLogs(m.espioes));
+      expect(m.storage.armazenarPdf).not.toHaveBeenCalled();
+    });
+
+    it("certificado com 12 dias de folga ainda assina e avisa no log", async () => {
+      const m = montarAssinando(envAssinatura(perto));
+
+      const r = await oficial(m);
+
+      expect(r.assinado).toBe(true);
+      expect(m.espioes.warn).toHaveBeenCalledWith("Certificado A1 vence em 12 dia(s).");
+      expect(m.storage.armazenarPdf).toHaveBeenCalledTimes(1);
+      expect(m.service.estadoAssinatura().avisoCertificado).toBe("Certificado A1 vence em 12 dia(s).");
+    });
+  });
+
+  describe("perfil e cadeia (D-12, D-13)", () => {
+    it("pbad grava os nomes de filtro do PBAD no PDF guardado", async () => {
+      const m = montarAssinando(envAssinatura(ok, { PROPOSTA_ASSINATURA_PERFIL: "pbad" }));
+      await oficial(m);
+      const [, guardado] = m.storage.armazenarPdf.mock.calls[0] as unknown as [string, Buffer];
+      const texto = guardado.toString("latin1");
+      expect(texto).toContain("/Filter /PBAD_PAdES");
+      expect(texto).toContain("/SubFilter /PBAD.PAdES");
+    });
+
+    it("perfil desconhecido assina com padrao e avisa no log sem repetir o valor", async () => {
+      const m = montarAssinando(envAssinatura(ok, { PROPOSTA_ASSINATURA_PERFIL: "inventado-xyz" }));
+      const r = await oficial(m);
+      expect(r.assinado).toBe(true);
+      const [, guardado] = m.storage.armazenarPdf.mock.calls[0] as unknown as [string, Buffer];
+      expect(guardado.toString("latin1")).toContain("/SubFilter /ETSI.CAdES.detached");
+      expect(m.espioes.warn).toHaveBeenCalledWith(expect.stringContaining("PROPOSTA_ASSINATURA_PERFIL"));
+      expect(todosOsLogs(m.espioes)).not.toContain("inventado-xyz");
+    });
+
+    it("so a folha configurada: avisa cadeia incompleta; com PROPOSTA_ASSINATURA_CADEIA_PEM entram tres certificados", async () => {
+      const semCadeia = montarAssinando(envAssinatura(ok, { NFSE_NACIONAL_CERT_PEM: ok.certPem }));
+      await oficial(semCadeia);
+      expect(semCadeia.espioes.warn).toHaveBeenCalledWith(expect.stringContaining("Cadeia de certificados incompleta"));
+      const [, a] = semCadeia.storage.armazenarPdf.mock.calls[0] as unknown as [string, Buffer];
+      expect(verificarAssinaturaPdf(a).numCerts).toBe(1);
+
+      const dois = gerarCertificadoTeste({ intermediarias: 2 });
+      const m = montarAssinando(
+        envAssinatura(dois, { NFSE_NACIONAL_CERT_PEM: dois.certPem, PROPOSTA_ASSINATURA_CADEIA_PEM: dois.certPem + dois.cadeiaPem }),
+      );
+      await oficial(m);
+      const [, b] = m.storage.armazenarPdf.mock.calls[0] as unknown as [string, Buffer];
+      expect(verificarAssinaturaPdf(b).numCerts).toBe(3);
+      expect(m.espioes.warn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("previa nunca assina (D-06)", () => {
+    it("gerarPrevia e gerarPreviaTemplate com flag e certificado validos: sem /ByteRange e sem armazenar", async () => {
+      const m = montarAssinando(envAssinatura(ok));
+
+      const previa = await m.service.gerarPrevia(proposta());
+      const galeria = await m.service.gerarPreviaTemplate(HBS_EMPACOTADO);
+
+      for (const buf of [previa, galeria]) {
+        expect(buf.toString("latin1")).not.toContain("/ByteRange");
+        expect(buf.equals(pdfReal)).toBe(true);
+      }
+      expect(m.storage.armazenarPdf).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("estadoAssinatura()", () => {
+    it("devolve os quatro estados sem lancar", () => {
+      const desligada = montarAssinando({}).service.estadoAssinatura();
+      expect(desligada).toEqual({ ativa: false, assinavel: false, motivo: "Assinatura digital desligada no servidor.", avisoCertificado: null });
+
+      const semCert = montarAssinando({ PROPOSTA_ASSINATURA_ATIVA: "true" }).service.estadoAssinatura();
+      expect(semCert).toEqual({ ativa: true, assinavel: false, motivo: "Certificado A1 nao configurado no servidor.", avisoCertificado: null });
+
+      const invalida = montarAssinando(envAssinatura(vencido)).service.estadoAssinatura();
+      expect(invalida).toEqual({
+        ativa: true,
+        assinavel: false,
+        motivo: "Nao foi possivel assinar: certificado A1 vencido.",
+        avisoCertificado: null,
+      });
+
+      const pronta = montarAssinando(envAssinatura(ok)).service.estadoAssinatura();
+      expect(pronta).toEqual({ ativa: true, assinavel: true, motivo: null, avisoCertificado: null });
+    });
+
+    it("com lixo no PEM nao lanca e nao vaza", () => {
+      const m = montarAssinando(envAssinatura(ok, { NFSE_NACIONAL_CERT_PEM: SENTINELA, NFSE_NACIONAL_KEY_PEM: SENTINELA }));
+      const estado = m.service.estadoAssinatura();
+      expect(estado.assinavel).toBe(false);
+      semVazamento(estado);
+    });
   });
 });

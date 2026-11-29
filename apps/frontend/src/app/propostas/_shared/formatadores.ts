@@ -215,6 +215,34 @@ export function numeroDaProposta(proposta: {
   return null;
 }
 
+/**
+ * Decisao visual da assinatura ICP-Brasil (Fase 57, D-02, D-08, D-09, D-10). Os textos vem prontos do servidor; aqui so
+ * se decide o que mostrar. `assinada` so e verdadeira com `pdfAssinado === true` (sem esse campo, cai em
+ * `assinatura.assinado === true`). `aviso` e o aviso de vencimento do certificado (vale com PDF assinado ou nao).
+ * `informacao` e o motivo de o PDF nao estar assinado e nunca aparece quando ele esta. Entrada ausente ou de tipo
+ * errado (backend antigo) devolve tudo vazio e nunca lanca.
+ */
+export function estadoVisualAssinatura(proposta: unknown): {
+  assinada: boolean;
+  aviso: string | null;
+  informacao: string | null;
+} {
+  const vazio = { assinada: false, aviso: null, informacao: null };
+  if (proposta === null || typeof proposta !== "object") return vazio;
+  const { pdfAssinado, assinatura } = proposta as { pdfAssinado?: unknown; assinatura?: unknown };
+  const detalhe = (assinatura !== null && typeof assinatura === "object" ? assinatura : {}) as {
+    assinado?: unknown;
+    motivo?: unknown;
+    avisoCertificado?: unknown;
+  };
+  const assinada = pdfAssinado === undefined ? detalhe.assinado === true : pdfAssinado === true;
+  return {
+    assinada,
+    aviso: textoPreenchido(detalhe.avisoCertificado),
+    informacao: assinada ? null : textoPreenchido(detalhe.motivo),
+  };
+}
+
 function textoPreenchido(valor: unknown): string | null {
   if (typeof valor !== "string") return null;
   const limpo = valor.trim();

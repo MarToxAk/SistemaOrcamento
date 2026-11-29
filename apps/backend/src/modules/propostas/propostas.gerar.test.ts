@@ -241,6 +241,65 @@ describe("PropostasService.gerar local (Fase 56)", () => {
     expect(gravada.pdfSnapshot).toBe(SNAPSHOT);
   });
 
+  it("(h2) grava pdfAssinado true quando gerarOficial devolve assinado true e false quando o campo nao vem (D-14)", async () => {
+    const ctx = criarContexto();
+    const assinada = await semearProposta(ctx);
+    ctx.propostasPdf.gerarOficial.mockResolvedValueOnce({ objectName: "propostas/assinada.pdf", assinado: true });
+    await ctx.service.gerar(assinada, DTO_GERAR);
+    expect(linha(ctx, assinada).pdfObjectName).toBe("propostas/assinada.pdf");
+    expect(linha(ctx, assinada).pdfAssinado).toBe(true);
+
+    const semCampo = await semearProposta(ctx);
+    await ctx.service.gerar(semCampo, DTO_GERAR);
+    expect(linha(ctx, semCampo).pdfObjectName).toBe("propostas/teste.pdf");
+    expect(linha(ctx, semCampo).pdfAssinado).toBe(false);
+
+    const explicitoFalso = await semearProposta(ctx);
+    ctx.propostasPdf.gerarOficial.mockResolvedValueOnce({ objectName: "propostas/nao-assinada.pdf", assinado: false });
+    await ctx.service.gerar(explicitoFalso, DTO_GERAR);
+    expect(linha(ctx, explicitoFalso).pdfAssinado).toBe(false);
+  });
+
+  it("(h3) falha de assinatura (503 PDF_INDISPONIVEL): ENVIADA com o numero, PDF nao guardado, aviso com a mensagem fixa e nada chama o Athos (D-08)", async () => {
+    const ctx = criarContexto();
+    const id = await semearProposta(ctx);
+    ctx.propostasPdf.gerarOficial.mockRejectedValueOnce(
+      new PropostaError("PDF_INDISPONIVEL", "Nao foi possivel assinar o PDF da proposta: certificado A1 vencido.", 503),
+    );
+
+    const resposta = await ctx.service.gerar(id, DTO_GERAR);
+
+    expect(resposta.status).toBe("ENVIADA");
+    expect(resposta.numeroExibicao).toBe("P-0001");
+    expect(resposta.pdfDisponivel).toBe(false);
+    expect(resposta.aviso).toContain("P-0001");
+    expect(resposta.aviso).toContain("certificado A1 vencido");
+    expect(resposta.aviso).toContain("baixado novamente mais tarde");
+    const gravada = linha(ctx, id);
+    expect(gravada.status).toBe("ENVIADA");
+    expect(gravada.pdfObjectName).toBeNull();
+    expect(gravada.pdfAssinado).toBe(false);
+    expect(gravada.pdfSnapshot).toBe(SNAPSHOT);
+    expect(ctx.prisma._sequencia.valor).toBe(1);
+    nenhumMetodoDoAthosChamado(ctx);
+  });
+
+  it("(h4) erro comum de renderizacao mantem o aviso generico, sem o texto do erro", async () => {
+    const ctx = criarContexto();
+    const id = await semearProposta(ctx);
+    ctx.propostasPdf.gerarOficial.mockRejectedValueOnce(new Error("falha de renderizacao -----BEGIN " + "PRIVATE KEY-----"));
+
+    const resposta = await ctx.service.gerar(id, DTO_GERAR);
+
+    expect(resposta.pdfDisponivel).toBe(false);
+    expect(resposta.aviso).toContain("P-0001");
+    expect(resposta.aviso).not.toContain("certificado A1");
+    expect(resposta.aviso).not.toContain("renderizacao");
+    expect(resposta.aviso).not.toContain("PRIVATE KEY");
+    expect(linha(ctx, id).pdfAssinado).toBe(false);
+    nenhumMetodoDoAthosChamado(ctx);
+  });
+
   it("(i) proposta que nao esta em RASCUNHO responde 409 TRANSICAO_INVALIDA (LANCANDO segue como LANCAMENTO_EM_ANDAMENTO)", async () => {
     const ctx = criarContexto();
     for (const status of ["ENVIADA", "FECHADA", "CANCELADA"]) {

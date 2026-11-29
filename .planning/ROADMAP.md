@@ -479,50 +479,33 @@ Plans:
 **Goal:** Assinar digitalmente (padrao PAdES, ICP-Brasil) o PDF OFICIAL da proposta comercial da Fase 55 com o certificado A1 ja configurado no servidor (o mesmo da NFS-e Nacional), para o orgao publico validar em validar.iti.gov.br ou no leitor de PDF. Escolha do usuario em 2026-11-28 (opcao 2: so a assinatura digital da empresa, sem imagem de assinatura).
 
 **Pontos a decidir na discussao:** confirmar se o A1 do servidor e o e-CNPJ da Bom Custo; assinatura visivel ou so no arquivo; carimbo de tempo (TSA) ou nao; o que acontece com propostas ja emitidas (PDF guardado sem assinatura) e com a previa (nunca assinada); falha na assinatura nao pode relancar no Athos.
-**Requirements**: TBD
+**Requirements**: P57-S1, P57-S2, P57-S3, P57-S4, P57-S5, P57-S6, P57-S7
 **Depends on:** Phase 56
-**Plans:** 0 plans
+**Plans:** 7/7 plans executed
 
 Plans:
-- [ ] TBD (run /gsd-plan-phase 57 to break down)
+**Wave 1**
+- [x] 57-01-PLAN.md — Tracer: dependencias (@signpdf 3.3.0, pdf-lib, node-forge), assinador CAdES proprio + placeholder DocMDP + texto visivel, ramo de assinatura em gerarOficial, smoke com Chromium real e testes do util com certificado gerado no teste (Wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [x] 57-02-PLAN.md — Configuracao completa: flag exata, validade do certificado (vencido/a vencer), perfis padrao/sem-politica/pbad, cadeia por env, falha segura D-08 (503, nao guarda sem assinatura), estadoAssinatura() e previa nunca assinada (Wave 2)
+- [x] 57-03-PLAN.md — Coluna Proposta.pdfAssinado: migration aditiva idempotente, schema, fake de Prisma e validacao BLOCKING em Postgres 16 descartavel (Wave 2)
+- [x] 57-05-PLAN.md — Contrato de deploy: PROPOSTA_ASSINATURA_ATIVA (desligada), _PERFIL e _CADEIA_PEM nos dois compose e nos dois exemplos, com teste de contrato (Wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [x] 57-04-PLAN.md — Ligar ao ciclo da proposta: pdfAssinado gravado em gerar/obterPdf/recuperacao, aviso de falha no gerar, nova tentativa no download e estado de assinatura (motivo calculado na leitura) no detalhe e na listagem (Wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [x] 57-06-PLAN.md — Frontend: selo "Assinado digitalmente" na lista e no detalhe, motivo discreto e alerta de vencimento do certificado, com funcao pura checada por script (Wave 4)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [x] 57-07-PLAN.md — Fechamento: roteiro de ativacao e UAT com o certificado real (validar.iti.gov.br, troca de perfil), gate automatico completo e human-checks de fim de fase (Wave 5)
 
 ### Phase 58: Padronizacao visual de todas as paginas do frontend
 
 **Goal:** Todas as paginas do frontend com a mesma aparencia das paginas novas de Propostas e de Contas a receber
 (AdminShell, pa-card, tipografia e componentes da skill bom-custo-design), sem mudar comportamento. Separada da
 Fase 56 por decisao do usuario em 2026-11-28. Auditar cada rota de apps/frontend/src/app e alinhar as que fogem do
-padrao (ex.: /orcamento, /orcamento/novo, /orcamento/[id], /status, /cupons, Configuracoes, pesquisa publica).
-Usar a skill ui-ux-pro-max no planejamento: /gsd-discuss-phase 58 -> /gsd-ui-phase 58 (UI-SPEC) -> /gsd-plan-phase 58.
-**Requirements**: TBD
-**Depends on:** Phase 57
-**Plans:** 0 plans
-
-Plans:
-- [ ] TBD (run /gsd-plan-phase 58 to break down)
-
-### Phase 57: Melhorias da proposta: margem em todos, importar orcamento do Athos e acesso sem senha
-
-**Goal:** Ajustes da proposta comercial (Fase 55) pedidos pelo usuario em 2026-11-28, reunidos em fase normal do GSD
-(em vez de tarefas rapidas):
-1. Tirar o "Ajuste %" por item (ficam Margem % sobre o custo e Preco final R$) e trocar "Aplicar % em todos" por
-   "Aplicar margem em todos os itens" (itens sem custo pulados com aviso) - pendencia 2026-11-28-proposta-tirar-ajuste-percentual.
-2. Nova proposta a partir de um orcamento do Athos pelo numero (leitura somente; decidir preco do orcamento x preco
-   atual, desconto do orcamento, e que o lancamento cria um orcamento novo) - pendencia 2026-11-28-proposta-importar-orcamento-do-athos.
-3. Propostas sem senha com o mesmo acesso de /orcamento e /status (inclui gerar e lancar); Configuracoes segue com
-   senha - pendencia 2026-11-28-senha-de-propostas-para-funcionario.
-**Depende de:** PR #87 (ajuste MARGEM) mergeado na main.
-**Requirements**: TBD
-**Depends on:** Phase 56
-**Plans:** 0 plans
-
-Plans:
-- [ ] TBD (run /gsd-plan-phase 57 to break down)
-
-### Phase 58: Padronizacao visual de todas as paginas do frontend
-
-**Goal:** Todas as paginas do frontend com a mesma aparencia das paginas novas de Propostas e de Contas a receber
-(AdminShell, pa-card, tipografia e componentes da skill bom-custo-design), sem mudar comportamento. Separada da
-Fase 57 por decisao do usuario em 2026-11-28. Auditar cada rota de apps/frontend/src/app e alinhar as que fogem do
 padrao (ex.: /orcamento, /orcamento/novo, /orcamento/[id], /status, /cupons, Configuracoes, pesquisa publica).
 Usar a skill ui-ux-pro-max no planejamento: /gsd-discuss-phase 58 -> /gsd-ui-phase 58 (UI-SPEC) -> /gsd-plan-phase 58.
 **Requirements**: TBD
