@@ -52,6 +52,8 @@ export default function ColarListaModal({ onAnalisar, onConfirmar, onFechar }: C
 
   async function analisar(textoParaAnalisar: string = texto) {
     if (pendente) return;
+    // WR-04: uma nova analise (ou uma que falha) nunca deixa a previa anterior na tela com dados de outro texto.
+    setLinhas(null);
     const recusa = validarTextoColado(textoParaAnalisar);
     if (recusa) {
       setErro(recusa);
@@ -172,7 +174,7 @@ export default function ColarListaModal({ onAnalisar, onConfirmar, onFechar }: C
                 <input
                   ref={inputArquivo}
                   type="file"
-                  accept=".csv,text/csv"
+                  accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"
                   className="d-none"
                   aria-label="Arquivo CSV de itens"
                   onChange={(e) => void aoEscolherArquivo(e)}
@@ -197,7 +199,10 @@ export default function ColarListaModal({ onAnalisar, onConfirmar, onFechar }: C
                 >
                   {instrucaoVisivel ? "Ocultar instrução" : "Ver instrução"}
                 </button>
-                {instrucaoAviso ? <span className="small text-muted">{instrucaoAviso}</span> : null}
+                {/* IN-07: a regiao existe sempre para o leitor de tela anunciar o texto quando ele muda. */}
+                <span className="small text-muted" role="status" aria-live="polite">
+                  {instrucaoAviso}
+                </span>
               </div>
               {instrucaoVisivel ? (
                 <textarea
