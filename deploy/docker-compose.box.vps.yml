@@ -82,6 +82,10 @@ services:
       ATHOS_ORCAMENTO_ID_FORMA_PAGAMENTO: ${ATHOS_ORCAMENTO_ID_FORMA_PAGAMENTO:-5}
       # Proposta comercial no Athos (Fase 55): somente o texto true habilita a escrita; independente de ATHOS_ORCAMENTO_ESCRITA
       PROPOSTA_ESCRITA_ATIVA: ${PROPOSTA_ESCRITA_ATIVA:-false}
+      # Assinatura digital ICP-Brasil do PDF da proposta (Fase 57): somente o texto true liga a assinatura; PERFIL = padrao, sem-politica ou pbad; CADEIA_PEM = so certificados publicos de intermediarias (nunca chave privada); o certificado e o das NFSE_NACIONAL_*
+      PROPOSTA_ASSINATURA_ATIVA: ${PROPOSTA_ASSINATURA_ATIVA:-false}
+      PROPOSTA_ASSINATURA_PERFIL: ${PROPOSTA_ASSINATURA_PERFIL:-padrao}
+      PROPOSTA_ASSINATURA_CADEIA_PEM: ${PROPOSTA_ASSINATURA_CADEIA_PEM:-}
       # Aviso de boletos a vencer e atrasados (Fase 45): somente o texto true liga o envio; DRY_RUN so vale com o envio ligado
       COBRANCA_AVISO_ATIVO: ${COBRANCA_AVISO_ATIVO:-false}
       COBRANCA_AVISO_DRY_RUN: ${COBRANCA_AVISO_DRY_RUN:-false}
