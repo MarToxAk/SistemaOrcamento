@@ -106,4 +106,34 @@ O aviso de "cadeia incompleta" no log do backend aponta para a mesma variavel (D
 
 ## Verificacao automatica da fase
 
-<!-- preenchido na tarefa 2 -->
+**Data:** 2026-11-28. **Node do host:** v22.22.1. **Node do container:** v20.20.2 (`node:20-bookworm-slim`).
+
+Resultado do gate automatico (todos aprovados; nenhum comando tocou `orcamento-postgres` (5435), `athos-teste` (5440) nem o Athos de producao):
+
+- Aprovado: suite completa do backend no host (Node 22): 142 suites passaram (9 puladas por serem smokes/integracao com flag),
+  **2852 testes passaram**, 53 pulados, 0 falhas.
+- Aprovado: testes de assinatura e do service de PDF no container **Node 20** (`propostas-assinatura.util.test.ts` e
+  `propostas-pdf.service.test.ts`): 2 suites, 98 testes passaram (linha separada, runtime de producao e do CI).
+- Aprovado: `tsc -p tsconfig.json --noEmit` do backend (inclui testes), sem `error TS`.
+- Aprovado: build do backend (`tsc -p tsconfig.build.json`).
+- Aprovado: build do frontend (`next build`), sem "Failed to compile" nem "Type error".
+- Aprovado: as tres checagens `.mjs` do frontend (`checar-propostas-rotas`, `-formatadores`, `-chatwoot`), **somente no host Node 22**
+  (exigem Node >= 22.18; no Node 20 elas imprimem SKIP, por isso nao rodam no container). Nenhuma linha SKIP e as linhas
+  `OK estadoVisualAssinatura ...` presentes.
+- Aprovado: smoke do PDF com Chromium real (`propostas-pdf.smoke.test.ts`): 3 testes passaram, 0 pulados.
+- Aprovado: smoke da assinatura com Chromium real (`propostas-assinatura.smoke.test.ts`): 2 testes passaram, 0 pulados
+  (certificados gerados no proprio teste; nunca o certificado real).
+- Aprovado: `prisma validate` (schema valido).
+- Aprovado: `npm ci --dry-run --ignore-scripts` (package-lock em sincronia com os package.json).
+
+Ponto aberto (guarda de segredos da tarefa 1): `git grep --untracked -q -e "-----BEGIN [A-Z ]*PRIVATE KEY-----" -- apps .planning`
+saiu com codigo 0 (esperado 1) porque duas linhas de teste do plano 57-04 usam o texto falso `-----BEGIN PRIVATE KEY-----` como
+canario de vazamento (`propostas.service.test.ts` linha 1141 e `propostas.gerar.test.ts` linha 290). Sao so o cabecalho dentro de uma
+mensagem de erro simulada, sem corpo de chave; nenhuma chave real foi encontrada. Decisao do orquestrador: reescrever o canario no
+plano 04 ou restringir a guarda a exigir o corpo base64.
+
+Pendente para o UAT de fim de fase (exigem o certificado real, o site do ITI e um navegador; **nao executados aqui**):
+
+- [ ] Validar o PDF assinado de uma proposta de teste em validar.iti.gov.br (e girar o perfil se preciso, secao 6).
+- [ ] Abrir o PDF no leitor: rodape legivel sem sobrepor o rodape do Chromium e painel de assinaturas com a assinatura da empresa.
+- [ ] Conferir na tela `/propostas` o selo "Assinado digitalmente" (lista e cabecalho), o motivo da proposta antiga e o aviso de vencimento do certificado.
