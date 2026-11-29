@@ -1,9 +1,12 @@
 
 "use client";
 
-import Script from "next/script";
 import { useEffect, useState } from "react";
-import { useEmpresa } from "@/lib/empresa";
+import AdminShell from "@/components/admin-shell/admin-shell";
+import EmpresaResumo from "@/components/admin-shell/empresa-resumo";
+import RecursosBootstrap from "@/components/recursos-bootstrap";
+import { ChatwootGateEstado } from "@/components/chatwoot-gate/chatwoot-gate-estado";
+import { useChatwootGate } from "@/components/chatwoot-gate/use-chatwoot-gate";
 
 type QuoteRow = {
   id: string;
@@ -25,61 +28,6 @@ type QuoteRow = {
     totais?: { valor?: number };
   };
 };
-
-function parseMaybeNumber(value: unknown): number | undefined {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function parseObjectMaybe(value: unknown): Record<string, any> | null {
-  if (!value) return null;
-  if (typeof value === "object") return value as Record<string, any>;
-  if (typeof value !== "string") return null;
-
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    return typeof parsed === "object" && parsed ? (parsed as Record<string, any>) : null;
-  } catch {
-    return null;
-  }
-}
-
-function parseIncomingMessagePayload(data: unknown): Record<string, any> | null {
-  if (!data) return null;
-  if (typeof data === "object") return data as Record<string, any>;
-  if (typeof data !== "string") return null;
-
-  try {
-    const parsed = JSON.parse(data) as unknown;
-    return typeof parsed === "object" && parsed ? (parsed as Record<string, any>) : null;
-  } catch {
-    return null;
-  }
-}
-
-function normalizeChatwootPayload(raw: Record<string, any>) {
-  const dataObj = parseObjectMaybe(raw.data) ?? parseObjectMaybe(raw.payload) ?? raw;
-  const nestedDataObj = parseObjectMaybe(dataObj?.data) ?? dataObj;
-
-  const conversation =
-    nestedDataObj?.conversation ??
-    dataObj?.conversation ??
-    nestedDataObj?.meta?.conversation ??
-    raw?.conversation ??
-    {};
-
-  const contact =
-    nestedDataObj?.contact ??
-    dataObj?.contact ??
-    nestedDataObj?.meta?.sender ??
-    dataObj?.meta?.sender ??
-    raw?.meta?.sender ??
-    raw?.contact ??
-    raw?.sender ??
-    {};
-
-  return { conversation, contact };
-}
 
 function getCreateQuoteHref() {
   if (typeof window === "undefined") {
@@ -111,15 +59,15 @@ function getQuoteIdentifier(quote: QuoteRow): string {
 }
 
 
-const STATUS_CLASS: Record<string, string> = {
-  aprovado: "status-aprovado",
-  em_producao: "status-em_producao",
-  pronto_para_entrega: "status-pronto_para_entrega",
-  entregue: "status-entregue",
-  cancelado: "status-cancelado",
-  pendente: "status-pendente",
-  enviado: "status-enviado",
-  recusado: "status-recusado",
+const STATUS_PILL: Record<string, string> = {
+  aprovado: "pa-pill-success",
+  em_producao: "pa-pill-info",
+  pronto_para_entrega: "pa-pill-success",
+  entregue: "pa-pill-secondary",
+  cancelado: "pa-pill-danger",
+  pendente: "pa-pill-warning",
+  enviado: "pa-pill-secondary",
+  recusado: "pa-pill-danger",
 };
 
 function showToast(message: string, type: "success" | "danger") {
@@ -134,12 +82,19 @@ function showToast(message: string, type: "success" | "danger") {
   wrapper.setAttribute("role", "alert");
   wrapper.setAttribute("aria-live", "assertive");
   wrapper.setAttribute("aria-atomic", "true");
-  wrapper.innerHTML = `
-    <div class="d-flex">
-      <div class="toast-body">${message}</div>
-      <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Fechar"></button>
-    </div>
-  `;
+  // IN-06: o texto entra como textContent (nunca como HTML), pois a mensagem pode trazer dados vindos da rede.
+  const linha = document.createElement("div");
+  linha.className = "d-flex";
+  const corpo = document.createElement("div");
+  corpo.className = "toast-body";
+  corpo.textContent = message;
+  const fechar = document.createElement("button");
+  fechar.type = "button";
+  fechar.className = "btn-close btn-close-white me-2 m-auto";
+  fechar.setAttribute("data-bs-dismiss", "toast");
+  fechar.setAttribute("aria-label", "Fechar");
+  linha.append(corpo, fechar);
+  wrapper.appendChild(linha);
   container.appendChild(wrapper);
   const toast = new bs.Toast(wrapper, { delay: 3500 });
   toast.show();
@@ -158,15 +113,10 @@ const FILTER_OPTIONS = [
 ] as const;
 
 export default function OrcamentoListaPage() {
-  const { EMPRESA_NOME, EMPRESA_CNPJ, EMPRESA_ENDERECO, EMPRESA_EMAIL, EMPRESA_TELEFONES, EMPRESA_LOGO_URL } = useEmpresa();
-  const [validationState, setValidationState] = useState<"checking" | "valid" | "invalid">("checking");
-  const [validationMessage, setValidationMessage] = useState("");
   const [quotes, setQuotes] = useState<QuoteRow[]>([]);
   const [loadingQuotes, setLoadingQuotes] = useState(false);
   const [quotesError, setQuotesError] = useState("");
   const [statusSavingId, setStatusSavingId] = useState<string | null>(null);
-  const [conversationId, setConversationId] = useState<number | undefined>(undefined);
-  const [chatwootContactId, setChatwootContactId] = useState<number | undefined>(undefined);
   const [activeFilter, setActiveFilter] = useState<string>("");
   const [linkSendingId, setLinkSendingId] = useState<string | null>(null);
   const createQuoteHref = getCreateQuoteHref();
@@ -186,87 +136,7 @@ export default function OrcamentoListaPage() {
     return () => es.close();
   }, []);
 
-  useEffect(() => {
-    const isDevBypass =
-      (typeof process !== "undefined" && process.env.NODE_ENV === "development") ||
-      (typeof window !== "undefined" &&
-        (window.location.hostname === "localhost" ||
-          window.location.hostname === "127.0.0.1" ||
-          window.location.hostname === "0.0.0.0"));
-    if (isDevBypass) {
-      setValidationState("valid");
-      setValidationMessage("");
-      return;
-    }
-
-    let validated = false;
-
-    const params = new URLSearchParams(window.location.search);
-    const convParam =
-      parseMaybeNumber(params.get("chatid")) ??
-      parseMaybeNumber(params.get("conversationId")) ??
-      parseMaybeNumber(params.get("conversation_id"));
-    const contactParam =
-      parseMaybeNumber(params.get("chatwootContactId")) ??
-      parseMaybeNumber(params.get("chatwoot_contact_id")) ??
-      parseMaybeNumber(params.get("contact_id"));
-
-    if (convParam && convParam > 0) {
-      setConversationId(convParam);
-    }
-    if (contactParam && contactParam > 0) {
-      setChatwootContactId(contactParam);
-    }
-
-    const handleMessage = (event: MessageEvent) => {
-      const payload = parseIncomingMessagePayload(event.data);
-      if (!payload) return;
-
-      const { conversation, contact } = normalizeChatwootPayload(payload);
-      const convId = parseMaybeNumber(conversation?.id);
-      const contactId = parseMaybeNumber(contact?.id);
-      if (convId !== undefined && convId > 0) {
-        validated = true;
-        setConversationId(convId);
-        setValidationState("valid");
-        setValidationMessage("");
-      }
-
-      if (contactId !== undefined && contactId > 0) {
-        setChatwootContactId(contactId);
-      }
-    };
-
-    const requestChatwootInfo = () => {
-      try {
-        window.parent?.postMessage("chatwoot-dashboard-app:fetch-info", "*");
-        window.parent?.postMessage({ event: "chatwoot-dashboard-app:fetch-info" }, "*");
-      } catch {
-        // noop
-      }
-    };
-
-    window.addEventListener("message", handleMessage);
-    requestChatwootInfo();
-
-    const retryId = window.setTimeout(() => requestChatwootInfo(), 1200);
-    const validationTimeout = window.setTimeout(() => {
-      const isInIframe = window.parent !== window;
-      if (!isInIframe) {
-        setValidationMessage("Esta página deve ser acessada através do Chatwoot");
-        setValidationState("invalid");
-      } else if (!validated) {
-        setValidationMessage("Não foi possível validar o contexto da conversa no Chatwoot");
-        setValidationState("invalid");
-      }
-    }, 3500);
-
-    return () => {
-      window.removeEventListener("message", handleMessage);
-      window.clearTimeout(retryId);
-      window.clearTimeout(validationTimeout);
-    };
-  }, []);
+  const { validationState, validationMessage, conversationId, chatwootContactId } = useChatwootGate();
 
   useEffect(() => {
     if (validationState !== "valid") {
@@ -357,74 +227,34 @@ export default function OrcamentoListaPage() {
 
   return (
     <>
-      <Script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" strategy="beforeInteractive" />
-      <Script src="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.js" strategy="beforeInteractive" />
-      <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" />
-      <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" />
-      {validationState === "checking" && (
-        <div className="container my-5">
-          <div className="row justify-content-center">
-            <div className="col-md-6 text-center">
-              <div className="spinner-border text-primary mb-3" role="status">
-                <span className="visually-hidden">Carregando...</span>
-              </div>
-              <h5 className="text-muted">Autenticando com Chatwoot...</h5>
-              <p className="text-secondary small">Por favor, aguarde...</p>
-            </div>
-          </div>
-        </div>
-      )}
-      {validationState === "invalid" && (
-        <div className="container my-5">
-          <div className="row justify-content-center">
-            <div className="col-md-6">
-              <div className="alert alert-danger d-flex gap-2 align-items-start" role="alert">
-                <i className="bi bi-exclamation-triangle-fill mt-1" style={{fontSize: "1.25rem"}}></i>
-                <div>
-                  <h5 className="alert-heading mb-2">Acesso Restrito</h5>
-                  <p className="mb-0">Esta página só pode ser acessada através do <strong>Chatwoot Dashboard</strong>.</p>
-                  <hr className="my-2" />
-                  <p className="mb-0 small text-muted">{validationMessage || "Por favor, volte ao Chatwoot."}</p>
-                  <a href="/status" className="btn btn-sm btn-outline-primary mt-3">
-                    Abrir painel publico de producao (/status)
-                  </a>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <RecursosBootstrap />
+      <ChatwootGateEstado validationState={validationState} validationMessage={validationMessage} />
       {validationState === "valid" && (
-      <div className="container my-5">
-        <div className="orcamento-header d-flex align-items-center justify-content-between flex-wrap gap-3 p-3 rounded-top" style={{background: "linear-gradient(135deg,#c5f2e8 0%,#cbe1f9 25%,#e7d8f9 50%,#f9e7f5 75%,#f0cacb 100%)", color: "#222"}}>
-          <div className="d-flex align-items-center">
-            {EMPRESA_LOGO_URL && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={EMPRESA_LOGO_URL} alt={EMPRESA_NOME} className="me-3" style={{maxWidth:180, maxHeight:120, background: "#fff", borderRadius:8, padding:4}} />
-            )}
-            <div>
-              <h3 className="mb-0">{EMPRESA_NOME}</h3>
-              {EMPRESA_CNPJ && <div className="small">CNPJ: {EMPRESA_CNPJ}</div>}
-              {EMPRESA_ENDERECO && <div className="small">{EMPRESA_ENDERECO}</div>}
-              <div className="small">
-                {EMPRESA_TELEFONES && <>Telefones: {EMPRESA_TELEFONES}<br /></>}
-                {EMPRESA_EMAIL && <>E-mail: {EMPRESA_EMAIL}</>}
-              </div>
+      <AdminShell
+        activeHref="/orcamento"
+        title="Lista de Orçamentos"
+        actions={
+          <a href={createQuoteHref} className="pa-btn-accent">
+            <i className="bi bi-plus-circle me-1" />
+            Adicionar Orçamento
+          </a>
+        }
+      >
+        <div className="pa-card">
+        <div className="pa-card-body">
+          <EmpresaResumo />
+          {quotesError ? (
+            <div className="pa-empty pa-empty-erro mb-3" role="alert">
+              <span>{quotesError}</span>
             </div>
-          </div>
-          <div className="text-end">
-            <h5 className="mb-1">Lista de Orçamentos</h5>
-          </div>
-        </div>
-        <div className="orcamento-section bg-white rounded-bottom shadow-sm p-4">
-          {quotesError ? <div className="alert alert-danger">{quotesError}</div> : null}
+          ) : null}
 
-          <nav className="d-flex flex-wrap gap-1 mb-3" aria-label="Filtrar por status">
+          <nav className="pa-seg mb-3" aria-label="Filtrar por status">
             {FILTER_OPTIONS.map(({ value, label }) => (
               <button
                 key={value}
                 type="button"
-                className={`btn btn-sm ${activeFilter === value ? "btn-primary" : "btn-outline-secondary"}`}
+                className={`pa-seg-btn${activeFilter === value ? " pa-seg-btn-active" : ""}`}
                 onClick={() => setActiveFilter(value)}
               >
                 {label}
@@ -432,34 +262,43 @@ export default function OrcamentoListaPage() {
             ))}
           </nav>
 
-          <div className="table-responsive mb-4">
-            <table className="table orcamento-list-table align-middle">
+          <div className="pa-table-scroll">
+            <table className="pa-table">
               <thead>
                 <tr>
-                  <th>Nº</th>
-                  <th>Pedido/Pagamento</th>
-                  <th>Cliente</th>
-                  <th>Data</th>
-                  <th>Vendedor</th>
-                  <th>Total</th>
-                  <th>Status</th>
-                  <th>Ações</th>
+                  <th scope="col">Nº</th>
+                  <th scope="col">Pedido/Pagamento</th>
+                  <th scope="col">Cliente</th>
+                  <th scope="col">Data</th>
+                  <th scope="col">Vendedor</th>
+                  <th scope="col">Total</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Ações</th>
                 </tr>
               </thead>
               <tbody>
                 {loadingQuotes ? (
                   <tr>
-                    <td colSpan={8} className="text-center text-muted py-4">
-                      <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true" />
+                    <td colSpan={8} className="text-center py-4">
+                      <span className="spinner-border spinner-border-sm pa-spinner me-2" role="status" aria-hidden="true" />
                       Carregando orçamentos do contato...
                     </td>
                   </tr>
                 ) : quotes.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="text-center text-muted py-4">
-                      {activeFilter
-                        ? `Nenhum orçamento com status "${activeFilter}" para este contato.`
-                        : "Nenhum orçamento encontrado para este contato."}
+                    <td colSpan={8}>
+                      <div className="pa-empty flex-column">
+                        <strong>
+                          {activeFilter
+                            ? `Nenhum orçamento com status "${activeFilter}" para este contato.`
+                            : "Nenhum orçamento encontrado para este contato."}
+                        </strong>
+                        <span>
+                          {activeFilter
+                            ? "Escolha outro status no filtro ou crie um novo orçamento."
+                            : "Crie um novo orçamento para começar."}
+                        </span>
+                      </div>
                     </td>
                   </tr>
                 ) : (
@@ -467,7 +306,7 @@ export default function OrcamentoListaPage() {
                     const status = quote.statusLabel || quote.statusKey || "-";
                     const quoteNumber = quote.body?.idorcamento ?? quote.internalNumber;
                     const quoteIdentifier = getQuoteIdentifier(quote);
-                    const statusClass = STATUS_CLASS[(quote.statusKey ?? "").toLowerCase()] ?? "";
+                    const statusPill = STATUS_PILL[(quote.statusKey ?? "").toLowerCase()] ?? "pa-pill-secondary";
                     const orderNumber = quote.orderNumber ?? (quote.saleExternalId != null ? String(quote.saleExternalId) : null);
                     const isPaid = Boolean(orderNumber || quote.paymentConfirmedAt);
                     const isAssociated = Boolean(quote.isAssociated);
@@ -476,32 +315,36 @@ export default function OrcamentoListaPage() {
                     const linkBusy = linkSendingId === quote.id;
 
                     return (
-                      <tr key={quote.id} className={isPaid ? "row-paid" : ""}>
+                      <tr key={quote.id} className={isPaid ? "pa-row-pago" : ""}>
                         <td>{quoteNumber ?? "-"}</td>
                         <td>
                           <div className="d-flex flex-column gap-1">
-                            <span className={`badge ${orderNumber ? "bg-success" : "bg-secondary"}`}>
+                            <span className={`pa-pill ${orderNumber ? "pa-pill-success" : "pa-pill-secondary"}`}>
                               Pedido: {orderNumber ? `#${orderNumber}` : "nao gerado"}
                             </span>
-                            <span className={`badge ${isPaid ? "bg-success-subtle text-success-emphasis" : "bg-warning text-dark"}`}>
+                            <span className={`pa-pill ${isPaid ? "pa-pill-success" : "pa-pill-warning"}`}>
                               {isPaid ? "Pagamento confirmado" : "Aguardando pagamento"}
                             </span>
                           </div>
                         </td>
-                        <td>{quote.body?.cliente?.nome || "Não informado"}</td>
+                        <td className="pa-td-cliente">
+                          <span className="text-truncate" title={quote.body?.cliente?.nome || undefined}>
+                            {quote.body?.cliente?.nome || "Não informado"}
+                          </span>
+                        </td>
                         <td>{quote.updatedAt ? new Date(quote.updatedAt).toLocaleDateString("pt-BR") : "-"}</td>
                         <td>{quote.body?.vendedorNome || "-"}</td>
                         <td>{(quote.body?.totais?.valor ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</td>
                         <td>
-                          <span className={statusClass}>{status}</span>
+                          <span className={`pa-pill ${statusPill}`}>{status}</span>
                           {isAssociated && (
                             <div className="mt-1">
                               {approved ? (
-                                <span className="badge bg-success" title={quote.approvedAt ? `Aprovado em ${new Date(quote.approvedAt).toLocaleString("pt-BR")}` : ""}>
+                                <span className="pa-pill pa-pill-success" title={quote.approvedAt ? `Aprovado em ${new Date(quote.approvedAt).toLocaleString("pt-BR")}` : ""}>
                                   <i className="bi bi-check-circle me-1" />Cliente aprovou
                                 </span>
                               ) : (
-                                <span className="badge bg-warning text-dark">
+                                <span className="pa-pill pa-pill-warning">
                                   <i className="bi bi-hourglass-split me-1" />Aguardando aprovação
                                 </span>
                               )}
@@ -509,8 +352,8 @@ export default function OrcamentoListaPage() {
                           )}
                         </td>
                         <td>
-                          <div className="acoes-lista">
-                            <a href={getQuoteDetailHref(quoteIdentifier)} className="btn btn-sm btn-outline-primary" title="Visualizar orçamento"><i className="bi bi-eye"></i></a>
+                          <div className="d-flex gap-2 flex-wrap align-items-center">
+                            <a href={getQuoteDetailHref(quoteIdentifier)} className="pa-icon-btn" title="Visualizar orçamento" aria-label="Visualizar orçamento"><i className="bi bi-eye"></i></a>
                             {needsApproval && (
                               <button
                                 type="button"
@@ -550,42 +393,15 @@ export default function OrcamentoListaPage() {
               </tbody>
             </table>
           </div>
-          <div className="d-flex justify-content-end">
-            <a href={createQuoteHref} className="btn btn-add-orcamento" style={{fontSize:"1.15rem",padding:"0.7rem 2.2rem",fontWeight:600,backgroundColor:"#7dc8aa",color:"#fff",border:"none",borderRadius:6}}>
-              <i className="bi bi-plus-circle me-2"></i>Adicionar Orçamento
-            </a>
-          </div>
         </div>
-      </div>
+        </div>
+      </AdminShell>
       )}
       <div
         id="toast-container"
         className="toast-container position-fixed bottom-0 end-0 p-3"
         style={{ zIndex: 1100 }}
       />
-      <style>{`
-        body { background: #f9f7ed; font-size: 1.18rem; }
-        .status-pendente { color: #f39c12; font-weight: 600; }
-        .status-aprovado { color: #27ae60; font-weight: 600; }
-        .status-recusado, .status-cancelado { color: #ee3637; font-weight: 600; }
-        .status-em_producao { color: #2457a6; font-weight: 600; }
-        .status-pronto_para_entrega { color: #a65b12; font-weight: 600; }
-        .status-entregue { color: #444; font-weight: 600; }
-        .status-enviado { color: #1565c0; font-weight: 600; }
-        .row-paid { background: #effaf3; }
-        .acoes-lista { display: flex; gap: 0.5rem; }
-        .orcamento-header { border-radius: 8px 8px 0 0; }
-        .orcamento-section { border-radius: 0 0 8px 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
-        .orcamento-list-table th, .orcamento-list-table td { vertical-align: middle; white-space: normal; word-break: break-word; font-size: 1.15rem; }
-        .orcamento-list-table th { background: #f9e7f5; color: #222; border-bottom: 2px solid rgba(0,0,0,0.04); }
-        .btn-add-orcamento:hover { background-color: #6ab594 !important; color: #fff !important; }
-        @media (max-width: 576px) {
-          .orcamento-header { padding: 0.75rem !important; }
-          .orcamento-section { padding: 1rem !important; }
-          .orcamento-list-table th, .orcamento-list-table td { font-size: 0.98rem !important; }
-          .btn-add-orcamento { font-size: 1rem !important; padding: 0.6rem 1.2rem !important; }
-        }
-      `}</style>
     </>
   );
 }

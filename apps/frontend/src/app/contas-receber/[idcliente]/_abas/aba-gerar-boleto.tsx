@@ -796,7 +796,10 @@ export function AbaGerarBoleto({
                       }}
                     >
                       {copiado ? (
-                        "Copiado! ✔"
+                        <>
+                          <i className="bi bi-check2 me-1" />
+                          Copiado!
+                        </>
                       ) : (
                         <>
                           <i className="bi bi-clipboard" /> Copiar

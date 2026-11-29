@@ -11,6 +11,9 @@
  *
  * Plano 56-02: rotas novas, todas somente POST: `:id/aplicar-margem` (substitui `:id/aplicar-percentual`,
  * que deixa de existir), `:id/lancar-no-athos`, `:id/itens/lote` e `lista/analisar`.
+ *
+ * Plano 58-11 (D-17, D-25): `:id/enviar-chatwoot`, somente POST. Como as demais rotas de ciclo de vida, fica aberta
+ * com so a chave interna (sem exigir sessao admin); qualquer outro metodo ou formato continua sendo 404.
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -50,6 +53,8 @@ export function rotaPropostaPermitida(metodo: string, segmentos: string[]): bool
     if (ehUuid(a) && (b === "gerar" || b === "recuperar" || b === "duplicar" || b === "lancar-no-athos")) {
       return m === "POST";
     }
+    // Envio do PDF ao cliente pelo Chatwoot (plano 58-11, D-17): so POST; aberta com a chave interna (D-25).
+    if (ehUuid(a) && b === "enviar-chatwoot") return m === "POST";
     // Colar lista de itens (plano 56-02): analise da lista, so POST.
     if (a === "lista" && b === "analisar") return m === "POST";
     if (ehUuid(a) && b === "status") return m === "PATCH";

@@ -1,0 +1,68 @@
+{
+  "arquivo": "app/configuracoes/templates/templates-manager.tsx",
+  "base": "9117662cd2dcbc591b295e3229319cecd97f9bd2",
+  "gravadoEm": "2026-11-29T17:40:30.837Z",
+  "impressao": {
+    "fetch": [
+      "\"/api/admin/login\"",
+      "\"/api/admin/login\"",
+      "\"/api/admin/login\"",
+      "\"/api/admin/templates\"",
+      "`/api/admin/templates/${encodeURIComponent(template.id)}/activate`",
+      "`/api/admin/templates/base?familia=${familia}`",
+      "`/api/admin/templates?familia=${familia}`",
+      "url",
+      "url"
+    ],
+    "eventSource": [],
+    "navegacao": [
+      "window.open(url, \"_blank\", \"noopener,noreferrer\""
+    ],
+    "handlers": {
+      "onChange=": 4,
+      "onClick=": 6,
+      "onSubmit=": 2
+    },
+    "funcoes": [
+      "TemplatesManager",
+      "abrirPdfBlob",
+      "fetchTemplates",
+      "handleAtivar",
+      "handleBaixarBase",
+      "handleFileChange",
+      "handleLogin",
+      "handleLogout",
+      "handlePreviewExistente",
+      "handlePreviewUpload",
+      "handleUpload",
+      "kindLabel"
+    ],
+    "hooks": {
+      "useCallback": 1,
+      "useEffect": 2,
+      "useEmpresa": 1,
+      "useRef": 1,
+      "useState": 17
+    },
+    "estado": [
+      "activatingId",
+      "authed",
+      "baixandoBase",
+      "erro",
+      "familia",
+      "loading",
+      "loginLoading",
+      "passwordErro",
+      "passwordInput",
+      "passwordRequired",
+      "previewUploadLoading",
+      "previewingId",
+      "templates",
+      "uploadErro",
+      "uploadLoading",
+      "uploadName",
+      "uploadSource"
+    ]
+  },
+  "aceitos": []
+}

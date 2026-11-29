@@ -672,6 +672,11 @@ model Proposta {
   /// Fase 57 (D-14): true quando o PDF guardado no bucket foi assinado digitalmente (ICP-Brasil).
   /// O motivo de nao estar assinado e calculado na leitura e nunca e gravado.
   pdfAssinado      Boolean   @default(false)
+  /// Fase 58 (D-26): id da conversa do Chatwoot que recebeu o PDF da proposta.
+  /// Null ate o primeiro envio; em reenvios vale o ultimo (last send wins).
+  chatwootConversationId Int?
+  /// Fase 58 (D-26): momento do ultimo envio da proposta pelo Chatwoot. Null ate o primeiro envio.
+  enviadaChatwootEm      DateTime?
   /// Snapshot de emissao do PDF oficial (dados bancarios, dados da empresa e fonte do template),
   /// gravado na reserva do lancamento e lido para regenerar um PDF identico ao emitido
   /// (D-09, D-18). Nunca devolvido nas respostas da API.

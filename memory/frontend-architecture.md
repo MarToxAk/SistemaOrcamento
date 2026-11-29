@@ -19,7 +19,16 @@ originSessionId: 8a62ac3a-fd0b-49ab-ace5-c246d2a1fdd0
 | `/orcamento/novo` | `orcamento/novo/page.tsx` | Formulário de criação de orçamento |
 | `/orcamento/[id]` | `orcamento/[id]/page.tsx` | Detalhe do orçamento |
 | `/orcamento/andamento` | `orcamento/andamento/page.tsx` | Acompanhamento / progresso |
-| `/status` | `status/page.tsx` | Rastreamento de status para o cliente |
+| `/status` | `status/page.tsx` | Kanban de produção (admin), dentro do AdminShell (item "Produção" do menu); sem trava do Chatwoot; funciona fora do Chatwoot |
+| `/propostas` | `propostas/page.tsx` | Lista de propostas (atacado/órgão público); só abre dentro do Chatwoot |
+| `/propostas/[id]` | `propostas/[id]/page.tsx` | Detalhe da proposta; só abre dentro do Chatwoot; envia o PDF ao cliente pelo Chatwoot e importa itens por CSV |
+
+**Rotas voltadas ao cliente** (Fase 58): `/orcamento/[id]/status`, `/orcamento/[id]/approve` e `/pesquisa/[token]`. Usam o PublicShell (sem navegação administrativa, cor da empresa). `/status` NÃO é página de cliente.
+
+**Componentes compartilhados** (Fase 58, `apps/frontend/src/components`):
+- `admin-shell/admin-shell.tsx` (AdminShell) e `recursos-bootstrap.tsx` (RecursosBootstrap): casca admin e carga dos recursos Bootstrap; os caminhos antigos em `app/contas-receber/` (`admin-shell.tsx`, `_shared/recursos-bootstrap.tsx`) apenas reexportam.
+- `public-shell/public-shell.tsx` (PublicShell) e `public-shell/contraste.ts`: casca das páginas do cliente e regra de contraste do texto sobre a cor da empresa.
+- `chatwoot-gate/`: trava "somente dentro do Chatwoot" (`useChatwootGate`, `ChatwootGateEstado`). O hook é usado por `/orcamento`, `/propostas` e `/propostas/[id]`; `/orcamento/novo` e `/orcamento/[id]` mantêm a própria lógica de validação e só reutilizam `ChatwootGateEstado`.
 
 **Arquivo especial**: `orcamento/novo/carimbos-config.ts` — configurações de tipos de carimbos/gravações
 

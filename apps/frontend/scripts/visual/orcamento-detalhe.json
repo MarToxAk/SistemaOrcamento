@@ -1,0 +1,98 @@
+{
+  "rota": "/orcamento/[id]",
+  "caminhoReal": "/orcamento/1001",
+  "slug": "orcamento-detalhe",
+  "exigeBootstrap": true,
+  "api": [
+    {
+      "metodo": "GET",
+      "padrao": "/api/quotes/1001",
+      "status": 200,
+      "corpo": {
+        "id": "1001",
+        "statusKey": "APROVADO",
+        "availableNextStatuses": [
+          { "value": "EM_PRODUCAO", "label": "Em produção" },
+          { "value": "CANCELADO", "label": "Cancelado" }
+        ],
+        "nfseNumero": null,
+        "nfseLink": null,
+        "nfseEmitidaEm": null,
+        "paymentConfirmedAt": "2026-11-27T15:30:00.000Z",
+        "orderNumber": null,
+        "saleExternalId": null,
+        "approved": true,
+        "approvedAt": "2026-11-26T12:00:00.000Z",
+        "latestPdfUrl": "/pdf-exemplo.pdf",
+        "body": {
+          "idorcamento_interno": 1001,
+          "idorcamento": 1001,
+          "dataorcamento": "2026-11-20T12:00:00.000Z",
+          "status": "Aprovado",
+          "vendedorNome": "Atendimento Balcão com um Nome Bastante Comprido para Testar Quebra",
+          "cliente": {
+            "nome": "Associação Comercial e Industrial de Ilhabela dos Amigos da Praia Grande Ltda",
+            "telefone": "(12) 99999-0000",
+            "email": "contato.financeiro.muito.comprido.da.associacao@exemplo-empresa-ilhabela.com.br"
+          },
+          "observacoes": "Entrega em duas etapas conforme combinado. Referência: pedido-interno-0000000000000000000000000000001.",
+          "validade": "15 dias",
+          "prazoEntrega": "5 dias úteis",
+          "condicaoPagamento": "PIX à vista",
+          "itens": [
+            {
+              "sequenciaitem": 1,
+              "produto": {
+                "descricaoproduto": "Impressão colorida em papel couchê fosco 150g formato A3 com refile e laminação fosca frente e verso",
+                "descricaocurta": "Impressão colorida A3 couchê fosco 150g com laminação"
+              },
+              "quantidadeitem": 200,
+              "valoritem": 3.5,
+              "valordesconto": 20,
+              "orcamentovalorfinalitem": 680
+            },
+            {
+              "sequenciaitem": 2,
+              "produto": { "descricaoproduto": "Carimbo automático retangular 38x14mm" },
+              "quantidadeitem": 2,
+              "valoritem": 45,
+              "valordesconto": 0,
+              "orcamentovalorfinalitem": 90
+            }
+          ],
+          "carimbos": {
+            "itens": [
+              { "numero": 1, "carimbo": "Carimbo automático", "dimensoes": "38x14mm", "descricao": "Texto: BOM CUSTO PAPELARIA" }
+            ]
+          },
+          "totais": { "valor": 770, "desconto": 20, "valoracrescimo": 0 },
+          "documentoPdf": [
+            { "publicUrl": "/pdf-exemplo.pdf", "generatedAt": "2026-11-20T12:05:00.000Z" }
+          ]
+        }
+      }
+    },
+    {
+      "metodo": "GET",
+      "padrao": "/api/quotes/1001/nfse/pagamento",
+      "status": 200,
+      "corpo": {
+        "situacao": "INTEGRAL",
+        "origem": "PIX",
+        "exigeSenha": false,
+        "valorTotal": 770,
+        "valorDevido": 770,
+        "valorPago": 770,
+        "desconto": 0,
+        "pendente": 0,
+        "valorSugeridoNota": 770,
+        "valorMaximoNota": 770,
+        "pagoEm": "2026-11-27T15:30:00.000Z",
+        "pagamentos": [
+          { "e2eId": "E00000000202611271530abcdef1234567", "txid": null, "valor": 770, "pagoEm": "2026-11-27T15:30:00.000Z", "metodo": "PIX" }
+        ],
+        "pagamentoCaixa": null
+      }
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "rota": "/cupons",
+  "slug": "cupons",
+  "exigeBootstrap": true,
+  "api": [
+    {
+      "metodo": "GET",
+      "padrao": "/api/admin/pesquisa-cupons",
+      "status": 200,
+      "corpo": { "itens": [], "proximoCursor": null }
+    }
+  ]
+}

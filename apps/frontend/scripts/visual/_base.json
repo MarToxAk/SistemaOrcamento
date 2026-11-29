@@ -1,0 +1,16 @@
+{
+  "api": [
+    {
+      "metodo": "GET",
+      "padrao": "/api/admin/login",
+      "status": 200,
+      "corpo": { "configured": false, "authenticated": true }
+    },
+    {
+      "metodo": "GET",
+      "padrao": "/api/efi/status",
+      "status": 200,
+      "corpo": { "enabled": false }
+    }
+  ]
+}
