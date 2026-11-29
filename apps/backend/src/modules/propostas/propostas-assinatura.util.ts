@@ -1,4 +1,6 @@
-import { createHash, KeyObject, sign as rsaSign, X509Certificate } from "node:crypto";
+import { createHash, createPrivateKey, KeyObject, sign as rsaSign, X509Certificate } from "node:crypto";
+
+import type { ConfigService } from "@nestjs/config";
 
 import { SignPdf } from "@signpdf/signpdf";
 import { ANNOTATION_FLAGS, DEFAULT_BYTE_RANGE_PLACEHOLDER, SIG_FLAGS, Signer } from "@signpdf/utils";
@@ -17,6 +19,8 @@ import {
   StandardFonts,
   rgb,
 } from "pdf-lib";
+
+import { carregarParPemNfseNacional, lerPemOpcional } from "../integrations/nfse/nfse-nacional-cert.util";
 
 // ---------------------------------------------------------------------------
 // Assinatura digital PAdES (ICP-Brasil) do PDF oficial da proposta (Fase 57).
@@ -369,5 +373,205 @@ export async function assinarPdf(
   } catch (err) {
     if (err instanceof AssinaturaPdfError) throw err;
     throw new AssinaturaPdfError("Nao foi possivel assinar o PDF.");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Configuracao, validade do certificado e estado descritivo (Fase 57, plano 02).
+//
+// Funcoes PURAS sobre o ConfigService: nunca logam e nunca lancam; devolvem dados e o service decide
+// o que registrar. Todo motivo, aviso e mensagem devolvido e uma string FIXA de um vocabulario
+// fechado: nenhum texto de excecao, PEM ou caminho de arquivo entra em um valor retornado (T-57-05).
+// ---------------------------------------------------------------------------
+
+/** Limite (em dias) abaixo do qual o certificado ainda assina mas gera aviso (D-09). */
+export const DIAS_AVISO_VENCIMENTO = 30;
+const MS_DIA = 86_400_000;
+
+export type SituacaoCertificado = "OK" | "VENCENDO" | "VENCIDO" | "AINDA_NAO_VALIDO";
+
+export interface InspecaoCertificado {
+  /** Titular do certificado (subject, como o Node o entrega). */
+  titular: string;
+  validoDe: Date;
+  validoAte: Date;
+  /** Dias inteiros que faltam para vencer (arredondado para baixo); negativo quando ja venceu. */
+  diasRestantes: number;
+  situacao: SituacaoCertificado;
+}
+
+/** Le a validade do certificado e classifica em relacao a `agora` (D-09). Lanca AssinaturaPdfError se as datas forem ilegiveis. */
+export function inspecionarCertificado(folha: X509Certificate, agora: Date): InspecaoCertificado {
+  const validoDe = new Date(folha.validFrom);
+  const validoAte = new Date(folha.validTo);
+  if (Number.isNaN(validoDe.getTime()) || Number.isNaN(validoAte.getTime())) {
+    throw new AssinaturaPdfError("Validade do certificado ilegivel.");
+  }
+  const restanteMs = validoAte.getTime() - agora.getTime();
+  const diasRestantes = Math.floor(restanteMs / MS_DIA);
+  let situacao: SituacaoCertificado = "OK";
+  if (agora.getTime() < validoDe.getTime()) situacao = "AINDA_NAO_VALIDO";
+  else if (restanteMs < 0) situacao = "VENCIDO";
+  else if (restanteMs < DIAS_AVISO_VENCIMENTO * MS_DIA) situacao = "VENCENDO";
+  return { titular: folha.subject, validoDe, validoAte, diasRestantes, situacao };
+}
+
+/** Leitura minima de configuracao: o `ConfigService` do Nest satisfaz este formato. */
+export interface FonteConfig {
+  get<T = string>(chave: string): T | undefined;
+}
+
+/** Motivos (fragmentos) fixos quando a assinatura esta ligada, ha certificado, e ele nao serve (D-08). */
+export const MOTIVO = {
+  vencido: "certificado A1 vencido",
+  aindaNaoValido: "certificado A1 ainda nao e valido",
+  ilegivel: "certificado A1 ilegivel",
+  chaveIlegivel: "chave privada do certificado A1 ilegivel",
+  chaveFraca: "a chave do certificado A1 precisa ser RSA de 2048 bits ou mais",
+  naoConfere: "o certificado A1 nao corresponde a chave privada",
+  falhaPreparo: "falha ao preparar o certificado A1",
+} as const;
+
+const AVISO = {
+  perfilDesconhecido: "Perfil de assinatura desconhecido em PROPOSTA_ASSINATURA_PERFIL; usando o perfil padrao.",
+  cadeiaIncompleta:
+    "Cadeia de certificados incompleta: so o certificado do titular foi encontrado. Informe as autoridades intermediarias em PROPOSTA_ASSINATURA_CADEIA_PEM.",
+  cadeiaIlegivel: "A cadeia configurada em PROPOSTA_ASSINATURA_CADEIA_PEM nao pode ser lida; assinando sem ela.",
+} as const;
+
+export type ConfigAssinatura =
+  | { tipo: "DESLIGADA" }
+  | { tipo: "SEM_CERTIFICADO" }
+  | { tipo: "INVALIDA"; motivo: string }
+  | {
+      tipo: "PRONTA";
+      signer: CadesPemSigner;
+      perfil: PerfilAssinatura;
+      nomePerfil: NomePerfilAssinatura;
+      avisos: string[];
+      avisoVencimento: string | null;
+      diasRestantes: number;
+    };
+
+function escolherPerfil(config: FonteConfig): { nome: NomePerfilAssinatura; aviso: string | null } {
+  const bruto = config.get<unknown>("PROPOSTA_ASSINATURA_PERFIL");
+  const valor = (typeof bruto === "string" ? bruto : "").trim().toLowerCase();
+  if (valor === "") return { nome: "padrao", aviso: null };
+  if (valor === "padrao" || valor === "sem-politica" || valor === "pbad") return { nome: valor, aviso: null };
+  return { nome: "padrao", aviso: AVISO.perfilDesconhecido };
+}
+
+/** Acrescenta a `destino` os certificados de `origem` ainda nao presentes (impressao digital SHA-256). */
+function juntarCertificados(destino: X509Certificate[], origem: X509Certificate[]): void {
+  const vistos = new Set(destino.map((c) => c.fingerprint256));
+  for (const c of origem) {
+    if (vistos.has(c.fingerprint256)) continue;
+    vistos.add(c.fingerprint256);
+    destino.push(c);
+  }
+}
+
+/**
+ * Resolve a configuracao de assinatura a partir do ConfigService. So o texto exato "true" em
+ * PROPOSTA_ASSINATURA_ATIVA liga (D-02). Nunca lanca.
+ */
+export function resolverConfigAssinatura(config: FonteConfig, agora: Date): ConfigAssinatura {
+  try {
+    if (config.get<unknown>("PROPOSTA_ASSINATURA_ATIVA") !== "true") return { tipo: "DESLIGADA" };
+    const par = carregarParPemNfseNacional(config as ConfigService);
+    if (!par) return { tipo: "SEM_CERTIFICADO" };
+    const invalida = (motivo: string): ConfigAssinatura => ({ tipo: "INVALIDA", motivo });
+
+    let chave: KeyObject;
+    try {
+      chave = createPrivateKey(par.keyPem);
+    } catch {
+      return invalida(MOTIVO.chaveIlegivel);
+    }
+    if (chave.asymmetricKeyType !== "rsa" || (chave.asymmetricKeyDetails?.modulusLength ?? 0) < 2048) {
+      return invalida(MOTIVO.chaveFraca);
+    }
+
+    let doPar: X509Certificate[];
+    try {
+      doPar = separarCertificadosPem(par.certPem);
+    } catch {
+      return invalida(MOTIVO.ilegivel);
+    }
+    if (doPar.length === 0) return invalida(MOTIVO.ilegivel);
+    const folha = doPar.find((c) => c.checkPrivateKey(chave));
+    if (!folha) return invalida(MOTIVO.naoConfere);
+
+    const avisos: string[] = [];
+    const certificados: X509Certificate[] = [];
+    juntarCertificados(certificados, doPar);
+    try {
+      const pemCadeia = lerPemOpcional(config as ConfigService, "PROPOSTA_ASSINATURA_CADEIA_PEM", "PROPOSTA_ASSINATURA_CADEIA_PATH");
+      if (pemCadeia) juntarCertificados(certificados, separarCertificadosPem(pemCadeia));
+    } catch {
+      avisos.push(AVISO.cadeiaIlegivel);
+    }
+    if (certificados.length === 1 && folha.issuer !== folha.subject) avisos.push(AVISO.cadeiaIncompleta);
+
+    const { nome: nomePerfil, aviso: avisoPerfil } = escolherPerfil(config);
+    if (avisoPerfil) avisos.push(avisoPerfil);
+    const perfil = PERFIS[nomePerfil];
+
+    let signer: CadesPemSigner;
+    try {
+      signer = new CadesPemSigner(chave, certificados, perfil.politica ?? undefined);
+    } catch {
+      return invalida(MOTIVO.falhaPreparo);
+    }
+
+    let inspecao: InspecaoCertificado;
+    try {
+      inspecao = inspecionarCertificado(folha, agora);
+    } catch {
+      return invalida(MOTIVO.ilegivel);
+    }
+    if (inspecao.situacao === "VENCIDO") return invalida(MOTIVO.vencido);
+    if (inspecao.situacao === "AINDA_NAO_VALIDO") return invalida(MOTIVO.aindaNaoValido);
+
+    return {
+      tipo: "PRONTA",
+      signer,
+      perfil,
+      nomePerfil,
+      avisos,
+      avisoVencimento:
+        inspecao.situacao === "VENCENDO" ? `Certificado A1 vence em ${inspecao.diasRestantes} dia(s).` : null,
+      diasRestantes: inspecao.diasRestantes,
+    };
+  } catch {
+    // Falha inesperada (leitura de arquivo, biblioteca): motivo generico, sem repassar texto.
+    return { tipo: "INVALIDA", motivo: MOTIVO.falhaPreparo };
+  }
+}
+
+/** Estado da assinatura calculado so da configuracao do servidor, para a tela de detalhe (plano 04). */
+export interface EstadoAssinaturaServidor {
+  /** A flag PROPOSTA_ASSINATURA_ATIVA esta ligada. */
+  ativa: boolean;
+  /** Ha certificado valido e a proxima proposta oficial sera assinada. */
+  assinavel: boolean;
+  /** Por que nao e assinavel (ou desligada); null quando assinavel. */
+  motivo: string | null;
+  /** Aviso de certificado perto do vencimento; null caso contrario. */
+  avisoCertificado: string | null;
+}
+
+/** Descreve o estado para a tela. Nunca lanca (resolverConfigAssinatura ja absorve qualquer falha). */
+export function descreverEstadoAssinatura(config: FonteConfig, agora: Date): EstadoAssinaturaServidor {
+  const r = resolverConfigAssinatura(config, agora);
+  switch (r.tipo) {
+    case "DESLIGADA":
+      return { ativa: false, assinavel: false, motivo: "Assinatura digital desligada no servidor.", avisoCertificado: null };
+    case "SEM_CERTIFICADO":
+      return { ativa: true, assinavel: false, motivo: "Certificado A1 nao configurado no servidor.", avisoCertificado: null };
+    case "INVALIDA":
+      return { ativa: true, assinavel: false, motivo: `Nao foi possivel assinar: ${r.motivo}.`, avisoCertificado: null };
+    case "PRONTA":
+      return { ativa: true, assinavel: true, motivo: null, avisoCertificado: r.avisoVencimento };
   }
 }

@@ -1,7 +1,10 @@
 import { createPrivateKey, generateKeyPairSync, X509Certificate } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
+import os from "node:os";
+import path from "node:path";
 
 import forge from "node-forge";
 import { PDFArray, PDFDocument, PDFRawStream, PDFRef, StandardFonts, decodePDFRawStream } from "pdf-lib";
@@ -20,8 +23,11 @@ import {
   PerfilAssinatura,
   POLITICA_AD_RB_PADES_V1_1,
   assinarPdf,
+  descreverEstadoAssinatura,
   formatarBrasilia,
+  inspecionarCertificado,
   montarTextoAssinatura,
+  resolverConfigAssinatura,
   separarCertificadosPem,
   textoWinAnsi,
 } from "./propostas-assinatura.util";
@@ -370,5 +376,372 @@ describe("(j) sem rede (D-05)", () => {
       globalThis.fetch = fetchOriginal;
       for (const e of espioes) e.mockRestore();
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Fase 57 plano 02: configuracao, validade, perfis, cadeia e estado descritivo
+// ---------------------------------------------------------------------------
+
+const LOTE_SENTINELA = "LIXO_SENTINELA_XYZ_123";
+const DIA = 86_400_000;
+
+function cfg(env: Record<string, string | undefined>): { get: <T = string>(k: string) => T | undefined } {
+  return { get: <T = string>(k: string) => env[k] as T | undefined };
+}
+
+function envCom(cert: CertificadoTeste, extra: Record<string, string | undefined> = {}): Record<string, string | undefined> {
+  return {
+    PROPOSTA_ASSINATURA_ATIVA: "true",
+    NFSE_NACIONAL_CERT_PEM: cert.certPem + cert.cadeiaPem,
+    NFSE_NACIONAL_KEY_PEM: cert.keyPem,
+    ...extra,
+  };
+}
+
+/** Nada devolvido pode conter marcador PEM, a sentinela de lixo ou texto de caminho. */
+function semVazamento(valor: unknown): void {
+  const txt = JSON.stringify(valor);
+  expect(txt).not.toContain(MARCADOR_PEM);
+  expect(txt).not.toContain(MARCADOR_CHAVE);
+  expect(txt).not.toContain(LOTE_SENTINELA);
+  expect(txt).not.toContain("/tmp");
+}
+
+describe("inspecionarCertificado (D-09, assuncao A7)", () => {
+  it("le validFrom/validTo, calcula dias inteiros e classifica a situacao", () => {
+    const base = new Date(Math.floor(Date.now() / 1000) * 1000);
+    const cert = gerarCertificadoTeste({
+      intermediarias: 0,
+      validoDe: new Date(base.getTime() - DIA),
+      validoAte: new Date(base.getTime() + 12 * DIA),
+    });
+    const folha = new X509Certificate(cert.certPem);
+    const r = inspecionarCertificado(folha, base);
+    expect(r.validoAte.getTime()).toBe(base.getTime() + 12 * DIA);
+    expect(r.validoDe.getTime()).toBe(base.getTime() - DIA);
+    expect(r.diasRestantes).toBe(12);
+    expect(r.situacao).toBe("VENCENDO");
+    expect(r.titular).toContain("EMPRESA TESTE LTDA");
+    expect(inspecionarCertificado(folha, new Date(base.getTime() + 40 * DIA)).situacao).toBe("VENCIDO");
+    expect(inspecionarCertificado(folha, new Date(base.getTime() - 5 * DIA)).situacao).toBe("AINDA_NAO_VALIDO");
+    expect(inspecionarCertificado(folha, new Date(base.getTime() - DIA + 1)).situacao).toBe("VENCENDO");
+  });
+
+  it("com folga de 30 dias ou mais a situacao e OK", () => {
+    const base = new Date(Math.floor(Date.now() / 1000) * 1000);
+    const cert = gerarCertificadoTeste({
+      intermediarias: 0,
+      validoDe: new Date(base.getTime() - DIA),
+      validoAte: new Date(base.getTime() + 30 * DIA),
+    });
+    const r = inspecionarCertificado(new X509Certificate(cert.certPem), base);
+    expect(r.situacao).toBe("OK");
+    expect(r.diasRestantes).toBe(30);
+  });
+});
+
+describe("resolverConfigAssinatura (D-02)", () => {
+  it("so o texto exato 'true' liga; qualquer outro valor e DESLIGADA", () => {
+    for (const v of [undefined, "", "TRUE", "True", "1", "yes", "false", " true", "true "]) {
+      const r = resolverConfigAssinatura(cfg(envCom(certCompartilhado, { PROPOSTA_ASSINATURA_ATIVA: v })), new Date());
+      expect(r.tipo).toBe("DESLIGADA");
+    }
+    expect(resolverConfigAssinatura(cfg(envCom(certCompartilhado)), new Date()).tipo).toBe("PRONTA");
+  });
+
+  it("flag ligada sem par PEM e SEM_CERTIFICADO (e com so metade do par tambem)", () => {
+    expect(resolverConfigAssinatura(cfg({ PROPOSTA_ASSINATURA_ATIVA: "true" }), new Date()).tipo).toBe("SEM_CERTIFICADO");
+    const soCert = { PROPOSTA_ASSINATURA_ATIVA: "true", NFSE_NACIONAL_CERT_PEM: certCompartilhado.certPem };
+    expect(resolverConfigAssinatura(cfg(soCert), new Date()).tipo).toBe("SEM_CERTIFICADO");
+  });
+
+  it("aceita o PEM de uma linha com \\n literal (como a NFS-e)", () => {
+    const env = envCom(certCompartilhado, {
+      NFSE_NACIONAL_CERT_PEM: (certCompartilhado.certPem + certCompartilhado.cadeiaPem).replace(/\n/g, "\\n"),
+      NFSE_NACIONAL_KEY_PEM: certCompartilhado.keyPem.replace(/\n/g, "\\n"),
+    });
+    expect(resolverConfigAssinatura(cfg(env), new Date()).tipo).toBe("PRONTA");
+  });
+
+  it("certificado vencido: INVALIDA com o fragmento 'certificado A1 vencido'", () => {
+    const vencido = gerarCertificadoTeste({
+      intermediarias: 0,
+      validoDe: new Date(Date.now() - 400 * DIA),
+      validoAte: new Date(Date.now() - 10 * DIA),
+    });
+    const r = resolverConfigAssinatura(cfg(envCom(vencido)), new Date());
+    expect(r).toEqual({ tipo: "INVALIDA", motivo: "certificado A1 vencido" });
+    semVazamento(r);
+  });
+
+  it("certificado ainda nao valido: INVALIDA", () => {
+    const futuro = gerarCertificadoTeste({
+      intermediarias: 0,
+      validoDe: new Date(Date.now() + 10 * DIA),
+      validoAte: new Date(Date.now() + 400 * DIA),
+    });
+    const r = resolverConfigAssinatura(cfg(envCom(futuro)), new Date());
+    expect(r.tipo).toBe("INVALIDA");
+    expect((r as { motivo: string }).motivo).toContain("ainda nao e valido");
+    semVazamento(r);
+  });
+
+  it("chave que nao confere com o certificado: INVALIDA", () => {
+    const outro = gerarCertificadoTeste({ intermediarias: 0 });
+    const r = resolverConfigAssinatura(cfg(envCom(certCompartilhado, { NFSE_NACIONAL_KEY_PEM: outro.keyPem })), new Date());
+    expect(r.tipo).toBe("INVALIDA");
+    expect((r as { motivo: string }).motivo).toContain("nao corresponde");
+    semVazamento(r);
+  });
+
+  it("chave RSA de 1024 bits: INVALIDA (minimo 2048)", () => {
+    const fraco = gerarCertificadoTeste({ intermediarias: 0, modulusLength: 1024 });
+    const r = resolverConfigAssinatura(cfg(envCom(fraco)), new Date());
+    expect(r.tipo).toBe("INVALIDA");
+    expect((r as { motivo: string }).motivo).toContain("2048");
+    semVazamento(r);
+  });
+
+  it("chave EC: INVALIDA (so RSA)", () => {
+    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const keyPem = privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+    const r = resolverConfigAssinatura(cfg(envCom(certCompartilhado, { NFSE_NACIONAL_KEY_PEM: keyPem })), new Date());
+    expect(r.tipo).toBe("INVALIDA");
+    expect((r as { motivo: string }).motivo).toContain("RSA");
+    semVazamento(r);
+  });
+
+  it("PEM ilegivel (chave ou certificado): INVALIDA sem repassar o texto", () => {
+    const lixoChave = resolverConfigAssinatura(cfg(envCom(certCompartilhado, { NFSE_NACIONAL_KEY_PEM: LOTE_SENTINELA })), new Date());
+    expect(lixoChave.tipo).toBe("INVALIDA");
+    semVazamento(lixoChave);
+
+    const lixoCert = resolverConfigAssinatura(cfg(envCom(certCompartilhado, { NFSE_NACIONAL_CERT_PEM: LOTE_SENTINELA })), new Date());
+    expect(lixoCert.tipo).toBe("INVALIDA");
+    semVazamento(lixoCert);
+
+    const certQuebrado = [MARCADOR_PEM, " CERTIFICATE-----\n", LOTE_SENTINELA, "\n-----END CERTIFICATE-----\n"].join("");
+    const quebrado = resolverConfigAssinatura(cfg(envCom(certCompartilhado, { NFSE_NACIONAL_CERT_PEM: certQuebrado })), new Date());
+    expect(quebrado.tipo).toBe("INVALIDA");
+    semVazamento(quebrado);
+  });
+
+  it("arquivo _PATH ilegivel (diretorio) nao lanca e nao vaza o caminho", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "assinatura-"));
+    try {
+      const env = {
+        PROPOSTA_ASSINATURA_ATIVA: "true",
+        NFSE_NACIONAL_CERT_PATH: dir,
+        NFSE_NACIONAL_KEY_PEM: certCompartilhado.keyPem,
+      };
+      const r = resolverConfigAssinatura(cfg(env), new Date());
+      expect(r.tipo).toBe("INVALIDA");
+      expect(JSON.stringify(r)).not.toContain(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("12 dias de folga: PRONTA com diasRestantes 12 e aviso exato; 400 dias: sem aviso", () => {
+    const base = new Date(Math.floor(Date.now() / 1000) * 1000);
+    const perto = gerarCertificadoTeste({
+      intermediarias: 0,
+      validoDe: new Date(base.getTime() - DIA),
+      validoAte: new Date(base.getTime() + 12 * DIA),
+    });
+    const r = resolverConfigAssinatura(cfg(envCom(perto)), base);
+    expect(r.tipo).toBe("PRONTA");
+    if (r.tipo !== "PRONTA") return;
+    expect(r.diasRestantes).toBe(12);
+    expect(r.avisoVencimento).toBe("Certificado A1 vence em 12 dia(s).");
+
+    const longe = gerarCertificadoTeste({
+      intermediarias: 0,
+      validoDe: new Date(base.getTime() - DIA),
+      validoAte: new Date(base.getTime() + 400 * DIA),
+    });
+    const r2 = resolverConfigAssinatura(cfg(envCom(longe)), base);
+    expect(r2.tipo).toBe("PRONTA");
+    if (r2.tipo !== "PRONTA") return;
+    expect(r2.diasRestantes).toBe(400);
+    expect(r2.avisoVencimento).toBeNull();
+  });
+
+  describe("perfil (D-12)", () => {
+    it.each([
+      [undefined, "padrao"],
+      ["", "padrao"],
+      ["   ", "padrao"],
+      ["padrao", "padrao"],
+      ["sem-politica", "sem-politica"],
+      ["PBAD", "pbad"],
+      [" pbad ", "pbad"],
+    ])("PROPOSTA_ASSINATURA_PERFIL=%j escolhe %s sem aviso de perfil", (valor, esperado) => {
+      const r = resolverConfigAssinatura(cfg(envCom(certCompartilhado, { PROPOSTA_ASSINATURA_PERFIL: valor })), new Date());
+      expect(r.tipo).toBe("PRONTA");
+      if (r.tipo !== "PRONTA") return;
+      expect(r.nomePerfil).toBe(esperado);
+      expect(r.perfil).toBe(PERFIS[esperado as keyof typeof PERFIS]);
+      expect(r.avisos.filter((a) => a.includes("PROPOSTA_ASSINATURA_PERFIL"))).toEqual([]);
+    });
+
+    it("valor desconhecido cai em padrao com aviso fixo (sem repetir o valor)", () => {
+      const r = resolverConfigAssinatura(cfg(envCom(certCompartilhado, { PROPOSTA_ASSINATURA_PERFIL: "inventado-xyz" })), new Date());
+      expect(r.tipo).toBe("PRONTA");
+      if (r.tipo !== "PRONTA") return;
+      expect(r.nomePerfil).toBe("padrao");
+      expect(r.avisos.some((a) => a.includes("PROPOSTA_ASSINATURA_PERFIL"))).toBe(true);
+      expect(JSON.stringify(r.avisos)).not.toContain("inventado-xyz");
+    });
+  });
+
+  describe("cadeia (D-13)", () => {
+    it("so a folha e emissor diferente do titular: aviso de cadeia incompleta", () => {
+      const env = envCom(certCompartilhado, { NFSE_NACIONAL_CERT_PEM: certCompartilhado.certPem });
+      const r = resolverConfigAssinatura(cfg(env), new Date());
+      expect(r.tipo).toBe("PRONTA");
+      if (r.tipo !== "PRONTA") return;
+      expect(r.signer.cadeia).toHaveLength(0);
+      expect(r.avisos.some((a) => a.includes("Cadeia de certificados incompleta"))).toBe(true);
+    });
+
+    it("folha autoassinada sozinha nao gera aviso de cadeia", () => {
+      const auto = gerarCertificadoTeste({ autoassinado: true });
+      const r = resolverConfigAssinatura(cfg(envCom(auto)), new Date());
+      expect(r.tipo).toBe("PRONTA");
+      if (r.tipo !== "PRONTA") return;
+      expect(r.avisos).toEqual([]);
+    });
+
+    it("intermediarias vindas de PROPOSTA_ASSINATURA_CADEIA_PEM entram no CMS e a folha nao duplica", () => {
+      const env = envCom(certCompartilhado, {
+        NFSE_NACIONAL_CERT_PEM: certCompartilhado.certPem,
+        // a folha repetida na cadeia e descartada por impressao digital
+        PROPOSTA_ASSINATURA_CADEIA_PEM: certCompartilhado.certPem + certCompartilhado.cadeiaPem,
+      });
+      const r = resolverConfigAssinatura(cfg(env), new Date());
+      expect(r.tipo).toBe("PRONTA");
+      if (r.tipo !== "PRONTA") return;
+      expect(r.signer.cadeia).toHaveLength(1);
+      expect(r.avisos.filter((a) => a.includes("Cadeia de certificados incompleta"))).toEqual([]);
+    });
+
+    it("le a cadeia de PROPOSTA_ASSINATURA_CADEIA_PATH", () => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), "assinatura-"));
+      try {
+        const arquivo = path.join(dir, "cadeia.pem");
+        writeFileSync(arquivo, certCompartilhado.cadeiaPem);
+        const env = envCom(certCompartilhado, {
+          NFSE_NACIONAL_CERT_PEM: certCompartilhado.certPem,
+          PROPOSTA_ASSINATURA_CADEIA_PATH: arquivo,
+        });
+        const r = resolverConfigAssinatura(cfg(env), new Date());
+        expect(r.tipo).toBe("PRONTA");
+        if (r.tipo !== "PRONTA") return;
+        expect(r.signer.cadeia).toHaveLength(1);
+        expect(r.avisos).toEqual([]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("so blocos CERTIFICATE da cadeia sao usados (uma chave colada por engano e ignorada)", () => {
+      const env = envCom(certCompartilhado, {
+        NFSE_NACIONAL_CERT_PEM: certCompartilhado.certPem,
+        PROPOSTA_ASSINATURA_CADEIA_PEM: certCompartilhado.keyPem + certCompartilhado.cadeiaPem,
+      });
+      const r = resolverConfigAssinatura(cfg(env), new Date());
+      expect(r.tipo).toBe("PRONTA");
+      if (r.tipo !== "PRONTA") return;
+      expect(r.signer.cadeia).toHaveLength(1);
+    });
+
+    it("cadeia ilegivel vira aviso fixo e a assinatura segue sem ela", () => {
+      const quebrada = [MARCADOR_PEM, " CERTIFICATE-----\n", LOTE_SENTINELA, "\n-----END CERTIFICATE-----\n"].join("");
+      const env = envCom(certCompartilhado, {
+        NFSE_NACIONAL_CERT_PEM: certCompartilhado.certPem,
+        PROPOSTA_ASSINATURA_CADEIA_PEM: quebrada,
+      });
+      const r = resolverConfigAssinatura(cfg(env), new Date());
+      expect(r.tipo).toBe("PRONTA");
+      if (r.tipo !== "PRONTA") return;
+      semVazamento(r.avisos);
+    });
+  });
+
+  it("o signer devolvido assina de verdade (PRONTA nao e so um rotulo)", async () => {
+    const r = resolverConfigAssinatura(cfg(envCom(certCompartilhado)), new Date());
+    expect(r.tipo).toBe("PRONTA");
+    if (r.tipo !== "PRONTA") return;
+    const pdf = await assinarPdf(await criarPdfSimples(1), r.signer, r.perfil, {
+      empresa: EMPRESA,
+      cnpj: CNPJ,
+      motivo: "Proposta comercial P-0001",
+      quando: new Date(),
+    });
+    const v = verificarAssinaturaPdf(pdf);
+    expect(v.digestOk && v.assinaturaOk && v.cobreTudo).toBe(true);
+    expect(v.numCerts).toBe(2);
+  });
+});
+
+describe("descreverEstadoAssinatura", () => {
+  const agora = new Date();
+
+  it("DESLIGADA, SEM_CERTIFICADO, INVALIDA e PRONTA com os textos fixos", () => {
+    expect(descreverEstadoAssinatura(cfg({}), agora)).toEqual({
+      ativa: false,
+      assinavel: false,
+      motivo: "Assinatura digital desligada no servidor.",
+      avisoCertificado: null,
+    });
+    expect(descreverEstadoAssinatura(cfg({ PROPOSTA_ASSINATURA_ATIVA: "true" }), agora)).toEqual({
+      ativa: true,
+      assinavel: false,
+      motivo: "Certificado A1 nao configurado no servidor.",
+      avisoCertificado: null,
+    });
+    const vencido = gerarCertificadoTeste({
+      intermediarias: 0,
+      validoDe: new Date(Date.now() - 400 * DIA),
+      validoAte: new Date(Date.now() - 10 * DIA),
+    });
+    expect(descreverEstadoAssinatura(cfg(envCom(vencido)), agora)).toEqual({
+      ativa: true,
+      assinavel: false,
+      motivo: "Nao foi possivel assinar: certificado A1 vencido.",
+      avisoCertificado: null,
+    });
+    expect(descreverEstadoAssinatura(cfg(envCom(certCompartilhado)), agora)).toEqual({
+      ativa: true,
+      assinavel: true,
+      motivo: null,
+      avisoCertificado: null,
+    });
+  });
+
+  it("PRONTA com vencimento proximo carrega o aviso", () => {
+    const base = new Date(Math.floor(Date.now() / 1000) * 1000);
+    const perto = gerarCertificadoTeste({
+      intermediarias: 0,
+      validoDe: new Date(base.getTime() - DIA),
+      validoAte: new Date(base.getTime() + 12 * DIA),
+    });
+    expect(descreverEstadoAssinatura(cfg(envCom(perto)), base).avisoCertificado).toBe("Certificado A1 vence em 12 dia(s).");
+  });
+
+  it("nunca lanca nem vaza, mesmo com lixo no lugar do PEM ou configuracao que explode", () => {
+    const lixo = descreverEstadoAssinatura(
+      cfg(envCom(certCompartilhado, { NFSE_NACIONAL_KEY_PEM: LOTE_SENTINELA, NFSE_NACIONAL_CERT_PEM: LOTE_SENTINELA })),
+      agora,
+    );
+    expect(lixo.assinavel).toBe(false);
+    semVazamento(lixo);
+
+    const explode = { get: () => { throw new Error(`falha em ${LOTE_SENTINELA}`); } };
+    const estado = descreverEstadoAssinatura(explode as never, agora);
+    expect(estado.assinavel).toBe(false);
+    semVazamento(estado);
   });
 });
