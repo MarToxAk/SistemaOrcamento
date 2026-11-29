@@ -1,0 +1,85 @@
+{
+  "rota": "/propostas/[id]",
+  "caminhoReal": "/propostas/0b7e2a52-3c1d-4f6a-9d0e-5a1b2c3d4e5f?chatid=999999001",
+  "slug": "propostas-detalhe",
+  "exigeBootstrap": true,
+  "api": [
+    {
+      "metodo": "POST",
+      "padrao": "/api/propostas/0b7e2a52-3c1d-4f6a-9d0e-5a1b2c3d4e5f/enviar-chatwoot",
+      "status": 200,
+      "corpo": { "enviada": true }
+    },
+    {
+      "metodo": "GET",
+      "padrao": "/api/propostas/0b7e2a52-3c1d-4f6a-9d0e-5a1b2c3d4e5f",
+      "status": 200,
+      "corpo": {
+        "id": "0b7e2a52-3c1d-4f6a-9d0e-5a1b2c3d4e5f",
+        "status": "ENVIADA",
+        "idclienteAthos": 101,
+        "cliente": {
+          "idcliente": 101,
+          "tipoPessoa": "juridico",
+          "razaoSocial": "Prefeitura Municipal de Exemplo",
+          "nomeFantasia": null,
+          "documento": "12345678000199",
+          "endereco": null,
+          "email": "compras@exemplo.gov.br",
+          "telefone": "1100000000"
+        },
+        "clienteOverride": null,
+        "numeroProcesso": "123/2026",
+        "setorResponsavel": "Compras",
+        "contatoEmail": "compras@exemplo.gov.br",
+        "contatoTelefone": "1100000000",
+        "validadeDias": 30,
+        "prazoEntregaDias": 10,
+        "observacao": null,
+        "assinante": { "nome": "Maria Exemplo", "cargo": "Diretora", "cpf": null },
+        "total": "1.234,50",
+        "idorcamentoAthos": null,
+        "senhaBalcao": null,
+        "numeroProposta": 12,
+        "numeroExibicao": "P-0012",
+        "lancamentoAthosEmAndamento": false,
+        "lancarNoAthos": { "disponivel": true, "motivos": [] },
+        "athosData": null,
+        "athosHora": null,
+        "pdfDisponivel": true,
+        "pdfAssinado": false,
+        "assinatura": { "assinado": false, "motivo": null, "avisoCertificado": null },
+        "duplicadaDeId": null,
+        "criadoEm": "2026-11-20T12:00:00.000Z",
+        "atualizadoEm": "2026-11-27T15:30:00.000Z",
+        "enviadaEm": "2026-11-27T15:30:00.000Z",
+        "chatwootConversationId": 999999001,
+        "enviadaChatwootEm": "2026-11-29T17:05:00.000Z",
+        "fechadaEm": null,
+        "canceladaEm": null,
+        "itens": [
+          {
+            "id": "9f8e7d6c-5b4a-4321-8abc-0123456789ab",
+            "sequencia": 1,
+            "idproduto": null,
+            "nomeAthos": null,
+            "nome": "Resma de papel A4 500 folhas",
+            "descricaoCurta": null,
+            "unidade": "UN",
+            "permiteFracionar": false,
+            "quantidade": "10",
+            "precoBase": "123,45",
+            "ajuste": null,
+            "precoUnitario": "123,45",
+            "totalLinha": "1.234,50",
+            "custoUnitario": "90,00",
+            "margemPercentual": "37,17",
+            "abaixoDoCusto": false,
+            "avulso": true,
+            "semPreco": false
+          }
+        ]
+      }
+    }
+  ]
+}

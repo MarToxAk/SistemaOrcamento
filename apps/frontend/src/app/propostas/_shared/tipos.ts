@@ -149,6 +149,10 @@ export interface PropostaDetalhe {
   criadoEm: string;
   atualizadoEm: string;
   enviadaEm: string | null;
+  /** Conversa do Chatwoot que recebeu o PDF no ultimo envio (D-26); null = nunca enviada. */
+  chatwootConversationId: number | null;
+  /** Instante do ultimo envio do PDF pelo Chatwoot (D-26); null = nunca enviada. */
+  enviadaChatwootEm: string | null;
   fechadaEm: string | null;
   canceladaEm: string | null;
   itens: ItemProposta[];
