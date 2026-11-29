@@ -1,0 +1,54 @@
+{
+  "arquivo": "app/orcamento/page.tsx",
+  "base": "9117662cd2dcbc591b295e3229319cecd97f9bd2",
+  "gravadoEm": "2026-11-29T17:40:30.831Z",
+  "impressao": {
+    "fetch": [
+      "`/api/quotes/${encodeURIComponent(identifier)}/enviar`",
+      "`/api/quotes/${encodeURIComponent(identifier)}/status`",
+      "`/api/quotes?${query.toString()}`"
+    ],
+    "eventSource": [
+      "\"/api/events/pagamentos\""
+    ],
+    "navegacao": [],
+    "handlers": {
+      "onChange=": 1,
+      "onClick=": 2
+    },
+    "funcoes": [
+      "OrcamentoListaPage",
+      "fetchQuotes",
+      "getCreateQuoteHref",
+      "getQuoteDetailHref",
+      "getQuoteIdentifier",
+      "handleEnviarLink",
+      "handleMessage",
+      "handleStatusChange",
+      "normalizeChatwootPayload",
+      "parseIncomingMessagePayload",
+      "parseMaybeNumber",
+      "parseObjectMaybe",
+      "requestChatwootInfo",
+      "showToast"
+    ],
+    "hooks": {
+      "useEffect": 3,
+      "useEmpresa": 1,
+      "useState": 10
+    },
+    "estado": [
+      "activeFilter",
+      "chatwootContactId",
+      "conversationId",
+      "linkSendingId",
+      "loadingQuotes",
+      "quotes",
+      "quotesError",
+      "statusSavingId",
+      "validationMessage",
+      "validationState"
+    ]
+  },
+  "aceitos": []
+}

@@ -1,0 +1,37 @@
+{
+  "arquivo": "app/orcamento/[id]/approve/page.tsx",
+  "base": "9117662cd2dcbc591b295e3229319cecd97f9bd2",
+  "gravadoEm": "2026-11-29T17:40:30.837Z",
+  "impressao": {
+    "fetch": [
+      "`/api/quotes/${encodeURIComponent(id)}/approve?token=${encodeURIComponent(token)}`",
+      "`/api/quotes/${encodeURIComponent(id)}`"
+    ],
+    "eventSource": [],
+    "navegacao": [],
+    "handlers": {
+      "onClick=": 1
+    },
+    "funcoes": [
+      "ApprovePage",
+      "handleApprove",
+      "load"
+    ],
+    "hooks": {
+      "useEffect": 1,
+      "useEmpresa": 1,
+      "useParams": 1,
+      "useSearchParams": 1,
+      "useState": 6
+    },
+    "estado": [
+      "clientName",
+      "errorMessage",
+      "quoteItems",
+      "quoteNumber",
+      "quoteTotal",
+      "state"
+    ]
+  },
+  "aceitos": []
+}

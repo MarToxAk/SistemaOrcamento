@@ -1,0 +1,31 @@
+{
+  "arquivo": "app/page.tsx",
+  "base": "9117662cd2dcbc591b295e3229319cecd97f9bd2",
+  "gravadoEm": "2026-11-29T17:40:30.823Z",
+  "impressao": {
+    "fetch": [
+      "\"/api/quotes\""
+    ],
+    "eventSource": [],
+    "navegacao": [],
+    "handlers": {},
+    "funcoes": [
+      "OrcamentosListPage",
+      "fetchQuotes",
+      "getParamFromUrl",
+      "getQuoteIdentifier",
+      "parseQuotesResponse"
+    ],
+    "hooks": {
+      "useEffect": 1,
+      "useEmpresa": 1,
+      "useState": 3
+    },
+    "estado": [
+      "erro",
+      "loading",
+      "quotes"
+    ]
+  },
+  "aceitos": []
+}
