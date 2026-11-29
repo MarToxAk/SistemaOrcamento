@@ -510,7 +510,7 @@ padrao (ex.: /orcamento, /orcamento/novo, /orcamento/[id], /status, /cupons, Con
 Usar a skill ui-ux-pro-max no planejamento: /gsd-discuss-phase 58 -> /gsd-ui-phase 58 (UI-SPEC) -> /gsd-plan-phase 58.
 **Requirements**: TBD
 **Depends on:** Phase 57
-**Plans:** 8/20 plans executed
+**Plans:** 10/20 plans executed
 
 Plans:
 **Wave 1**
@@ -526,8 +526,8 @@ Plans:
 - [x] 58-10-PLAN.md — PublicShell e contraste D3 (puro e testado) para as paginas publicas (Wave 2)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 58-08-PLAN.md — Sistema pa-* compartilhado: tokens WCAG, snaps de espacamento e tipografia, novas classes (pill-info, table-scroll, modal, kanban), regras de 400 px, foco, override de accent e EmpresaResumo (Wave 3)
-- [ ] 58-09-PLAN.md — /propostas e /propostas/[id] atras do gate Chatwoot (origem estrita) e e2e Playwright dos cenarios do gate no build de producao (Wave 3)
+- [x] 58-08-PLAN.md — Sistema pa-* compartilhado: tokens WCAG, snaps de espacamento e tipografia, novas classes (pill-info, table-scroll, modal, kanban), regras de 400 px, foco, override de accent e EmpresaResumo (Wave 3)
+- [x] 58-09-PLAN.md — /propostas e /propostas/[id] atras do gate Chatwoot (origem estrita) e e2e Playwright dos cenarios do gate no build de producao (Wave 3)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 58-11-PLAN.md — Botao Enviar ao cliente pelo Chatwoot: rota liberada no proxy, estado puro do botao, dica, confirmacao e linha Enviada pelo Chatwoot em (Wave 4)
