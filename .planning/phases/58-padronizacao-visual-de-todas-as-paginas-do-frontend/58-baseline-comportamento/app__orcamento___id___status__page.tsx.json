@@ -1,0 +1,35 @@
+{
+  "arquivo": "app/orcamento/[id]/status/page.tsx",
+  "base": "9117662cd2dcbc591b295e3229319cecd97f9bd2",
+  "gravadoEm": "2026-11-29T17:40:30.838Z",
+  "impressao": {
+    "fetch": [
+      "`/api/quotes/${encodeURIComponent(id)}`"
+    ],
+    "eventSource": [],
+    "navegacao": [],
+    "handlers": {},
+    "funcoes": [
+      "StatusPage",
+      "load"
+    ],
+    "hooks": {
+      "useEffect": 1,
+      "useEmpresa": 1,
+      "useParams": 1,
+      "useState": 9
+    },
+    "estado": [
+      "clientName",
+      "errorMessage",
+      "orderNumber",
+      "pageState",
+      "paymentConfirmedAt",
+      "quoteNumber",
+      "statusKey",
+      "statusLabel",
+      "updatedAt"
+    ]
+  },
+  "aceitos": []
+}

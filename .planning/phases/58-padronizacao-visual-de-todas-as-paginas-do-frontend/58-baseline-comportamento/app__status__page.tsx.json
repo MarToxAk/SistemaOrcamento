@@ -1,0 +1,50 @@
+{
+  "arquivo": "app/status/page.tsx",
+  "base": "9117662cd2dcbc591b295e3229319cecd97f9bd2",
+  "gravadoEm": "2026-11-29T17:40:30.836Z",
+  "impressao": {
+    "fetch": [
+      "\"/api/efi/status\"",
+      "`/api/quotes/${encodeURIComponent(identifier)}/pdf`",
+      "`/api/quotes?${query.toString()}`"
+    ],
+    "eventSource": [
+      "\"/api/events/pagamentos\""
+    ],
+    "navegacao": [
+      "window.open(data.publicUrl, \"_blank\", \"noopener,noreferrer\""
+    ],
+    "handlers": {
+      "onClick=": 5
+    },
+    "funcoes": [
+      "StatusPage",
+      "dismissBanner",
+      "fetchQuotes",
+      "getBadgeType",
+      "getQuoteIdentifier",
+      "handlePdf",
+      "hasBadge",
+      "renderQuoteCard",
+      "showToast"
+    ],
+    "hooks": {
+      "useEffect": 4,
+      "useEmpresa": 1,
+      "useState": 10
+    },
+    "estado": [
+      "activeMobileTab",
+      "badgeFilter",
+      "bannerDismissed",
+      "efiStatus",
+      "erro",
+      "highlightedId",
+      "lastPayment",
+      "loading",
+      "pdfLoadingId",
+      "quotes"
+    ]
+  },
+  "aceitos": []
+}
