@@ -113,4 +113,27 @@ for (const [nome, valor] of [
   });
 }
 
+// CR-01 / WR-01: mensagens em portugues por codigo de erro.
+caso("mensagemErroEnvioChatwoot mapeia CLIENTE_SEM_CONTATO", () => {
+  assert.equal(
+    m.mensagemErroEnvioChatwoot({ codigo: "CLIENTE_SEM_CONTATO", mensagem: "x" }, "padrao"),
+    "Informe o telefone ou o e-mail do cliente na proposta para enviar pelo Chatwoot.",
+  );
+});
+caso("mensagemErroEnvioChatwoot mapeia CONVERSA_DE_OUTRO_CLIENTE", () => {
+  assert.equal(
+    m.mensagemErroEnvioChatwoot({ codigo: "CONVERSA_DE_OUTRO_CLIENTE" }, "padrao"),
+    "Esta conversa do Chatwoot não é do cliente desta proposta.",
+  );
+});
+caso("mensagemErroEnvioChatwoot mapeia ENVIO_LIMITE", () => {
+  assert.equal(m.mensagemErroEnvioChatwoot({ codigo: "ENVIO_LIMITE" }, "padrao"), "Muitos envios em sequência. Aguarde um minuto e tente de novo.");
+});
+caso("mensagemErroEnvioChatwoot: codigo desconhecido usa a mensagem do servidor, depois o padrao", () => {
+  assert.equal(m.mensagemErroEnvioChatwoot({ codigo: "OUTRO", mensagem: "Texto do servidor" }, "padrao"), "Texto do servidor");
+  assert.equal(m.mensagemErroEnvioChatwoot({ codigo: "OUTRO" }, "padrao"), "padrao");
+  assert.equal(m.mensagemErroEnvioChatwoot(null, "padrao"), "padrao");
+  assert.equal(m.mensagemErroEnvioChatwoot({ codigo: "__proto__" }, "padrao"), "padrao");
+});
+
 console.log("Checagem do envio pelo Chatwoot concluida.");

@@ -10,7 +10,7 @@ import {
   nomeClienteProposta,
   numeroDaProposta,
 } from "../_shared/formatadores";
-import { estadoEnvioChatwoot, formatarEnviadaChatwoot } from "../_shared/enviar-chatwoot";
+import { estadoEnvioChatwoot, formatarEnviadaChatwoot, mensagemErroEnvioChatwoot } from "../_shared/enviar-chatwoot";
 import ConfirmarLancamento from "./confirmar-lancamento";
 import ConfirmarLancarAthos from "./confirmar-lancar-athos";
 
@@ -307,12 +307,12 @@ export default function AcoesProposta({
   /** Envia o PDF oficial ao cliente pela conversa do Chatwoot (D-17); o texto da mensagem e montado pelo servidor. */
   function enviarPeloChatwoot() {
     if (!envio.habilitado || typeof conversationId !== "number") return;
-    if (!window.confirm(`Enviar a proposta${sufixo} ao cliente pelo Chatwoot?`)) return;
+    if (!window.confirm(`Enviar a proposta${sufixo} ao cliente pela conversa nº ${conversationId} do Chatwoot?`)) return;
     void executar("enviar-chatwoot", async () => {
       setMensagem(null);
       const r = await chamar("POST", "/enviar-chatwoot", { conversationId });
       if (!r.ok) {
-        setMensagem({ tom: "danger", texto: mensagemDeErro(r.dados, "Não foi possível enviar a proposta pelo Chatwoot.") });
+        setMensagem({ tom: "danger", texto: mensagemErroEnvioChatwoot(r.dados, "Não foi possível enviar a proposta pelo Chatwoot.") });
         return;
       }
       setMensagem({ tom: "success", texto: "Proposta enviada ao cliente pelo Chatwoot." });

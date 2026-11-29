@@ -85,3 +85,28 @@ export function formatarEnviadaChatwoot(iso: string | null | undefined): string 
 
   return `Enviada pelo Chatwoot em ${dia}/${mes}/${ano} ${hora}:${minuto}`;
 }
+
+/** Mensagens em portugues por codigo de erro da rota de envio (CR-01, WR-01); o servidor manda os codigos em `codigo`. */
+const MENSAGEM_POR_CODIGO: Record<string, string> = {
+  CLIENTE_SEM_CONTATO: "Informe o telefone ou o e-mail do cliente na proposta para enviar pelo Chatwoot.",
+  CONVERSA_DE_OUTRO_CLIENTE: "Esta conversa do Chatwoot não é do cliente desta proposta.",
+  CONVERSA_NAO_ENCONTRADA: "Conversa do Chatwoot não encontrada.",
+  ENVIO_LIMITE: "Muitos envios em sequência. Aguarde um minuto e tente de novo.",
+  CHATWOOT_FALHA: "Não foi possível falar com o Chatwoot.",
+  CHATWOOT_INDISPONIVEL: "O Chatwoot não está configurado.",
+};
+
+/**
+ * Texto de erro do envio: usa o texto em portugues acentuado do codigo conhecido; fora isso, `mensagem` do servidor
+ * e, por fim, o padrao.
+ */
+export function mensagemErroEnvioChatwoot(corpo: unknown, padrao: string): string {
+  if (corpo === null || typeof corpo !== "object") return padrao;
+  const c = corpo as { codigo?: unknown; mensagem?: unknown; error?: unknown };
+  if (typeof c.codigo === "string" && Object.prototype.hasOwnProperty.call(MENSAGEM_POR_CODIGO, c.codigo)) {
+    return MENSAGEM_POR_CODIGO[c.codigo];
+  }
+  if (typeof c.mensagem === "string" && c.mensagem.trim() !== "") return c.mensagem;
+  if (typeof c.error === "string" && c.error.trim() !== "") return c.error;
+  return padrao;
+}
