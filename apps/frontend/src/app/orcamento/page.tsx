@@ -82,12 +82,19 @@ function showToast(message: string, type: "success" | "danger") {
   wrapper.setAttribute("role", "alert");
   wrapper.setAttribute("aria-live", "assertive");
   wrapper.setAttribute("aria-atomic", "true");
-  wrapper.innerHTML = `
-    <div class="d-flex">
-      <div class="toast-body">${message}</div>
-      <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Fechar"></button>
-    </div>
-  `;
+  // IN-06: o texto entra como textContent (nunca como HTML), pois a mensagem pode trazer dados vindos da rede.
+  const linha = document.createElement("div");
+  linha.className = "d-flex";
+  const corpo = document.createElement("div");
+  corpo.className = "toast-body";
+  corpo.textContent = message;
+  const fechar = document.createElement("button");
+  fechar.type = "button";
+  fechar.className = "btn-close btn-close-white me-2 m-auto";
+  fechar.setAttribute("data-bs-dismiss", "toast");
+  fechar.setAttribute("aria-label", "Fechar");
+  linha.append(corpo, fechar);
+  wrapper.appendChild(linha);
   container.appendChild(wrapper);
   const toast = new bs.Toast(wrapper, { delay: 3500 });
   toast.show();
