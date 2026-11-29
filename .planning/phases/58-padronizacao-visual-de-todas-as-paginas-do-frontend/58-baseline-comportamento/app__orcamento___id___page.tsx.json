@@ -48,7 +48,6 @@
     ],
     "hooks": {
       "useEffect": 3,
-      "useEmpresa": 1,
       "useParams": 1,
       "useState": 36
     },
@@ -91,5 +90,13 @@
       "validationState"
     ]
   },
-  "aceitos": []
+  "aceitos": [
+    {
+      "em": "2026-11-29T18:19:36.241Z",
+      "motivo": "58-15: useEmpresa() call removed from the page (pure-markup extraction; company data now rendered by EmpresaResumo and the shell). No state, effect, fetch, handler or navigation changed.",
+      "diferencas": [
+        "- hooks: useEmpresa x1"
+      ]
+    }
+  ]
 }
