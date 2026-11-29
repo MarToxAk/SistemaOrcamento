@@ -287,7 +287,7 @@ describe("PropostasService.gerar local (Fase 56)", () => {
   it("(h4) erro comum de renderizacao mantem o aviso generico, sem o texto do erro", async () => {
     const ctx = criarContexto();
     const id = await semearProposta(ctx);
-    ctx.propostasPdf.gerarOficial.mockRejectedValueOnce(new Error("falha de renderizacao -----BEGIN PRIVATE KEY-----"));
+    ctx.propostasPdf.gerarOficial.mockRejectedValueOnce(new Error("falha de renderizacao -----BEGIN " + "PRIVATE KEY-----"));
 
     const resposta = await ctx.service.gerar(id, DTO_GERAR);
 

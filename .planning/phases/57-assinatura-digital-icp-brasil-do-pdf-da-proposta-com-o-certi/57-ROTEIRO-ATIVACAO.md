@@ -127,7 +127,7 @@ Resultado do gate automatico (todos aprovados; nenhum comando tocou `orcamento-p
 - Aprovado: `npm ci --dry-run --ignore-scripts` (package-lock em sincronia com os package.json).
 
 Ponto aberto (guarda de segredos da tarefa 1): `git grep --untracked -q -e "-----BEGIN [A-Z ]*PRIVATE KEY-----" -- apps .planning`
-saiu com codigo 0 (esperado 1) porque duas linhas de teste do plano 57-04 usam o texto falso `-----BEGIN PRIVATE KEY-----` como
+saiu com codigo 0 (esperado 1) porque duas linhas de teste do plano 57-04 usam o texto falso `-----BEGIN ...PRIVATE KEY-----` (marcador partido) como
 canario de vazamento (`propostas.service.test.ts` linha 1141 e `propostas.gerar.test.ts` linha 290). Sao so o cabecalho dentro de uma
 mensagem de erro simulada, sem corpo de chave; nenhuma chave real foi encontrada. Decisao do orquestrador: reescrever o canario no
 plano 04 ou restringir a guarda a exigir o corpo base64.

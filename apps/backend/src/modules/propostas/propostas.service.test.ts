@@ -1138,7 +1138,7 @@ describe("PropostasService.obter e listar - assinatura digital (Fase 57, D-10, D
   it("estadoAssinatura lanca: o detalhe resolve com motivo e aviso nulos", async () => {
     const ctx = criarContexto();
     (ctx.propostasPdf as any).estadoAssinatura = jest.fn().mockImplementation(() => {
-      throw new Error("falha de configuracao -----BEGIN PRIVATE KEY-----");
+      throw new Error("falha de configuracao -----BEGIN " + "PRIVATE KEY-----");
     });
     const id = await semearEmitida(ctx, { pdfAssinado: false });
 
