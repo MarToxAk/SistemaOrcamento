@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Script from "next/script";
-import { useEmpresa } from "@/lib/empresa";
+import AdminShell from "@/components/admin-shell/admin-shell";
+import EmpresaResumo from "@/components/admin-shell/empresa-resumo";
+import RecursosBootstrap from "@/components/recursos-bootstrap";
 
 type StatusOption = {
   value: string;
@@ -73,7 +74,6 @@ function showToast(message: string, type: "success" | "danger") {
 }
 
 export default function StatusPage() {
-  const { EMPRESA_NOME, EMPRESA_LOGO_URL } = useEmpresa();
   const [quotes, setQuotes] = useState<QuoteRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState("");
@@ -130,7 +130,7 @@ export default function StatusPage() {
         const data = JSON.parse(event.data) as { numeroordem?: string };
         const ordem = data?.numeroordem ?? "—";
         const label = `Pedido #${ordem} — ${new Date().toLocaleTimeString("pt-BR")}`;
-        showToast(`✅ Pagamento do Pedido #${ordem} confirmado no caixa!`, "success");
+        showToast(`Pagamento do Pedido #${ordem} confirmado no caixa!`, "success");
         try {
           localStorage.setItem(LS_LAST_PAYMENT, label);
           localStorage.removeItem(LS_DISMISSED);
@@ -229,10 +229,12 @@ export default function StatusPage() {
     const isHighlighted = highlightedId === quote.id;
     const detailsHref = `/orcamento/${getQuoteIdentifier(quote)}`;
 
-    const badgeClass =
-      badgeType === "PAGO_CAIXA" ? "bg-success" :
-      badgeType === "PIX_CONFIRMADO" ? "bg-primary" :
-      "bg-warning text-dark";
+    const BADGE_PILL: Record<string, string> = {
+      PAGO_CAIXA: "pa-pill-success",
+      PIX_CONFIRMADO: "pa-pill-info",
+      AGUARDANDO: "pa-pill-warning",
+    };
+    const badgeClass = BADGE_PILL[badgeType] ?? "pa-pill-secondary";
     const badgeLabel =
       badgeType === "PAGO_CAIXA" ? `Pago no Caixa${orderNumber ? ` #${orderNumber}` : ""}` :
       badgeType === "PIX_CONFIRMADO" ? "PIX Confirmado" :
@@ -242,20 +244,20 @@ export default function StatusPage() {
     return (
       <div
         key={quote.id}
-        className={`kanban-card status-border-${quote.statusKey.toLowerCase()} ${isHighlighted ? "card-highlighted" : ""}`}
+        className={`pa-kanban-card ${isHighlighted ? "pa-kanban-card-destaque" : ""}`}
       >
-        <div className="kanban-card-header d-flex align-items-center justify-content-between">
-          <span className="kanban-card-number">#{quoteNumber}</span>
-          <span className={`badge ${badgeClass}`}>
+        <div className="pa-kanban-card-header flex-wrap">
+          <span className="pa-kanban-card-numero">#{quoteNumber}</span>
+          <span className={`pa-pill ${badgeClass}`}>
             <i className={`bi ${badgeIcon} me-1`} />{badgeLabel}
           </span>
         </div>
-        <div className="kanban-card-client">{customerName}</div>
-        <div className="kanban-card-meta d-flex align-items-center justify-content-between">
-          <span className="kanban-card-total">{totalBRL}</span>
-          <span className="kanban-card-phone text-muted small">{phone}</span>
+        <div className="pa-kanban-card-cliente text-break">{customerName}</div>
+        <div className="pa-kanban-card-meta d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <span className="pa-kanban-card-total">{totalBRL}</span>
+          <span className="text-break">{phone}</span>
         </div>
-        <div className="kanban-card-actions d-flex flex-wrap gap-2 mt-2">
+        <div className="pa-kanban-card-acoes">
           {!canOpenPdf && (
             <button
               type="button"
@@ -267,12 +269,12 @@ export default function StatusPage() {
             </button>
           )}
           {quote.latestPdfUrl && (
-            <a className="btn btn-sm btn-outline-dark" href={quote.latestPdfUrl} target="_blank" rel="noreferrer">
+            <a className="btn btn-sm btn-outline-secondary" href={quote.latestPdfUrl} target="_blank" rel="noreferrer">
               <i className="bi bi-file-earmark-pdf me-1" />PDF
             </a>
           )}
           {quote.chatwootConversationUrl && (
-            <a className="btn btn-sm btn-success" href={quote.chatwootConversationUrl} target="_blank" rel="noreferrer">
+            <a className="btn btn-sm btn-outline-primary" href={quote.chatwootConversationUrl} target="_blank" rel="noreferrer">
               <i className="bi bi-chat me-1" />Chatwoot
             </a>
           )}
@@ -286,63 +288,53 @@ export default function StatusPage() {
 
   return (
     <>
-      <Script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" strategy="beforeInteractive" />
-      <Script src="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.js" strategy="beforeInteractive" />
-      <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" />
-      <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" />
-
-      {/* Banner persistente */}
-      {lastPayment && !bannerDismissed && (
-        <div className="alert alert-success alert-dismissible d-flex align-items-center gap-2 mb-0 rounded-0 py-2 px-3" role="alert">
-          <i className="bi bi-cash-coin fs-5" />
-          <span><strong>Último pagamento no caixa:</strong> {lastPayment}</span>
-          <button type="button" className="btn-close ms-auto" aria-label="Fechar" onClick={dismissBanner} />
-        </div>
-      )}
-
-      <div className="container my-4">
-        <div className="orcamento-header d-flex align-items-center justify-content-between flex-wrap gap-3 p-3 rounded-top">
-          <div className="d-flex align-items-center gap-3 flex-wrap">
-            {EMPRESA_LOGO_URL && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={EMPRESA_LOGO_URL} alt={EMPRESA_NOME} className="logo-img" />
-            )}
-            <div>
-              {EMPRESA_NOME && <div className="fw-semibold" style={{ fontSize: "0.95rem", opacity: 0.9 }}>{EMPRESA_NOME}</div>}
-              <h3 className="mb-1">Produção de Orçamentos</h3>
-              <div className="small d-flex align-items-center gap-2">
-                <span className="badge bg-success-subtle text-success-emphasis">
-                  <i className="bi bi-broadcast me-1" />Tempo real
-                </span>
-                <span>Aprovados, em produção e prontos para entrega.</span>
-              </div>
-            </div>
-          </div>
-          <div className="d-flex align-items-center gap-2 flex-wrap">
+      <RecursosBootstrap />
+      <AdminShell
+        activeHref="/status"
+        title="Produção"
+        subtitle="Produção de Orçamentos"
+        actions={
+          <>
             <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => void fetchQuotes()} title="Atualizar lista">
-              <i className="bi bi-arrow-clockwise me-1" />Atualizar
+              <i className="bi bi-arrow-clockwise me-1" />Atualizar lista
             </button>
-            <a href="/contas-receber" className="btn btn-sm btn-outline-warning">
+            <a href="/contas-receber" className="btn btn-sm btn-outline-secondary">
               <i className="bi bi-receipt me-1" />Contas a Receber
             </a>
-            <a href="/orcamento/novo#condPagamento" className="btn btn-sm btn-success">
+            <a href="/orcamento/novo#condPagamento" className="btn btn-sm btn-outline-secondary">
               <i className="bi bi-plus-circle me-1" />Novo Orçamento
             </a>
-            <div className="text-end">
-              <div className="small">{visibleQuotes.length}/{quotes.length} orçamento(s)</div>
-              {efiStatus !== null && (
-                <span className={`badge ${efiStatus.enabled ? "bg-success" : "bg-danger"}`} title={efiStatus.message ?? ""}>
-                  EFI: {efiStatus.enabled ? "✓" : "✗"}
-                </span>
-              )}
-            </div>
+          </>
+        }
+      >
+        <EmpresaResumo />
+
+        {/* Banner persistente */}
+        {lastPayment && !bannerDismissed && (
+          <div className="pa-empty pa-empty-sucesso mb-3" role="alert">
+            <span><i className="bi bi-cash-coin me-2" /><strong>Último pagamento no caixa:</strong> {lastPayment}</span>
+            <button type="button" className="btn-close" aria-label="Fechar" onClick={dismissBanner} />
           </div>
+        )}
+
+        <div className="d-flex align-items-center flex-wrap gap-2 mb-3">
+          <span className="pa-pill pa-pill-success">
+            <i className="bi bi-broadcast me-1" />Tempo real
+          </span>
+          <span className="small text-muted">Aprovados, em produção e prontos para entrega.</span>
+          <span className="small text-muted ms-auto">{visibleQuotes.length}/{quotes.length} orçamento(s)</span>
+          {efiStatus !== null && (
+            <span className={`pa-pill ${efiStatus.enabled ? "pa-pill-success" : "pa-pill-danger"}`} title={efiStatus.message ?? ""}>
+              EFI: <i className={`bi ${efiStatus.enabled ? "bi-check-circle" : "bi-x-circle"}`} />
+            </span>
+          )}
         </div>
 
-        <div className="orcamento-section bg-white rounded-bottom shadow-sm p-4">
-          {erro ? <div className="alert alert-danger mb-4">{erro}</div> : null}
+        <div className="pa-card">
+          <div className="pa-card-body">
+          {erro ? <div className="pa-empty pa-empty-erro mb-3" role="alert">{erro}</div> : null}
 
-          <div className="badge-filter-bar d-flex flex-wrap gap-2 mb-3" role="group" aria-label="Filtrar por tipo de pagamento">
+          <div className="pa-seg mb-3" role="group" aria-label="Filtrar por tipo de pagamento">
             {([
               { value: "TODOS", label: "Todos", icon: "bi-funnel" },
               { value: "PAGO_CAIXA", label: "Pago Caixa", icon: "bi-cash-coin" },
@@ -362,12 +354,12 @@ export default function StatusPage() {
                 <button
                   key={opt.value}
                   type="button"
-                  className={`btn btn-sm ${active ? "btn-primary" : "btn-outline-secondary"}`}
+                  className={`pa-seg-btn ${active ? "pa-seg-btn-active" : ""}`}
                   onClick={() => setBadgeFilter(opt.value)}
                   aria-pressed={active}
                 >
                   <i className={`bi ${opt.icon} me-1`} />{opt.label}
-                  <span className={`badge ms-2 ${active ? "bg-light text-primary" : "bg-secondary"}`}>{count}</span>
+                  <span className="pa-kanban-col-count ms-2">{count}</span>
                 </button>
               );
             })}
@@ -379,14 +371,16 @@ export default function StatusPage() {
               Carregando produção...
             </div>
           ) : visibleQuotes.length === 0 ? (
-            <div className="alert alert-info mb-0">
-              <i className="bi bi-info-circle me-2" />
-              {"Nenhum orçamento no fluxo de produção no momento."}
+            <div className="pa-empty">
+              <div>
+                <div>{"Nenhum orçamento no fluxo de produção no momento."}</div>
+                <div className="small text-muted">Os orçamentos aparecem aqui assim que forem aprovados.</div>
+              </div>
             </div>
           ) : (
             <>
-            <div className="kanban-mobile d-md-none">
-              <ul className="nav nav-tabs nav-fill mb-3" role="tablist">
+            <div className="d-md-none">
+              <div className="pa-seg mb-3" role="tablist">
                 {PRODUCTION_STATUSES.map((statusKey) => {
                   const count = visibleQuotes.filter((q) => q.statusKey === statusKey).length;
                   const label =
@@ -394,33 +388,34 @@ export default function StatusPage() {
                     statusKey === "EM_PRODUCAO" ? "EM PRODUÇÃO" :
                     "PRONTO";
                   return (
-                    <li className="nav-item" key={statusKey} role="presentation">
-                      <button
-                        type="button"
-                        className={`nav-link ${activeMobileTab === statusKey ? "active" : ""}`}
-                        onClick={() => setActiveMobileTab(statusKey)}
-                        role="tab"
-                        aria-selected={activeMobileTab === statusKey}
-                      >
-                        {label} <span className="badge bg-secondary ms-1">{count}</span>
-                      </button>
-                    </li>
+                    <button
+                      key={statusKey}
+                      type="button"
+                      className={`pa-seg-btn ${activeMobileTab === statusKey ? "pa-seg-btn-active" : ""}`}
+                      onClick={() => setActiveMobileTab(statusKey)}
+                      role="tab"
+                      aria-selected={activeMobileTab === statusKey}
+                    >
+                      {label} <span className="pa-kanban-col-count ms-1">{count}</span>
+                    </button>
                   );
                 })}
-              </ul>
-              <div className={`kanban-column kanban-column-${activeMobileTab.toLowerCase()}`}>
-                <div className="kanban-column-body">
-                  {visibleQuotes.filter((q) => q.statusKey === activeMobileTab).length === 0 ? (
-                    <div className="kanban-column-empty text-muted small">Sem orçamentos</div>
-                  ) : (
-                    visibleQuotes
-                      .filter((q) => q.statusKey === activeMobileTab)
-                      .map((quote) => renderQuoteCard(quote))
-                  )}
+              </div>
+              <div className="pa-kanban">
+                <div className={`pa-kanban-col pa-kanban-col-${activeMobileTab.toLowerCase()}`}>
+                  <div className="pa-kanban-col-body">
+                    {visibleQuotes.filter((q) => q.statusKey === activeMobileTab).length === 0 ? (
+                      <div className="pa-kanban-col-vazia small">Sem orçamentos</div>
+                    ) : (
+                      visibleQuotes
+                        .filter((q) => q.statusKey === activeMobileTab)
+                        .map((quote) => renderQuoteCard(quote))
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
-            <div className="kanban-board d-none d-md-flex gap-3">
+            <div className="pa-kanban d-none d-md-flex">
               {PRODUCTION_STATUSES.map((statusKey) => {
                 const columnQuotes = visibleQuotes.filter((q) => q.statusKey === statusKey);
                 const columnLabel =
@@ -428,14 +423,14 @@ export default function StatusPage() {
                   statusKey === "EM_PRODUCAO" ? "EM PRODUÇÃO" :
                   "PRONTO PARA ENTREGA";
                 return (
-                  <div key={statusKey} className={`kanban-column kanban-column-${statusKey.toLowerCase()}`}>
-                    <div className={`kanban-column-header status-${statusKey.toLowerCase()}`}>
-                      <span className="kanban-column-title">{columnLabel}</span>
-                      <span className="kanban-column-count">{columnQuotes.length}</span>
+                  <div key={statusKey} className={`pa-kanban-col pa-kanban-col-${statusKey.toLowerCase()}`}>
+                    <div className="pa-kanban-col-title">
+                      <span>{columnLabel}</span>
+                      <span className="pa-kanban-col-count">{columnQuotes.length}</span>
                     </div>
-                    <div className="kanban-column-body">
+                    <div className="pa-kanban-col-body">
                       {columnQuotes.length === 0 ? (
-                        <div className="kanban-column-empty text-muted small">Sem orçamentos</div>
+                        <div className="pa-kanban-col-vazia small">Sem orçamentos</div>
                       ) : (
                         columnQuotes.map((quote) => renderQuoteCard(quote))
                       )}
@@ -446,97 +441,11 @@ export default function StatusPage() {
             </div>
             </>
           )}
+          </div>
         </div>
-      </div>
+      </AdminShell>
 
       <div id="toast-container" className="toast-container position-fixed bottom-0 end-0 p-3" style={{ zIndex: 1100 }} />
-
-      <style>{`
-        body { background: #f7f1e3; font-size: 1.02rem; }
-        .orcamento-header {
-          background: linear-gradient(135deg, #c5f2e8 0%, #cbe1f9 25%, #e7d8f9 50%, #f9e7f5 75%, #f0cacb 100%);
-          color: #222;
-          border-radius: 8px 8px 0 0;
-        }
-        .orcamento-section { border-radius: 0 0 8px 8px; }
-        .logo-img { max-width: 140px; max-height: 88px; background: #fff; border-radius: 8px; padding: 6px; }
-        .status-pill {
-          display: inline-flex; width: fit-content;
-          border-radius: 999px; padding: 0.3rem 0.75rem;
-          font-weight: 600; font-size: 0.88rem;
-        }
-        .status-aprovado { background: #e9f8ef; color: #1f7a44; }
-        .status-em_producao { background: #eef4ff; color: #2457a6; }
-        .status-pronto_para_entrega { background: #fff5e8; color: #a65b12; }
-        .status-entregue { background: #ececec; color: #444; }
-        .status-cancelado { background: #fdecec; color: #b42318; }
-        .action-list { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
-        .kanban-board { align-items: flex-start; }
-        .kanban-column {
-          flex: 1 1 0;
-          min-width: 0;
-          background: #f8f9fa;
-          border-radius: 8px;
-          padding: 0.75rem;
-          display: flex;
-          flex-direction: column;
-          gap: 0.75rem;
-        }
-        .kanban-column-header {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          padding: 0.5rem 0.75rem;
-          border-radius: 6px;
-          font-weight: 700;
-          font-size: 0.95rem;
-        }
-        .kanban-column-title { letter-spacing: 0.02em; }
-        .kanban-column-count {
-          background: rgba(0,0,0,0.08);
-          border-radius: 999px;
-          padding: 0.1rem 0.6rem;
-          font-size: 0.85rem;
-          font-weight: 600;
-        }
-        .kanban-column-body { display: flex; flex-direction: column; gap: 0.5rem; }
-        .kanban-column-empty { padding: 1rem 0.5rem; text-align: center; font-style: italic; }
-        .kanban-card {
-          background: #fff;
-          border-radius: 6px;
-          padding: 0.75rem;
-          box-shadow: 0 1px 4px rgba(0,0,0,0.08);
-          border-top: 3px solid #ccc;
-          display: flex;
-          flex-direction: column;
-          gap: 0.4rem;
-        }
-        .status-border-aprovado { border-top-color: #1f7a44; }
-        .status-border-em_producao { border-top-color: #2457a6; }
-        .status-border-pronto_para_entrega { border-top-color: #a65b12; }
-        .kanban-card-header { gap: 0.5rem; }
-        .kanban-card-number { font-weight: 700; font-size: 1rem; }
-        .kanban-card-client { font-weight: 600; font-size: 0.95rem; }
-        .kanban-card-meta { font-size: 0.9rem; }
-        .kanban-card-total { font-weight: 600; color: #1f7a44; }
-        .kanban-card-actions .btn { font-size: 0.82rem; padding: 0.25rem 0.55rem; }
-        .card-highlighted { animation: highlight-pulse 3s ease-out; }
-        @keyframes highlight-pulse {
-          0%   { box-shadow: 0 0 0 4px #34d399, 0 1px 4px rgba(0,0,0,0.08); background: #d1fae5; }
-          60%  { box-shadow: 0 0 0 4px #34d399, 0 1px 4px rgba(0,0,0,0.08); background: #d1fae5; }
-          100% { box-shadow: 0 1px 4px rgba(0,0,0,0.08); background: #fff; }
-        }
-        @media (max-width: 768px) {
-          .container { padding-inline: 1rem; }
-          .kanban-column { padding: 0.5rem; }
-        }
-        .badge-filter-bar { align-items: center; }
-        .badge-filter-bar .btn { display: inline-flex; align-items: center; }
-        .badge-filter-bar .btn .badge { font-weight: 600; }
-        @media (max-width: 768px) {
-          .badge-filter-bar .btn { flex: 1 1 calc(50% - 0.5rem); justify-content: center; }
-        }
-      `}</style>
     </>
   );
 }

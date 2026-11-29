@@ -30,7 +30,6 @@
     ],
     "hooks": {
       "useEffect": 4,
-      "useEmpresa": 1,
       "useState": 10
     },
     "estado": [
@@ -46,5 +45,13 @@
       "quotes"
     ]
   },
-  "aceitos": []
+  "aceitos": [
+    {
+      "em": "2026-11-29T18:19:25.261Z",
+      "motivo": "58-16: header band, logo and company block replaced by AdminShell and EmpresaResumo, so the page no longer calls useEmpresa directly (no fetch, handler, state or navigation change)",
+      "diferencas": [
+        "- hooks: useEmpresa x1"
+      ]
+    }
+  ]
 }
