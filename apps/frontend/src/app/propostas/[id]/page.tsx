@@ -16,6 +16,7 @@ import type {
 } from "../_shared/tipos";
 import {
   classeStatus,
+  estadoVisualAssinatura,
   formatarDinheiro,
   mensagemDeErro,
   nomeClienteProposta,
@@ -32,6 +33,7 @@ import ClientePainel from "../_componentes/cliente-painel";
 import OrgaoPainel from "../_componentes/orgao-painel";
 import CondicoesPainel from "../_componentes/condicoes-painel";
 import AcoesProposta from "../_componentes/acoes-proposta";
+import { BannerAssinatura, SeloAssinatura } from "../_componentes/selo-assinatura";
 
 const ASSINANTE_VAZIO: Assinante = { nome: "", cargo: "", cpf: "" };
 
@@ -299,6 +301,7 @@ function DetalheProposta({ id }: { id: string }) {
               {numeroProposta !== null ? `Proposta ${numeroProposta}` : "Proposta (rascunho)"}
             </span>
             <span className={`badge ${classeStatus(proposta.status)}`}>{rotuloStatus(proposta.status)}</span>
+            {estadoVisualAssinatura(proposta).assinada ? <SeloAssinatura /> : null}
           </div>
         </div>
         <div className="pa-card-body">
@@ -322,6 +325,8 @@ function DetalheProposta({ id }: { id: string }) {
       </div>
 
       <BannerStatus proposta={proposta} />
+
+      <BannerAssinatura proposta={proposta} />
 
       <AcoesProposta
         proposta={proposta}

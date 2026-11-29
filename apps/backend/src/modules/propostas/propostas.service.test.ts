@@ -6,7 +6,13 @@
 import { Prisma } from "@prisma/client";
 
 import { criarPrismaPropostaFake } from "./__fixtures__/prisma-proposta.fake";
-import { PropostasService } from "./propostas.service";
+import type { EstadoAssinaturaServidor } from "./propostas-assinatura.util";
+import {
+  calcularAssinaturaDetalhe,
+  MOTIVO_EMITIDA_ANTES_DA_ASSINATURA,
+  MOTIVO_PDF_AINDA_NAO_GERADO,
+  PropostasService,
+} from "./propostas.service";
 
 function produto(o: Record<string, unknown> = {}) {
   return {
@@ -999,5 +1005,189 @@ describe("PropostasService - assinantes e apoio", () => {
     expect(await ctx.service.buscarCliente(5)).toMatchObject({ razaoSocial: "X" });
     ctx.athos.buscarClienteParaProposta.mockResolvedValueOnce(null);
     await esperarErro(ctx.service.buscarCliente(6), "CLIENTE_INEXISTENTE", 404);
+  });
+});
+
+describe("calcularAssinaturaDetalhe - tabela de motivos calculada na leitura (Fase 57, D-02, D-07, D-08, D-14)", () => {
+  const DESLIGADA: EstadoAssinaturaServidor = { ativa: false, assinavel: false, motivo: "Assinatura digital desligada no servidor.", avisoCertificado: null };
+  const SEM_CERT: EstadoAssinaturaServidor = { ativa: true, assinavel: false, motivo: "Certificado A1 nao configurado no servidor.", avisoCertificado: null };
+  const INVALIDA: EstadoAssinaturaServidor = { ativa: true, assinavel: false, motivo: "Nao foi possivel assinar: certificado A1 vencido.", avisoCertificado: null };
+  const PRONTA: EstadoAssinaturaServidor = { ativa: true, assinavel: true, motivo: null, avisoCertificado: null };
+  const PRONTA_VENCENDO: EstadoAssinaturaServidor = { ativa: true, assinavel: true, motivo: null, avisoCertificado: "Certificado A1 vence em 12 dia(s)." };
+
+  const RASCUNHO = { status: "RASCUNHO", numeroProposta: null, pdfObjectName: null, pdfAssinado: false };
+  const EMITIDA_SEM_PDF = { status: "ENVIADA", numeroProposta: 1, pdfObjectName: null, pdfAssinado: false };
+  const EMITIDA_NAO_ASSINADA = { status: "ENVIADA", numeroProposta: 1, pdfObjectName: "propostas/1.pdf", pdfAssinado: false };
+  const EMITIDA_ASSINADA = { status: "ENVIADA", numeroProposta: 1, pdfObjectName: "propostas/1.pdf", pdfAssinado: true };
+
+  it("textos fixos exatos", () => {
+    expect(MOTIVO_PDF_AINDA_NAO_GERADO).toBe("O PDF assinado ainda nao foi gerado; ao baixar, o sistema tenta gerar e assinar de novo.");
+    expect(MOTIVO_EMITIDA_ANTES_DA_ASSINATURA).toBe("Proposta emitida antes da assinatura digital; o arquivo guardado nao e reescrito.");
+  });
+
+  const casos: Array<[string, Parameters<typeof calcularAssinaturaDetalhe>[0], EstadoAssinaturaServidor | null, boolean, string | null, string | null]> = [
+    ["arquivo assinado: sem motivo, mesmo com servidor desligado", EMITIDA_ASSINADA, DESLIGADA, true, null, null],
+    ["arquivo assinado e certificado vencendo: so o aviso", EMITIDA_ASSINADA, PRONTA_VENCENDO, true, null, "Certificado A1 vence em 12 dia(s)."],
+    ["sem estado (indisponivel): nunca gera motivo", EMITIDA_NAO_ASSINADA, null, false, null, null],
+    ["rascunho com assinatura desligada: sem aviso antecipado", RASCUNHO, DESLIGADA, false, null, null],
+    ["rascunho com assinatura pronta: sem motivo", RASCUNHO, PRONTA, false, null, null],
+    ["rascunho ativo sem certificado: aviso antecipado", RASCUNHO, SEM_CERT, false, SEM_CERT.motivo, null],
+    ["rascunho ativo com certificado invalido: aviso antecipado", RASCUNHO, INVALIDA, false, INVALIDA.motivo, null],
+    ["emitida sem PDF guardado e ativa e assinavel (D-08): tenta de novo ao baixar", EMITIDA_SEM_PDF, PRONTA, false, MOTIVO_PDF_AINDA_NAO_GERADO, null],
+    ["emitida sem PDF guardado e certificado vencendo: frase D-08 mais aviso", EMITIDA_SEM_PDF, PRONTA_VENCENDO, false, MOTIVO_PDF_AINDA_NAO_GERADO, "Certificado A1 vence em 12 dia(s)."],
+    ["emitida sem PDF guardado e certificado invalido: motivo do servidor", EMITIDA_SEM_PDF, INVALIDA, false, INVALIDA.motivo, null],
+    ["emitida sem PDF guardado e ativa sem certificado: motivo do servidor", EMITIDA_SEM_PDF, SEM_CERT, false, SEM_CERT.motivo, null],
+    ["emitida sem PDF guardado e desligada: sem motivo", EMITIDA_SEM_PDF, DESLIGADA, false, null, null],
+    ["arquivo nao assinado e servidor desligado (D-02)", EMITIDA_NAO_ASSINADA, DESLIGADA, false, "Assinatura digital desligada no servidor.", null],
+    ["arquivo nao assinado e ativa sem certificado (D-02)", EMITIDA_NAO_ASSINADA, SEM_CERT, false, "Certificado A1 nao configurado no servidor.", null],
+    ["arquivo nao assinado e certificado invalido", EMITIDA_NAO_ASSINADA, INVALIDA, false, "Nao foi possivel assinar: certificado A1 vencido.", null],
+    ["arquivo nao assinado com servidor pronto: emitida antes da assinatura (D-07)", EMITIDA_NAO_ASSINADA, PRONTA, false, MOTIVO_EMITIDA_ANTES_DA_ASSINATURA, null],
+    ["arquivo nao assinado, pronto e vencendo: D-07 mais aviso (D-09)", EMITIDA_NAO_ASSINADA, PRONTA_VENCENDO, false, MOTIVO_EMITIDA_ANTES_DA_ASSINATURA, "Certificado A1 vence em 12 dia(s)."],
+    ["proposta legada (so idorcamentoAthos) com arquivo nao assinado conta como emitida", { status: "ENVIADA", numeroProposta: null, idorcamentoAthos: 777, pdfObjectName: "p.pdf", pdfAssinado: false }, PRONTA, false, MOTIVO_EMITIDA_ANTES_DA_ASSINATURA, null],
+    ["status LANCANDO nao conta como emitida", { status: "LANCANDO", numeroProposta: null, pdfObjectName: null, pdfAssinado: false }, PRONTA, false, null, null],
+  ];
+
+  it.each(casos)("%s", (_nome, proposta, estado, assinado, motivo, aviso) => {
+    expect(calcularAssinaturaDetalhe(proposta, estado)).toEqual({ assinado, motivo, avisoCertificado: aviso });
+  });
+
+  it("avisoCertificado so aparece com a assinatura ativa", () => {
+    const estranho: EstadoAssinaturaServidor = { ativa: false, assinavel: false, motivo: "x", avisoCertificado: "Certificado A1 vence em 3 dia(s)." };
+    expect(calcularAssinaturaDetalhe(EMITIDA_NAO_ASSINADA, estranho).avisoCertificado).toBeNull();
+  });
+});
+
+describe("PropostasService.obter e listar - assinatura digital (Fase 57, D-10, D-14)", () => {
+  const PRONTA: EstadoAssinaturaServidor = { ativa: true, assinavel: true, motivo: null, avisoCertificado: null };
+
+  /** Semeia direto no fake uma proposta emitida pelo gerar local (numero proprio, PDF guardado). */
+  async function semearEmitida(ctx: Ctx, o: { pdfAssinado?: boolean; pdfObjectName?: string | null } = {}) {
+    const criada: any = await ctx.prisma.proposta.create({
+      data: {
+        status: "ENVIADA",
+        numeroProposta: 1,
+        idclienteAthos: null,
+        clienteOverride: { razaoSocial: "ORGAO DIGITADO" },
+        totalValor: "7.00",
+        enviadaEm: new Date("2026-11-28T10:00:00Z"),
+        pdfObjectName: o.pdfObjectName === undefined ? "propostas/P-0001.pdf" : o.pdfObjectName,
+        pdfSnapshot: { versao: 1, banco: {}, empresa: {}, template: { origem: "EMPACOTADO", source: "<html></html>" } },
+        pdfAssinado: o.pdfAssinado ?? false,
+      },
+    });
+    return criada.id as string;
+  }
+
+  it("proposta assinada: pdfAssinado e assinatura.assinado true, sem motivo", async () => {
+    const ctx = criarContexto();
+    (ctx.propostasPdf as any).estadoAssinatura = jest.fn().mockReturnValue(PRONTA);
+    const id = await semearEmitida(ctx, { pdfAssinado: true });
+
+    const det = await ctx.service.obter(id);
+
+    expect(det.pdfAssinado).toBe(true);
+    expect(det.assinatura).toEqual({ assinado: true, motivo: null, avisoCertificado: null });
+  });
+
+  it("arquivo sem assinatura com servidor pronto: motivo 'emitida antes da assinatura' (D-07)", async () => {
+    const ctx = criarContexto();
+    (ctx.propostasPdf as any).estadoAssinatura = jest.fn().mockReturnValue(PRONTA);
+    const id = await semearEmitida(ctx, { pdfAssinado: false });
+
+    const det = await ctx.service.obter(id);
+
+    expect(det.pdfAssinado).toBe(false);
+    expect(det.assinatura).toEqual({
+      assinado: false,
+      motivo: "Proposta emitida antes da assinatura digital; o arquivo guardado nao e reescrito.",
+      avisoCertificado: null,
+    });
+  });
+
+  it("o motivo acompanha o servidor a cada leitura (nada e guardado): liga a flag e o motivo muda", async () => {
+    const ctx = criarContexto();
+    const estado = jest.fn().mockReturnValue({ ativa: false, assinavel: false, motivo: "Assinatura digital desligada no servidor.", avisoCertificado: null });
+    (ctx.propostasPdf as any).estadoAssinatura = estado;
+    const id = await semearEmitida(ctx, { pdfAssinado: false });
+
+    expect((await ctx.service.obter(id)).assinatura.motivo).toBe("Assinatura digital desligada no servidor.");
+    estado.mockReturnValue(PRONTA);
+    expect((await ctx.service.obter(id)).assinatura.motivo).toBe(MOTIVO_EMITIDA_ANTES_DA_ASSINATURA);
+  });
+
+  it("certificado perto do vencimento: avisoCertificado traz a frase do servidor (D-09)", async () => {
+    const ctx = criarContexto();
+    (ctx.propostasPdf as any).estadoAssinatura = jest.fn().mockReturnValue({ ...PRONTA, avisoCertificado: "Certificado A1 vence em 12 dia(s)." });
+    const id = await semearEmitida(ctx, { pdfAssinado: true });
+
+    const det = await ctx.service.obter(id);
+
+    expect(det.assinatura.avisoCertificado).toBe("Certificado A1 vence em 12 dia(s).");
+  });
+
+  it("estadoAssinatura ausente no mock: o detalhe resolve com motivo e aviso nulos", async () => {
+    const ctx = criarContexto();
+    expect((ctx.propostasPdf as any).estadoAssinatura).toBeUndefined();
+    const id = await semearEmitida(ctx, { pdfAssinado: false });
+
+    const det = await ctx.service.obter(id);
+
+    expect(det.assinatura).toEqual({ assinado: false, motivo: null, avisoCertificado: null });
+  });
+
+  it("estadoAssinatura lanca: o detalhe resolve com motivo e aviso nulos", async () => {
+    const ctx = criarContexto();
+    (ctx.propostasPdf as any).estadoAssinatura = jest.fn().mockImplementation(() => {
+      throw new Error("falha de configuracao -----BEGIN " + "PRIVATE KEY-----");
+    });
+    const id = await semearEmitida(ctx, { pdfAssinado: false });
+
+    const det = await ctx.service.obter(id);
+
+    expect(det.assinatura).toEqual({ assinado: false, motivo: null, avisoCertificado: null });
+    expect(JSON.stringify(det)).not.toContain("PRIVATE KEY");
+  });
+
+  it("o detalhe serializado nao contem marcador PEM nem pdfSnapshot", async () => {
+    const ctx = criarContexto();
+    (ctx.propostasPdf as any).estadoAssinatura = jest.fn().mockReturnValue({
+      ativa: true,
+      assinavel: false,
+      motivo: "Nao foi possivel assinar: certificado A1 vencido.",
+      avisoCertificado: null,
+    });
+    const id = await semearEmitida(ctx, { pdfAssinado: false });
+
+    const texto = JSON.stringify(await ctx.service.obter(id));
+
+    expect(texto).not.toMatch(/-----BEGIN/);
+    expect(texto).not.toContain("pdfSnapshot");
+  });
+
+  it("rascunho novo nao consulta o estado da assinatura e traz assinatura sem motivo", async () => {
+    const ctx = criarContexto();
+    const estado = jest.fn().mockReturnValue(PRONTA);
+    (ctx.propostasPdf as any).estadoAssinatura = estado;
+
+    const rascunho = await ctx.service.criarRascunho({});
+
+    expect(rascunho.pdfAssinado).toBe(false);
+    expect(rascunho.assinatura).toEqual({ assinado: false, motivo: null, avisoCertificado: null });
+    expect(estado).not.toHaveBeenCalled();
+  });
+
+  it("listar traz pdfAssinado de cada linha e nao consulta o estado da assinatura", async () => {
+    const ctx = criarContexto();
+    const estado = jest.fn().mockReturnValue(PRONTA);
+    (ctx.propostasPdf as any).estadoAssinatura = estado;
+    const assinada = await semearEmitida(ctx, { pdfAssinado: true });
+    const antiga = await semearEmitida(ctx, { pdfAssinado: false });
+
+    const lista = await ctx.service.listar({} as any);
+
+    const porId = new Map(lista.itens.map((i) => [i.id, i]));
+    expect(porId.get(assinada)?.pdfAssinado).toBe(true);
+    expect(porId.get(antiga)?.pdfAssinado).toBe(false);
+    expect(estado).not.toHaveBeenCalled();
   });
 });

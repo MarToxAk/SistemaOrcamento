@@ -2,36 +2,36 @@
 gsd_state_version: "1.0"
 milestone: v2.5
 milestone_name: API de Produtos Compostos (Kits) no Athos
-current_phase: 56
-current_phase_name: "Proposta dinamica sem Athos: itens avulsos, colar lista, margem em todos e acesso sem senha"
-status: executing
+current_phase: 57
+current_phase_name: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1
+status: verifying
 stopped_at: context exhaustion at 75% (2026-11-28)
-last_updated: "2026-11-28T21:17:06.818Z"
+last_updated: "2026-11-29T00:25:36.798Z"
 last_activity: 2026-11-28
-last_activity_desc: Phase 56 execution started
-state_head: fb30306c4c58c6dc4f4dea15e8cc95d4c7a5af6c
+last_activity_desc: Phase 57 execution started
+state_head: 8fc55a2c36e5fe8c4f3937f86d1e43464e5720d3
 progress:
   total_phases: 20
   completed_phases: 4
-  total_plans: 108
-  completed_plans: 104
+  total_plans: 115
+  completed_plans: 111
   percent: 20
 ---
 
 # STATE.md - Sistema de Orcamento BomCusto
 
 Last updated: 2026-09-04 — Fase 40 verificada retroativamente (código já implementado em commit 5d5270d); milestone v2.5 completo
-Current phase: 56
+Current phase: 57
 Milestone: v2.5 — API de Produtos Compostos (Kits) no Athos
 
 ---
 
 ## Current Position
 
-Phase: 56 (Proposta dinamica sem Athos: itens avulsos, colar lista, margem em todos e acesso sem senha) — EXECUTING
-Plan: 13 of 14
-Status: Ready to execute
-Last activity: 2026-11-28 — Phase 56 execution started
+Phase: 57 (Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1) — EXECUTING
+Plan: 7 of 7
+Status: Phase complete — ready for verification
+Last activity: 2026-11-28 — Phase 57 execution started
 
 Progress: [██░░░░░░░░] 20% (2/2 phases complete)
 
