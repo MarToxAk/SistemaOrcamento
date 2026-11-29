@@ -510,14 +510,14 @@ padrao (ex.: /orcamento, /orcamento/novo, /orcamento/[id], /status, /cupons, Con
 Usar a skill ui-ux-pro-max no planejamento: /gsd-discuss-phase 58 -> /gsd-ui-phase 58 (UI-SPEC) -> /gsd-plan-phase 58.
 **Requirements**: TBD
 **Depends on:** Phase 57
-**Plans:** 20 plans
+**Plans:** 4/20 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 58-01-PLAN.md — Ferramentas de verificacao: checar-recursos-bootstrap, checar-shell-rotas, checar-sem-mudanca-comportamento e 11 baselines de comportamento do commit base, mais build e 7 checagens existentes verdes (Wave 1)
-- [ ] 58-02-PLAN.md — Harness visual Playwright: overflow a 400 e 1280 px, window.bootstrap, contraste do botao publico e screenshots, com /api interceptado por fixtures (Wave 1)
-- [ ] 58-03-PLAN.md — Colunas Proposta.chatwootConversationId e enviadaChatwootEm: migration aditiva idempotente, schema, fake e validacao BLOCKING em Postgres 16 descartavel (Wave 1)
-- [ ] 58-04-PLAN.md — Importar CSV de itens: leitor puro com casos executaveis (;/, BOM, decimais BR, custo ignorado com aviso, linha original), modelo CSV, instrucao para IA e ligacao no modal Colar lista (Wave 1)
+- [x] 58-01-PLAN.md — Ferramentas de verificacao: checar-recursos-bootstrap, checar-shell-rotas, checar-sem-mudanca-comportamento e 11 baselines de comportamento do commit base, mais build e 7 checagens existentes verdes (Wave 1)
+- [x] 58-02-PLAN.md — Harness visual Playwright: overflow a 400 e 1280 px, window.bootstrap, contraste do botao publico e screenshots, com /api interceptado por fixtures (Wave 1)
+- [x] 58-03-PLAN.md — Colunas Proposta.chatwootConversationId e enviadaChatwootEm: migration aditiva idempotente, schema, fake e validacao BLOCKING em Postgres 16 descartavel (Wave 1)
+- [x] 58-04-PLAN.md — Importar CSV de itens: leitor puro com casos executaveis (;/, BOM, decimais BR, custo ignorado com aviso, linha original), modelo CSV, instrucao para IA e ligacao no modal Colar lista (Wave 1)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 58-05-PLAN.md — Tracer: AdminShell e RecursosBootstrap movidos para src/components com re-exports, /cupons nos novos caminhos e PasswordGate no carregador com SRI (Wave 2)
