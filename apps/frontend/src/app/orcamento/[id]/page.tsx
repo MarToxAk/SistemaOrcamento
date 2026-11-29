@@ -1,9 +1,11 @@
 "use client";
 
-import Script from "next/script";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { useEmpresa } from "@/lib/empresa";
+import AdminShell from "@/components/admin-shell/admin-shell";
+import EmpresaResumo from "@/components/admin-shell/empresa-resumo";
+import { ChatwootGateEstado } from "@/components/chatwoot-gate/chatwoot-gate-estado";
+import RecursosBootstrap from "@/components/recursos-bootstrap";
 import TomadorAthosSearch, { type TomadorAthosCliente } from "./tomador-athos-search";
 
 type QuoteItem = {
@@ -187,7 +189,6 @@ function normalizeChatwootPayload(raw: Record<string, any>) {
 }
 
 export default function OrcamentoDetailPage() {
-  const { EMPRESA_NOME, EMPRESA_CNPJ, EMPRESA_ENDERECO, EMPRESA_EMAIL, EMPRESA_TELEFONES, EMPRESA_LOGO_URL } = useEmpresa();
   const params = useParams<{ id: string }>();
   const quoteId = typeof params?.id === "string" ? params.id : "";
 
@@ -688,71 +689,24 @@ export default function OrcamentoDetailPage() {
 
   return (
     <>
-      <Script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" strategy="beforeInteractive" />
-      <Script src="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.js" strategy="beforeInteractive" />
-      <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" />
-      <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" />
+      <RecursosBootstrap />
 
-      {validationState === "checking" && (
-        <div className="container my-5">
-          <div className="row justify-content-center">
-            <div className="col-md-6 text-center">
-              <div className="spinner-border text-primary mb-3" role="status">
-                <span className="visually-hidden">Carregando...</span>
-              </div>
-              <h5 className="text-muted">Autenticando com Chatwoot...</h5>
-              <p className="text-secondary small">Por favor, aguarde...</p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {validationState === "invalid" && (
-        <div className="container my-5">
-          <div className="row justify-content-center">
-            <div className="col-md-6">
-              <div className="alert alert-danger d-flex gap-2 align-items-start" role="alert">
-                <i className="bi bi-exclamation-triangle-fill mt-1" style={{fontSize: "1.25rem"}}></i>
-                <div>
-                  <h5 className="alert-heading mb-2">Acesso Restrito</h5>
-                  <p className="mb-0">Esta página só pode ser acessada através do <strong>Chatwoot Dashboard</strong>.</p>
-                  <hr className="my-2" />
-                  <p className="mb-0 small text-muted">{validationMessage || "Abra esta página pelo Chatwoot."}</p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <ChatwootGateEstado
+        validationState={validationState}
+        validationMessage={validationMessage}
+        mensagemPadrao="Abra esta página pelo Chatwoot."
+        mostrarLinkStatus={false}
+      />
 
       {validationState === "valid" && (
-        <div className="container my-5">
-          <div className="orcamento-header p-3 rounded-top" style={{background: "linear-gradient(135deg,#c5f2e8 0%,#cbe1f9 25%,#e7d8f9 50%,#f9e7f5 75%,#f0cacb 100%)", color: "#222"}}>
-            <div className="header-left d-flex align-items-start gap-3 flex-grow-1">
-              {EMPRESA_LOGO_URL && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={EMPRESA_LOGO_URL} alt={EMPRESA_NOME} className="me-3 logo-img" style={{maxWidth:140, maxHeight:100, background: "#fff", borderRadius:8, padding:6}} />
-              )}
-              <div className="header-info">
-                <h3 className="mb-0">{EMPRESA_NOME}</h3>
-                {EMPRESA_CNPJ && <div className="small">CNPJ: {EMPRESA_CNPJ}</div>}
-                {EMPRESA_ENDERECO && <div className="small">{EMPRESA_ENDERECO}</div>}
-                <div className="small">
-                  {EMPRESA_TELEFONES && <>Telefones: {EMPRESA_TELEFONES}<br /></>}
-                  {EMPRESA_EMAIL && <>E-mail: {EMPRESA_EMAIL}</>}
-                </div>
-              </div>
-            </div>
-            <div className="header-right d-flex flex-column align-items-end justify-content-start ms-3" style={{minWidth:160}}>
-              <h5 className="mb-1">Orçamento Nº {quoteNumber ?? "-"}</h5>
-              <div>{body?.dataorcamento ? new Date(body.dataorcamento).toLocaleDateString("pt-BR") : "-"}</div>
-            </div>
-          </div>
+        <AdminShell activeHref="/orcamento" title={`Orçamento Nº ${quoteNumber ?? "-"}`}>
+          <EmpresaResumo />
+
           {/* Integration status badges */}
           {(quote?.latestPdfUrl || quote?.nfseNumero || quote?.paymentConfirmedAt || quote?.saleExternalId || quote?.orderNumber || quote?.approved) && (
-            <div className="d-flex flex-wrap gap-2 px-3 py-2" style={{background: "rgba(255,255,255,0.7)"}}>
+            <div className="d-flex flex-wrap gap-2 mb-3">
               {quote?.latestPdfUrl && (
-                <span className="badge bg-secondary">
+                <span className="pa-pill pa-pill-secondary">
                   <i className="bi bi-file-pdf me-1" />PDF Gerado
                 </span>
               )}
@@ -761,31 +715,31 @@ export default function OrcamentoDetailPage() {
                   href={quote.nfseLink ?? "#"}
                   target="_blank"
                   rel="noreferrer"
-                  className="badge bg-success text-decoration-none"
+                  className="pa-pill pa-pill-success text-decoration-none"
                 >
                   <i className="bi bi-file-check me-1" />NFS-e #{quote.nfseNumero}
                 </a>
               )}
               {(quote?.orderNumber || quote?.saleExternalId) && (
-                <span className="badge bg-success">
+                <span className="pa-pill pa-pill-success">
                   <i className="bi bi-cash-coin me-1" />
                   Pago no Caixa - Pedido #{quote.orderNumber ?? String(quote.saleExternalId)}
                 </span>
               )}
               {!quote?.orderNumber && !quote?.saleExternalId && quote?.paymentConfirmedAt && (
-                <span className="badge bg-primary">
+                <span className="pa-pill pa-pill-success">
                   <i className="bi bi-check-circle me-1" />PIX Confirmado
                 </span>
               )}
               {quote?.approved && (
-                <span className="badge bg-info text-dark">
+                <span className="pa-pill pa-pill-info">
                   <i className="bi bi-person-check me-1" />Aprovado pelo Cliente
                 </span>
               )}
             </div>
           )}
 
-          <div className="orcamento-section bg-white rounded-bottom shadow-sm p-4">
+          <div className="pa-card pa-card-body">
             {loading ? <div className="text-muted">Carregando orçamento...</div> : null}
             {error ? <div className="alert alert-danger">{error}</div> : null}
 
@@ -1250,24 +1204,24 @@ export default function OrcamentoDetailPage() {
               </>
             )}
           </div>
-        </div>
+        </AdminShell>
       )}
 
       {pdfModalOpen && pdfViewerUrl ? (
-        <div className="pdf-modal-backdrop" role="dialog" aria-modal="true" aria-label="Visualizador de PDF">
-          <div className="pdf-modal-card">
-            <div className="pdf-modal-header">
+        <div className="pa-modal-backdrop" role="dialog" aria-modal="true" aria-label="Visualizador de PDF">
+          <div className="pa-modal">
+            <div className="pa-modal-header">
               <h5 className="mb-0">Visualização de PDF</h5>
               <button type="button" className="btn-close" aria-label="Fechar" onClick={() => setPdfModalOpen(false)} />
             </div>
-            <div className="pdf-modal-actions">
+            <div className="pa-modal-actions px-3 py-2 border-bottom">
               <a className="btn btn-sm btn-outline-dark" href={pdfViewerUrl} target="_blank" rel="noreferrer">Nova Aba</a>
               <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setPdfModalOpen(false)}>Fechar</button>
             </div>
-            <div className="pdf-modal-body">
+            <div className="pa-modal-body pa-modal-body-iframe">
               <iframe
                 id="iframe_show_document_modal"
-                style={{ border: "none", width: "100%", height: "100%", position: "relative", zIndex: 4 }}
+                title="Visualização de PDF"
                 allowFullScreen
                 src={pdfViewerUrl}
               />
