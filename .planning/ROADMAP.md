@@ -50,7 +50,7 @@ Detalhes completos de cada milestone arquivados em `.planning/milestones/v{X.Y}-
 - [ ] **Phase 55: Proposta comercial atacado e revenda para orgaos publicos**
 - [ ] **Phase 56: Proposta dinamica sem Athos: itens avulsos, colar lista, margem em todos e acesso sem senha**
 - [ ] **Phase 57: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1**
-- [ ] **Phase 58: Padronizacao visual de todas as paginas do frontend**
+- [x] **Phase 58: Padronizacao visual de todas as paginas do frontend** (concluida 2026-11-29, UAT aprovado pelo usuario)
 
 ### Phase Details
 
@@ -510,7 +510,7 @@ padrao (ex.: /orcamento, /orcamento/novo, /orcamento/[id], /status, /cupons, Con
 Usar a skill ui-ux-pro-max no planejamento: /gsd-discuss-phase 58 -> /gsd-ui-phase 58 (UI-SPEC) -> /gsd-plan-phase 58.
 **Requirements**: TBD
 **Depends on:** Phase 57
-**Plans:** 20/20 plans executed
+**Plans:** 20/20 plans complete
 
 Plans:
 **Wave 1**
