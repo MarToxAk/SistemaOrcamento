@@ -326,7 +326,7 @@ export function textoWinAnsi(fonte: PDFFont, entrada: string): string {
       saida += ch;
       continue;
     }
-    const base = ch.normalize("NFD").replace(/[̀-ͯ]/g, "");
+    const base = ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
     saida += base !== ch && base.length > 0 && codifica(base) ? base : "?";
   }
   return saida;
