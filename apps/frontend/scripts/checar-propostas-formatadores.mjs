@@ -617,3 +617,66 @@ caso("podeConfirmarLote so com ao menos 1 item e sem chamada pendente", () => {
   assert.equal(f.podeConfirmarLote({ itens: [{ nome: "A", quantidade: 1 }], pendente: true }), false);
   assert.equal(f.podeConfirmarLote({ itens: undefined, pendente: false }), false);
 });
+
+// estadoVisualAssinatura (Fase 57, D-10, T-57-20, T-57-22)
+caso("estadoVisualAssinatura documento assinado nao mostra informacao mesmo com motivo residual", () => {
+  const r = f.estadoVisualAssinatura({
+    pdfAssinado: true,
+    assinatura: { assinado: true, motivo: "Assinatura desligada.", avisoCertificado: null },
+  });
+  assert.deepEqual(r, { assinada: true, aviso: null, informacao: null });
+});
+caso("estadoVisualAssinatura nao assinado mostra o motivo aparado", () => {
+  const r = f.estadoVisualAssinatura({
+    pdfAssinado: false,
+    assinatura: { assinado: false, motivo: "  Emitida antes da assinatura.  ", avisoCertificado: null },
+  });
+  assert.deepEqual(r, { assinada: false, aviso: null, informacao: "Emitida antes da assinatura." });
+});
+caso("estadoVisualAssinatura motivo e aviso so de espacos viram null", () => {
+  const r = f.estadoVisualAssinatura({
+    pdfAssinado: false,
+    assinatura: { assinado: false, motivo: "   ", avisoCertificado: " \n " },
+  });
+  assert.deepEqual(r, { assinada: false, aviso: null, informacao: null });
+});
+caso("estadoVisualAssinatura aviso aparece com PDF assinado", () => {
+  const r = f.estadoVisualAssinatura({
+    pdfAssinado: true,
+    assinatura: { assinado: true, motivo: null, avisoCertificado: "Certificado A1 vence em 12 dia(s)." },
+  });
+  assert.equal(r.assinada, true);
+  assert.equal(r.aviso, "Certificado A1 vence em 12 dia(s).");
+});
+caso("estadoVisualAssinatura aviso aparece com PDF nao assinado junto do motivo", () => {
+  const r = f.estadoVisualAssinatura({
+    pdfAssinado: false,
+    assinatura: { assinado: false, motivo: "Assinatura pendente.", avisoCertificado: "Certificado A1 vence em 3 dia(s)." },
+  });
+  assert.deepEqual(r, {
+    assinada: false,
+    aviso: "Certificado A1 vence em 3 dia(s).",
+    informacao: "Assinatura pendente.",
+  });
+});
+caso("estadoVisualAssinatura pdfAssinado ausente cai em assinatura.assinado", () => {
+  assert.equal(f.estadoVisualAssinatura({ assinatura: { assinado: true } }).assinada, true);
+  assert.equal(f.estadoVisualAssinatura({ assinatura: { assinado: false } }).assinada, false);
+  assert.equal(f.estadoVisualAssinatura({ assinatura: { assinado: "true" } }).assinada, false);
+});
+caso("estadoVisualAssinatura pdfAssinado explicito vence assinatura.assinado", () => {
+  assert.equal(f.estadoVisualAssinatura({ pdfAssinado: false, assinatura: { assinado: true } }).assinada, false);
+  assert.equal(f.estadoVisualAssinatura({ pdfAssinado: "true" }).assinada, false);
+});
+caso("estadoVisualAssinatura entradas invalidas devolvem tudo vazio sem lancar", () => {
+  const vazio = { assinada: false, aviso: null, informacao: null };
+  assert.deepEqual(f.estadoVisualAssinatura(null), vazio);
+  assert.deepEqual(f.estadoVisualAssinatura(undefined), vazio);
+  assert.deepEqual(f.estadoVisualAssinatura("assinado"), vazio);
+  assert.deepEqual(f.estadoVisualAssinatura({}), vazio);
+  assert.deepEqual(
+    f.estadoVisualAssinatura({ pdfAssinado: 1, assinatura: { assinado: 1, motivo: 2, avisoCertificado: 3 } }),
+    vazio,
+  );
+  assert.deepEqual(f.estadoVisualAssinatura({ assinatura: "x" }), vazio);
+});
