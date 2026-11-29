@@ -481,7 +481,7 @@ Plans:
 **Pontos a decidir na discussao:** confirmar se o A1 do servidor e o e-CNPJ da Bom Custo; assinatura visivel ou so no arquivo; carimbo de tempo (TSA) ou nao; o que acontece com propostas ja emitidas (PDF guardado sem assinatura) e com a previa (nunca assinada); falha na assinatura nao pode relancar no Athos.
 **Requirements**: P57-S1, P57-S2, P57-S3, P57-S4, P57-S5, P57-S6, P57-S7
 **Depends on:** Phase 56
-**Plans:** 4/7 plans executed
+**Plans:** 5/7 plans executed
 
 Plans:
 **Wave 1**
@@ -493,7 +493,7 @@ Plans:
 - [x] 57-05-PLAN.md — Contrato de deploy: PROPOSTA_ASSINATURA_ATIVA (desligada), _PERFIL e _CADEIA_PEM nos dois compose e nos dois exemplos, com teste de contrato (Wave 2)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 57-04-PLAN.md — Ligar ao ciclo da proposta: pdfAssinado gravado em gerar/obterPdf/recuperacao, aviso de falha no gerar, nova tentativa no download e estado de assinatura (motivo calculado na leitura) no detalhe e na listagem (Wave 3)
+- [x] 57-04-PLAN.md — Ligar ao ciclo da proposta: pdfAssinado gravado em gerar/obterPdf/recuperacao, aviso de falha no gerar, nova tentativa no download e estado de assinatura (motivo calculado na leitura) no detalhe e na listagem (Wave 3)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 57-06-PLAN.md — Frontend: selo "Assinado digitalmente" na lista e no detalhe, motivo discreto e alerta de vencimento do certificado, com funcao pura checada por script (Wave 4)
