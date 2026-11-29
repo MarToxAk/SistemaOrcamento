@@ -110,6 +110,19 @@ Out of scope: new features, new fields, backend changes, refactoring business lo
   (ChatGPT, Gemini, Claude...) how to extract item name, quantity and unit from a document/list and output exactly
   this CSV format. Static assets; no AI call from the system.
 
+### Post-research resolutions (orchestrator, recommended defaults under the user's standing approval, 2026-11-29)
+- **D-20 (O-1):** No new "Novo Orçamento" button on `/` — keep content as is.
+- **D-21 (O-2):** Extract only the `/orcamento` handshake variant (orcamento/page.tsx L189-269) verbatim into the shared gate; `/orcamento/novo` and `/orcamento/[id]` keep their own effects untouched in this phase.
+- **D-22 (O-3):** The propostas gate accepts Chatwoot messages only when `event.source === window.parent` (same rule already used by sugestao-cliente-chatwoot). `/orcamento` keeps its current behavior (`exigirOrigemPai=false`).
+- **D-23 (O-4):** `/pesquisa/[token]` loads only bootstrap-icons CSS (with SRI), not Bootstrap CSS.
+- **D-24 (O-5):** Send through Chatwoot allowed only when the proposal has a PDF and status is not RASCUNHO nor CANCELADA.
+- **D-25 (O-6):** The send route stays behind the frontend proxy with the internal key (no admin password — the page is used inside Chatwoot), BUT the backend must: (a) verify via the Chatwoot API that the conversation id exists before sending, (b) throttle per proposal (e.g. max 3 sends per minute) and globally, (c) check the `{enabled:false}` return of `sendAttachment` and answer 503 with a clear message when Chatwoot is not configured, (d) never log the PDF content. Recorded for UAT review.
+- **D-26 (O-7):** Persist `chatwootConversationId` (Int, nullable) and `enviadaChatwootEm` (DateTime, nullable) on Proposta via an additive migration (`ADD COLUMN IF NOT EXISTS`); the page shows "Enviada pelo Chatwoot em dd/mm/aaaa hh:mm".
+- **D-27 (O-8):** The example CSV and AI instruction use only `item;quantidade;unidade`. A `custo` column, if present, is ignored and the preview shows a notice "A coluna custo foi ignorada; preencha o custo na tabela." 
+- **D-28 (O-9):** Preview must report the original CSV line number for invalid rows (map emitted line -> CSV line in the browser).
+- **D-29 (O-10/O-11):** Gate markup uses the same Bootstrap classes as the orcamento gate; keep the "Autenticando com Chatwoot..." spinner state.
+- **D-30:** Apply the research corrections to the UI-SPEC scope (7 files with raw Bootstrap loaders, all must go through RecursosBootstrap with SRI; orcamento-header in 5 files; home `/` has no Bootstrap today — loading it is allowed but must be checked visually). memory/frontend-architecture.md's description of `/status` as a customer page is stale; `/status` is the admin kanban and follows D-02.
+
 ### Claude's Discretion
 - Exact file split, naming of shared components, order of pages inside waves, how to express empty/loading
   states as long as they use the standard pa-* look.
