@@ -510,7 +510,7 @@ padrao (ex.: /orcamento, /orcamento/novo, /orcamento/[id], /status, /cupons, Con
 Usar a skill ui-ux-pro-max no planejamento: /gsd-discuss-phase 58 -> /gsd-ui-phase 58 (UI-SPEC) -> /gsd-plan-phase 58.
 **Requirements**: TBD
 **Depends on:** Phase 57
-**Plans:** 4/20 plans executed
+**Plans:** 8/20 plans executed
 
 Plans:
 **Wave 1**
@@ -520,10 +520,10 @@ Plans:
 - [x] 58-04-PLAN.md — Importar CSV de itens: leitor puro com casos executaveis (;/, BOM, decimais BR, custo ignorado com aviso, linha original), modelo CSV, instrucao para IA e ligacao no modal Colar lista (Wave 1)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 58-05-PLAN.md — Tracer: AdminShell e RecursosBootstrap movidos para src/components com re-exports, /cupons nos novos caminhos e PasswordGate no carregador com SRI (Wave 2)
-- [ ] 58-06-PLAN.md — Gate Chatwoot compartilhado: logica pura, hook useChatwootGate e ChatwootGateEstado extraidos verbatim de /orcamento, com baseline atualizado (Wave 2)
-- [ ] 58-07-PLAN.md — Backend: POST /propostas/:id/enviar-chatwoot com guardas de PDF/status, verificacao da conversa, limitador, 503 sem Chatwoot, sem log do PDF e campos de auditoria no detalhe (Wave 2)
-- [ ] 58-10-PLAN.md — PublicShell e contraste D3 (puro e testado) para as paginas publicas (Wave 2)
+- [x] 58-05-PLAN.md — Tracer: AdminShell e RecursosBootstrap movidos para src/components com re-exports, /cupons nos novos caminhos e PasswordGate no carregador com SRI (Wave 2)
+- [x] 58-06-PLAN.md — Gate Chatwoot compartilhado: logica pura, hook useChatwootGate e ChatwootGateEstado extraidos verbatim de /orcamento, com baseline atualizado (Wave 2)
+- [x] 58-07-PLAN.md — Backend: POST /propostas/:id/enviar-chatwoot com guardas de PDF/status, verificacao da conversa, limitador, 503 sem Chatwoot, sem log do PDF e campos de auditoria no detalhe (Wave 2)
+- [x] 58-10-PLAN.md — PublicShell e contraste D3 (puro e testado) para as paginas publicas (Wave 2)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 58-08-PLAN.md — Sistema pa-* compartilhado: tokens WCAG, snaps de espacamento e tipografia, novas classes (pill-info, table-scroll, modal, kanban), regras de 400 px, foco, override de accent e EmpresaResumo (Wave 3)
