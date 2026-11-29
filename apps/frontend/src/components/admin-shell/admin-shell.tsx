@@ -140,12 +140,14 @@ export default function AdminShell({ activeHref, title, subtitle, actions, child
           --pa-surface: #ffffff;
           --pa-border: #e6e9f0;
           --pa-text: #1f2a37;
-          --pa-text-muted: #6b7a90;
+          --pa-text-muted: #5f6d82;
           --pa-success: #1eb564;
+          --pa-success-text: #0f7a43;
           --pa-warning: #f7a600;
           --pa-orange: #fd7e14;
           --pa-danger-soft: #ff6b6b;
           --pa-danger: #e5484d;
+          --pa-danger-text: #c2282d;
         }
         body { background: var(--pa-bg); color: var(--pa-text); font-size: 1rem; }
         .pa-shell { display: flex; min-height: 100vh; }
@@ -193,8 +195,8 @@ export default function AdminShell({ activeHref, title, subtitle, actions, child
           min-width: 0;
         }
         .pa-nav-label {
-          padding: 1rem 1rem 0.4rem;
-          font-size: 0.72rem;
+          padding: 1rem 1rem 0.5rem;
+          font-size: 0.75rem;
           text-transform: uppercase;
           letter-spacing: 0.05em;
           color: var(--pa-sidebar-text);
@@ -209,13 +211,13 @@ export default function AdminShell({ activeHref, title, subtitle, actions, child
         .pa-nav-item {
           display: flex;
           align-items: center;
-          gap: 0.7rem;
-          padding: 0.55rem 0.75rem;
+          gap: 0.5rem;
+          padding: 0.5rem 0.75rem;
           border-radius: 6px;
           color: var(--pa-sidebar-text);
           text-decoration: none;
           border-left: 3px solid transparent;
-          font-size: 0.9rem;
+          font-size: 0.875rem;
         }
         .pa-nav-item:hover {
           background: var(--pa-sidebar-bg-hover);
@@ -235,13 +237,13 @@ export default function AdminShell({ activeHref, title, subtitle, actions, child
         .pa-subnav-item {
           display: flex;
           align-items: center;
-          gap: 0.55rem;
-          padding: 0.4rem 0.75rem 0.4rem 2.2rem;
+          gap: 0.5rem;
+          padding: 0.5rem 0.75rem 0.5rem 2.2rem;
           border-radius: 6px;
           color: var(--pa-sidebar-text);
           text-decoration: none;
           border-left: 3px solid transparent;
-          font-size: 0.84rem;
+          font-size: 0.875rem;
         }
         .pa-subnav-item:hover {
           background: var(--pa-sidebar-bg-hover);
@@ -284,13 +286,14 @@ export default function AdminShell({ activeHref, title, subtitle, actions, child
           min-width: 0;
         }
         .pa-topbar-title {
-          font-size: 1.05rem;
-          font-weight: 700;
+          font-size: 1.25rem;
+          font-weight: 600;
+          line-height: 1.2;
           margin: 0;
           color: var(--pa-text);
         }
         .pa-topbar-subtitle {
-          font-size: 0.78rem;
+          font-size: 0.75rem;
           color: var(--pa-text-muted);
         }
         .pa-topbar-actions {
@@ -337,11 +340,11 @@ export default function AdminShell({ activeHref, title, subtitle, actions, child
           display: flex;
           align-items: center;
           justify-content: space-between;
-          padding: 0.9rem 1.1rem;
+          padding: 1rem 1rem;
           border-bottom: 1px solid var(--pa-border);
         }
-        .pa-card-header-count { color: var(--pa-text-muted); font-size: 0.85rem; margin-left: 0.4rem; }
-        .pa-card-body { padding: 1.1rem; }
+        .pa-card-header-count { color: var(--pa-text-muted); font-size: 0.875rem; margin-left: 0.5rem; }
+        .pa-card-body { padding: 1rem; }
         .pa-card-body-scroll { max-height: 320px; overflow-y: auto; }
         .pa-card-body-flush { padding: 0; }
 
@@ -369,20 +372,20 @@ export default function AdminShell({ activeHref, title, subtitle, actions, child
           background: var(--pa-bg);
           color: var(--pa-text);
         }
-        .pa-empty-erro { color: var(--pa-danger); }
+        .pa-empty-erro { color: var(--pa-danger-text); }
 
         .pa-id-badge {
           display: inline-block;
-          font-size: 0.72rem;
+          font-size: 0.75rem;
           font-weight: 600;
-          padding: 0.1rem 0.4rem;
+          padding: 0.1rem 0.5rem;
           border-radius: 4px;
           background: var(--pa-bg);
           color: var(--pa-text-muted);
-          margin-right: 0.4rem;
+          margin-right: 0.5rem;
         }
 
-        .pa-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+        .pa-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
         .pa-table thead th {
           position: sticky;
           top: 0;
@@ -390,16 +393,16 @@ export default function AdminShell({ activeHref, title, subtitle, actions, child
           color: var(--pa-text-muted);
           text-align: left;
           font-weight: 600;
-          font-size: 0.76rem;
+          font-size: 0.75rem;
           text-transform: uppercase;
           letter-spacing: 0.03em;
-          padding: 0.65rem 1rem;
+          padding: 0.5rem 1rem;
           border-bottom: 1px solid var(--pa-border);
           white-space: nowrap;
           z-index: 1;
         }
         .pa-table tbody td {
-          padding: 0.65rem 1rem;
+          padding: 0.5rem 1rem;
           border-bottom: 1px solid var(--pa-border);
           vertical-align: middle;
         }
@@ -424,26 +427,26 @@ export default function AdminShell({ activeHref, title, subtitle, actions, child
 
         .pa-pill {
           display: inline-block;
-          padding: 0.2rem 0.55rem;
+          padding: 0.2rem 0.5rem;
           border-radius: 999px;
-          font-size: 0.74rem;
+          font-size: 0.75rem;
           font-weight: 600;
         }
-        .pa-pill-success { background: rgba(30, 181, 100, 0.14); color: var(--pa-success); }
+        .pa-pill-success { background: rgba(30, 181, 100, 0.14); color: var(--pa-success-text); }
         .pa-pill-warning { background: rgba(247, 166, 0, 0.16); color: #8a5a00; }
         .pa-pill-secondary { background: var(--pa-bg); color: var(--pa-text-muted); }
-        .pa-pill-danger { background: rgba(229, 72, 77, 0.14); color: var(--pa-danger); }
+        .pa-pill-danger { background: rgba(229, 72, 77, 0.14); color: var(--pa-danger-text); }
 
         .pa-row-critico td:first-child { border-left: 4px solid var(--pa-danger); }
         .pa-row-critico { background: rgba(229, 72, 77, 0.05); }
 
         .pa-link-btn {
           display: inline-block;
-          padding: 0.25rem 0.65rem;
+          padding: 0.25rem 0.5rem;
           border-radius: 6px;
           border: 1px solid var(--pa-accent);
           color: var(--pa-accent);
-          font-size: 0.8rem;
+          font-size: 0.75rem;
           text-decoration: none;
         }
         .pa-link-btn:hover { background: var(--pa-accent); color: #fff; }
@@ -454,15 +457,15 @@ export default function AdminShell({ activeHref, title, subtitle, actions, child
           color: var(--pa-text-muted);
           border: none;
           border-right: 1px solid var(--pa-border);
-          padding: 0.35rem 0.7rem;
-          font-size: 0.8rem;
+          padding: 0.35rem 0.5rem;
+          font-size: 0.75rem;
         }
         .pa-seg-btn:last-child { border-right: none; }
         .pa-seg-btn:hover { background: var(--pa-bg); }
         .pa-seg-btn-active { background: var(--pa-accent); color: #fff; }
 
         .pa-stat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; margin-bottom: 1.5rem; }
-        .pa-stat { display: flex; align-items: flex-start; gap: 0.85rem; padding: 1.1rem; }
+        .pa-stat { display: flex; align-items: flex-start; gap: 1rem; padding: 1rem; }
         .pa-stat-icon {
           width: 44px;
           height: 44px;
@@ -473,25 +476,25 @@ export default function AdminShell({ activeHref, title, subtitle, actions, child
           display: flex;
           align-items: center;
           justify-content: center;
-          font-size: 1.15rem;
+          font-size: 1.25rem;
         }
         .pa-stat-body { min-width: 0; }
-        .pa-stat-label { color: var(--pa-text-muted); font-size: 0.82rem; margin-bottom: 0.15rem; }
-        .pa-stat-value { font-weight: 700; margin: 0; font-size: 1.3rem; }
+        .pa-stat-label { color: var(--pa-text-muted); font-size: 0.875rem; margin-bottom: 0.15rem; }
+        .pa-stat-value { font-weight: 600; margin: 0; font-size: 1.25rem; line-height: 1.2; }
         .pa-stat-value-accent { color: var(--pa-accent); }
-        .pa-stat-value-danger { color: var(--pa-danger); }
-        .pa-stat-value-success { color: var(--pa-success); }
+        .pa-stat-value-danger { color: var(--pa-danger-text); }
+        .pa-stat-value-success { color: var(--pa-success-text); }
         .pa-stat-value-text { color: var(--pa-text); }
 
         .pa-aging-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; }
-        .pa-aging-card { padding: 0.85rem 1rem; border-left: 4px solid transparent; }
+        .pa-aging-card { padding: 1rem 1rem; border-left: 4px solid transparent; }
         .pa-aging-1 { border-left-color: var(--pa-warning); }
         .pa-aging-2 { border-left-color: var(--pa-orange); }
         .pa-aging-3 { border-left-color: var(--pa-danger-soft); }
         .pa-aging-4 { border-left-color: var(--pa-danger); }
 
         .pa-vencer-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
-        .pa-vencer-card { padding: 0.85rem 1rem; }
+        .pa-vencer-card { padding: 1rem 1rem; }
 
         .pa-progress { height: 6px; border-radius: 4px; background: var(--pa-bg); overflow: hidden; }
         .pa-progress-bar { height: 100%; border-radius: 4px; }
@@ -507,7 +510,7 @@ export default function AdminShell({ activeHref, title, subtitle, actions, child
           bottom: 0;
           background: var(--pa-surface);
           border-top: 1px solid var(--pa-border);
-          padding: 12px 16px;
+          padding: 8px 16px;
           z-index: 20;
         }
         .pa-btn-accent {
@@ -515,8 +518,8 @@ export default function AdminShell({ activeHref, title, subtitle, actions, child
           color: #fff;
           border: none;
           border-radius: 6px;
-          padding: 0.4rem 0.9rem;
-          font-size: 0.85rem;
+          padding: 0.5rem 1rem;
+          font-size: 0.875rem;
           font-weight: 600;
         }
         .pa-btn-accent:hover { opacity: 0.9; color: #fff; }
