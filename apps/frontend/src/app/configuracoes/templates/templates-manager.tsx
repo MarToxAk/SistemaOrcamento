@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Script from "next/script";
+import AdminShell from "@/components/admin-shell/admin-shell";
+import RecursosBootstrap from "@/components/recursos-bootstrap";
 import { useEmpresa } from "@/lib/empresa";
 import { rotaPreviewTemplate } from "@/lib/propostas-rotas";
 
@@ -304,15 +305,6 @@ export default function TemplatesManager() {
     event.target.value = "";
   }
 
-  const bootstrapAssets = (
-    <>
-      <Script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" strategy="beforeInteractive" />
-      <Script src="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.js" strategy="beforeInteractive" />
-      <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" />
-      <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" />
-    </>
-  );
-
   const gateStyles = (
     <style>{`
       .pw-gate-bg {
@@ -370,7 +362,7 @@ export default function TemplatesManager() {
   if (authed === null) {
     return (
       <>
-        {bootstrapAssets}
+        <RecursosBootstrap />
         {gateStyles}
         <div
           className="pw-gate-bg d-flex align-items-center justify-content-center text-center text-muted"
@@ -389,7 +381,7 @@ export default function TemplatesManager() {
   if (passwordRequired && !authed) {
     return (
       <>
-        {bootstrapAssets}
+        <RecursosBootstrap />
         {gateStyles}
         <div
           className="pw-gate-bg d-flex align-items-center justify-content-center px-3"
@@ -449,46 +441,43 @@ export default function TemplatesManager() {
 
   return (
     <>
-      {bootstrapAssets}
-
-      <div className="container py-4" style={{ fontFamily: "Mulish, sans-serif" }}>
-        <div className="d-flex justify-content-between align-items-start mb-1">
-          <h1 className="h3 mb-0">
-            <i className="bi bi-file-earmark-pdf me-2" style={{ color: "var(--cor-primaria, #0e6d73)" }} />
-            Gerenciar Templates de PDF
-          </h1>
-          {passwordRequired && (
+      <RecursosBootstrap />
+      <AdminShell
+        activeHref="/configuracoes/templates"
+        title="Gerenciar Templates de PDF"
+        actions={
+          passwordRequired ? (
             <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => void handleLogout()}>
               <i className="bi bi-box-arrow-right me-1" />
               Sair
             </button>
-          )}
-        </div>
+          ) : null
+        }
+      >
         <p className="text-muted mb-4">
           Escolha um modelo pronto ou suba um template personalizado (.hbs/HTML). Sempre pre-visualize
           antes de ativar — a troca entra em vigor imediatamente, sem reiniciar o servidor.
         </p>
 
-        <ul className="nav nav-tabs mb-3" role="tablist" aria-label="Familia de template">
+        <div className="pa-seg mb-3" role="tablist" aria-label="Familia de template">
           {FAMILIAS.map((item) => (
-            <li className="nav-item" role="presentation" key={item.valor}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={familia === item.valor}
-                className={`nav-link ${familia === item.valor ? "active" : ""}`}
-                onClick={() => {
-                  if (item.valor !== familia) {
-                    setTemplates([]);
-                    setFamilia(item.valor);
-                  }
-                }}
-              >
-                {item.rotulo}
-              </button>
-            </li>
+            <button
+              key={item.valor}
+              type="button"
+              role="tab"
+              aria-selected={familia === item.valor}
+              className={`pa-seg-btn${familia === item.valor ? " pa-seg-btn-active" : ""}`}
+              onClick={() => {
+                if (item.valor !== familia) {
+                  setTemplates([]);
+                  setFamilia(item.valor);
+                }
+              }}
+            >
+              {item.rotulo}
+            </button>
           ))}
-        </ul>
+        </div>
 
         {familia === "PROPOSTA" && (
           <p className="text-muted small mb-3">
@@ -499,36 +488,47 @@ export default function TemplatesManager() {
         )}
 
         {erro && (
-          <div className="alert alert-danger" role="alert">
+          <div className="pa-empty pa-empty-erro mb-3" role="alert">
             {erro}
           </div>
         )}
 
-        <section className="card mb-4">
-          <div className="card-header bg-white">
+        <section className="pa-card mb-4">
+          <div className="pa-card-header">
             <strong>Galeria de templates</strong>
           </div>
-          <div className="card-body">
+          <div className="pa-card-body">
             {loading ? (
-              <p className="text-muted mb-0">Carregando templates...</p>
+              <div className="text-center py-4">
+                <span className="spinner-border spinner-border-sm pa-spinner me-2" />
+                Carregando templates...
+              </div>
             ) : templates.length === 0 ? (
-              <p className="text-muted mb-0">Nenhum template cadastrado.</p>
+              <div className="pa-empty">
+                <span>
+                  <i className="bi bi-info-circle me-2" />
+                  Nenhum template cadastrado.
+                </span>
+                <span className="d-block small">Cadastre um template para usar nos PDFs de orçamento.</span>
+              </div>
             ) : (
               <div className="row g-3">
                 {templates.map((template) => (
                   <div className="col-12 col-md-6 col-lg-4" key={template.id}>
-                    <div className={`card h-100 ${template.isActive ? "border-success" : ""}`}>
-                      <div className="card-body d-flex flex-column">
-                        <div className="d-flex justify-content-between align-items-start mb-2">
-                          <h2 className="h6 mb-0">{template.name}</h2>
+                    <div className={`pa-card h-100 ${template.isActive ? "border-success" : ""}`}>
+                      <div className="pa-card-body d-flex flex-column">
+                        <div className="d-flex justify-content-between align-items-start gap-2 mb-2">
+                          <h2 className="h6 mb-0" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                            {template.name}
+                          </h2>
                           {template.isActive && (
-                            <span className="badge bg-success">
+                            <span className="pa-pill pa-pill-success">
                               <i className="bi bi-check-circle me-1" />
                               Ativo
                             </span>
                           )}
                         </div>
-                        <span className="badge bg-light text-dark border mb-3 align-self-start">
+                        <span className="pa-pill pa-pill-secondary mb-3 align-self-start">
                           {kindLabel(template.kind)}
                         </span>
                         <div className="mt-auto d-flex gap-2">
@@ -568,11 +568,11 @@ export default function TemplatesManager() {
           </div>
         </section>
 
-        <section className="card">
-          <div className="card-header bg-white">
+        <section className="pa-card">
+          <div className="pa-card-header">
             <strong>Enviar template personalizado</strong>
           </div>
-          <div className="card-body">
+          <div className="pa-card-body">
             <p className="text-muted">
               Cole o conteudo do arquivo <code>.hbs</code>/HTML abaixo ou selecione um arquivo do seu
               computador. Conteudo com scripts ou tags potencialmente perigosas e rejeitado pelo servidor.
@@ -599,7 +599,7 @@ export default function TemplatesManager() {
             </div>
 
             {uploadErro && (
-              <div className="alert alert-danger" role="alert">
+              <div className="pa-empty pa-empty-erro mb-3" role="alert">
                 {uploadErro}
               </div>
             )}
@@ -672,7 +672,7 @@ export default function TemplatesManager() {
             </form>
           </div>
         </section>
-      </div>
+      </AdminShell>
     </>
   );
 }
