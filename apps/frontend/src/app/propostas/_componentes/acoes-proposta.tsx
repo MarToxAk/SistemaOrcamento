@@ -20,6 +20,8 @@ interface AcoesPropostaProps {
   onAssinanteChange: (assinante: Assinante) => void;
   /** Recarrega a proposta do servidor depois de uma acao. */
   onAtualizar: () => Promise<void>;
+  /** Conversa do app de painel do Chatwoot (vem do gate); usada pela acao de envio. */
+  conversationId?: number;
 }
 
 type Tom = "success" | "warning" | "danger" | "info";

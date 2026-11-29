@@ -12,6 +12,8 @@ import {
   type PropostaStatus,
 } from "./_shared/tipos";
 import { SeloAssinatura } from "./_componentes/selo-assinatura";
+import { ChatwootGateEstado } from "@/components/chatwoot-gate/chatwoot-gate-estado";
+import { useChatwootGate } from "@/components/chatwoot-gate/use-chatwoot-gate";
 
 const FILTROS: { valor: PropostaStatus | ""; rotulo: string }[] = [
   { valor: "", rotulo: "Todas" },
@@ -207,6 +209,7 @@ function ListaDePropostas() {
 
 export default function PropostasPage() {
   const router = useRouter();
+  const gate = useChatwootGate({ exigirOrigemPai: true });
   const [criando, setCriando] = useState(false);
   const [erroCriar, setErroCriar] = useState<string | null>(null);
 
@@ -231,6 +234,18 @@ export default function PropostasPage() {
       setErroCriar("Não foi possível criar a proposta.");
       setCriando(false);
     }
+  }
+
+  if (gate.validationState !== "valid") {
+    return (
+      <>
+        <RecursosBootstrap />
+        <ChatwootGateEstado
+          validationState={gate.validationState}
+          validationMessage={gate.validationMessage}
+        />
+      </>
+    );
   }
 
   return (
