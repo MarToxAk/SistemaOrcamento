@@ -12,7 +12,7 @@ same `AdminShell` (sidebar + header with title/subtitle/actions), `pa-*` cards/t
 tokens from the `bom-custo-design` skill. **Pure visual change — no behavior change**: same fetches, same
 handlers, same routes, same query params, same data shown, same permissions/password gates.
 
-Exception: D-16 (Chatwoot-only block on /propostas, requested by the user).
+Exceptions requested by the user (new behavior inside this phase): D-16 (Chatwoot-only block on /propostas), D-17 (send proposal PDF through Chatwoot), D-18/D-19 (CSV import + example/AI instructions).
 Out of scope: new features, new fields, backend changes, refactoring business logic, dark mode, removing Bootstrap.
 </domain>
 
@@ -86,6 +86,29 @@ Out of scope: new features, new fields, backend changes, refactoring business lo
   (`sugestao-cliente-chatwoot.tsx`, which accepts postMessage only when `source === window.parent`). It is a
   client-side block, same strength as the orcamento pages; the `/api/propostas` proxy rules (exigeAdmin) are unchanged.
   `/status` currently has NO Chatwoot block and stays as it is unless the user decides otherwise.
+
+### Send the proposal through Chatwoot (user request 2026-11-29)
+- **D-17:** From `/propostas/[id]` (opened inside Chatwoot), a button "Enviar ao cliente pelo Chatwoot" sends the
+  proposal PDF as an attachment into the CURRENT Chatwoot conversation, the same way quotes are sent today
+  (reuse the existing quotes -> Chatwoot PDF sending code in the backend, e.g. `resendPdfToChatwoot` in
+  `modules/quotes`, and the existing Chatwoot client). Chatwoot delivers it through whatever channel the
+  conversation uses (WhatsApp, e-mail, etc.); no per-channel code. The conversation id comes from the Chatwoot
+  context obtained by the D-16 gate. Only proposals that already have a generated PDF can be sent (button disabled
+  otherwise, with a hint "Gere o PDF antes de enviar"). Short message text accompanies the PDF (e.g.
+  "Segue a proposta P-NNNN."), following the quote message pattern. Re-sending is allowed. Recording the
+  conversation id / sent-at on the proposal is at the planner's discretion (additive migration only, if needed).
+  Respect existing rules: no test sends to real customers; tests mock the Chatwoot client.
+
+### Import items from CSV + downloadable example (user request 2026-11-29)
+- **D-18:** On the proposal editor, an "Importar CSV" action reads a CSV file in the browser and feeds the SAME
+  preview/confirm flow as the existing "Colar lista" feature (reuse `analisarListaProposta` / colar-lista-modal
+  logic: items become free-form items, unmatched/invalid lines shown before confirming). Columns: `item`
+  (required), `quantidade` (required), `unidade` (optional, default "UN"), `custo` (optional). Accept `;` and `,`
+  separators, UTF-8 with or without BOM, header row required, Brazilian decimals ("1.234,56") accepted.
+- **D-19:** A "Baixar modelo CSV" link downloads an example file (`modelo-itens-proposta.csv`, `;`-separated, 3-5
+  example rows) and the modal shows a ready-to-copy instruction text ("Copiar instrução para IA") telling any AI
+  (ChatGPT, Gemini, Claude...) how to extract item name, quantity and unit from a document/list and output exactly
+  this CSV format. Static assets; no AI call from the system.
 
 ### Claude's Discretion
 - Exact file split, naming of shared components, order of pages inside waves, how to express empty/loading
