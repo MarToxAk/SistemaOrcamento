@@ -1,0 +1,131 @@
+{
+  "rota": "/status",
+  "slug": "status",
+  "exigeBootstrap": true,
+  "api": [
+    {
+      "metodo": "GET",
+      "padrao": "/api/quotes",
+      "status": 200,
+      "corpo": [
+        {
+          "id": "q-1001",
+          "internalNumber": 1001,
+          "updatedAt": "2026-11-28T14:00:00.000Z",
+          "statusKey": "APROVADO",
+          "statusLabel": "Aprovado",
+          "orderNumber": null,
+          "paidInCashier": false,
+          "paymentConfirmedAt": null,
+          "latestPdfUrl": null,
+          "chatwootConversationUrl": null,
+          "availableNextStatuses": [],
+          "body": {
+            "idorcamento": 1001,
+            "cliente": { "nome": "Cliente Exemplo Alfa", "telefone": "(12) 99999-0001" },
+            "totais": { "valor": 1250.5 }
+          }
+        },
+        {
+          "id": "q-1002",
+          "internalNumber": 1002,
+          "updatedAt": "2026-11-28T15:00:00.000Z",
+          "statusKey": "APROVADO",
+          "statusLabel": "Aprovado",
+          "orderNumber": "88123",
+          "paidInCashier": true,
+          "paymentConfirmedAt": null,
+          "latestPdfUrl": "https://example.invalid/orcamento-1002.pdf",
+          "chatwootConversationUrl": "https://example.invalid/chatwoot/1002",
+          "availableNextStatuses": [],
+          "body": {
+            "idorcamento": 1002,
+            "cliente": {
+              "nome": "Associacao Beneficente e Cultural dos Moradores e Amigos da Praia Grande de Ilhabela Sociedade Limitada",
+              "telefone": "+55 (12) 99999-0002 / (12) 3896-0002 / (12) 3896-0003 ramal 1234567890123456789"
+            },
+            "totais": { "valor": 98765.43 }
+          }
+        },
+        {
+          "id": "q-1003",
+          "internalNumber": 1003,
+          "updatedAt": "2026-11-28T16:00:00.000Z",
+          "statusKey": "EM_PRODUCAO",
+          "statusLabel": "Em producao",
+          "orderNumber": null,
+          "paidInCashier": false,
+          "paymentConfirmedAt": "2026-11-28T16:30:00.000Z",
+          "latestPdfUrl": "https://example.invalid/orcamento-1003.pdf",
+          "chatwootConversationUrl": null,
+          "availableNextStatuses": [],
+          "body": {
+            "idorcamento": 1003,
+            "cliente": { "nome": "Cliente Exemplo Beta", "telefone": "(12) 99999-0003" },
+            "totais": { "valor": 320 }
+          }
+        },
+        {
+          "id": "q-1004",
+          "internalNumber": 1004,
+          "updatedAt": "2026-11-28T17:00:00.000Z",
+          "statusKey": "PRONTO_PARA_ENTREGA",
+          "statusLabel": "Pronto para entrega",
+          "orderNumber": null,
+          "paidInCashier": false,
+          "paymentConfirmedAt": null,
+          "latestPdfUrl": null,
+          "chatwootConversationUrl": "https://example.invalid/chatwoot/1004",
+          "availableNextStatuses": [],
+          "body": {
+            "idorcamento": 1004,
+            "cliente": { "nome": "Cliente Exemplo Gama", "telefone": null },
+            "totais": { "valor": 75 }
+          }
+        },
+        {
+          "id": "q-1005",
+          "internalNumber": 1005,
+          "updatedAt": "2026-11-27T10:00:00.000Z",
+          "statusKey": "ENTREGUE",
+          "statusLabel": "Entregue",
+          "orderNumber": null,
+          "paidInCashier": false,
+          "paymentConfirmedAt": null,
+          "latestPdfUrl": null,
+          "chatwootConversationUrl": null,
+          "availableNextStatuses": [],
+          "body": {
+            "idorcamento": 1005,
+            "cliente": { "nome": "Cliente Exemplo Delta", "telefone": "(12) 99999-0005" },
+            "totais": { "valor": 10 }
+          }
+        },
+        {
+          "id": "q-1006",
+          "internalNumber": 1006,
+          "updatedAt": "2026-11-27T11:00:00.000Z",
+          "statusKey": "CANCELADO",
+          "statusLabel": "Cancelado",
+          "orderNumber": null,
+          "paidInCashier": false,
+          "paymentConfirmedAt": null,
+          "latestPdfUrl": null,
+          "chatwootConversationUrl": null,
+          "availableNextStatuses": [],
+          "body": {
+            "idorcamento": 1006,
+            "cliente": { "nome": "Cliente Exemplo Epsilon", "telefone": "(12) 99999-0006" },
+            "totais": { "valor": 0 }
+          }
+        }
+      ]
+    },
+    {
+      "metodo": "GET",
+      "padrao": "/api/efi/status",
+      "status": 200,
+      "corpo": { "enabled": true }
+    }
+  ]
+}
