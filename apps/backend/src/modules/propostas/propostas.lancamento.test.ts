@@ -137,6 +137,26 @@ describe("PropostasService.recuperarLancamento - proposta LANCANDO legada da Fas
     expect(ctx.propostasPdf.gerarOficial.mock.calls[0][1]).toBe(SNAPSHOT);
   });
 
+  it("recuperar grava pdfAssinado true quando gerarOficial devolve assinado true e false quando o campo nao vem (D-14)", async () => {
+    const ctx = criarContexto();
+    const assinada = await semearLancandoLegada(ctx, { segundosAtras: 121 });
+    ctx.athosOrcamento.buscarOrcamentoPorRefProposta.mockResolvedValueOnce(ORCAMENTO_ACHADO);
+    ctx.propostasPdf.gerarOficial.mockResolvedValueOnce({ objectName: "propostas/assinada.pdf", assinado: true });
+
+    await ctx.service.recuperarLancamento(assinada);
+
+    expect(linha(ctx, assinada).pdfObjectName).toBe("propostas/assinada.pdf");
+    expect(linha(ctx, assinada).pdfAssinado).toBe(true);
+
+    const semCampo = await semearLancandoLegada(ctx, { segundosAtras: 121 });
+    ctx.athosOrcamento.buscarOrcamentoPorRefProposta.mockResolvedValueOnce(ORCAMENTO_ACHADO);
+
+    await ctx.service.recuperarLancamento(semCampo);
+
+    expect(linha(ctx, semCampo).pdfObjectName).toBe("propostas/teste.pdf");
+    expect(linha(ctx, semCampo).pdfAssinado).toBe(false);
+  });
+
   it("recuperar sem orcamento no Athos devolve a proposta a RASCUNHO com mensagem", async () => {
     const ctx = criarContexto();
     const id = await semearLancandoLegada(ctx, { segundosAtras: 600 });
