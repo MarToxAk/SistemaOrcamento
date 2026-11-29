@@ -229,6 +229,17 @@ const CODIGOS_ATHOS_DEFINITIVOS: ReadonlySet<string> = new Set([
   "PERMISSAO_NEGADA",
 ]);
 
+/** Mensagem fixa de um PropostaError PDF_INDISPONIVEL (ex.: falha ao assinar); null para qualquer outro erro. */
+function mensagemFixaDoPdfIndisponivel(err: unknown): string | null {
+  if (!(err instanceof PropostaError) || err.codigo !== "PDF_INDISPONIVEL") return null;
+  const corpo = err.getResponse();
+  if (typeof corpo === "object" && corpo !== null && "mensagem" in corpo) {
+    const m = (corpo as { mensagem?: unknown }).mensagem;
+    return typeof m === "string" && m.trim() !== "" ? m : null;
+  }
+  return null;
+}
+
 /** Status em que o PDF oficial existe (proposta lancada no Athos). */
 const STATUS_COM_PDF: readonly string[] = ["ENVIADA", "FECHADA", "CANCELADA"];
 
@@ -520,8 +531,13 @@ export class PropostasService {
     }
 
     const paraPdf = await this.obterParaPdf(id);
-    const { objectName } = await this.propostasPdf.gerarOficial(paraPdf, proposta.pdfSnapshot as unknown as PdfSnapshotProposta);
-    await this.prisma.proposta.update({ where: { id }, data: { pdfObjectName: objectName, pdfGeradoEm: new Date() } });
+    // Falha ao assinar (ex.: certificado A1 vencido) propaga o 503 e nao grava nada: a proposta continua sem arquivo e o
+    // proximo download tenta regenerar e assinar de novo (D-08, D-14). Nunca serve um PDF novo sem assinatura.
+    const { objectName, assinado } = await this.propostasPdf.gerarOficial(paraPdf, proposta.pdfSnapshot as unknown as PdfSnapshotProposta);
+    await this.prisma.proposta.update({
+      where: { id },
+      data: { pdfObjectName: objectName, pdfGeradoEm: new Date(), pdfAssinado: assinado === true },
+    });
     return { buffer: await this.propostasPdf.baixarOficial(objectName), nomeArquivo };
   }
 
@@ -1184,12 +1200,19 @@ export class PropostasService {
     let aviso: string | undefined;
     try {
       const paraPdf = await this.obterParaPdf(id);
-      const { objectName } = await this.propostasPdf.gerarOficial(paraPdf, snapshot);
-      await this.prisma.proposta.update({ where: { id }, data: { pdfObjectName: objectName, pdfGeradoEm: new Date() } });
+      const { objectName, assinado } = await this.propostasPdf.gerarOficial(paraPdf, snapshot);
+      await this.prisma.proposta.update({
+        where: { id },
+        data: { pdfObjectName: objectName, pdfGeradoEm: new Date(), pdfAssinado: assinado === true },
+      });
       pdfDisponivel = true;
     } catch (err) {
       this.logger.error(`Proposta ${id} (${numeroExibicao}): emitida, mas o PDF oficial falhou: ${err instanceof Error ? err.message : String(err)}`);
       aviso = `A proposta foi gerada com o numero ${numeroExibicao}, mas o PDF oficial nao pode ser gerado agora. O PDF pode ser baixado novamente mais tarde.`;
+      // D-08: a falha de assinatura traz a mensagem FIXA do PropostaError (vocabulario fechado, sem PEM/caminho); o
+      // texto de qualquer outro erro nunca entra no aviso.
+      const motivo = mensagemFixaDoPdfIndisponivel(err);
+      if (motivo) aviso = `${aviso} ${motivo}`;
     }
 
     return {
@@ -1432,8 +1455,11 @@ export class PropostasService {
         throw new Error("pdfSnapshot ausente na proposta");
       }
       const paraPdf = await this.obterParaPdf(id);
-      const { objectName } = await this.propostasPdf.gerarOficial(paraPdf, snapshot);
-      await this.prisma.proposta.update({ where: { id }, data: { pdfObjectName: objectName, pdfGeradoEm: new Date() } });
+      const { objectName, assinado } = await this.propostasPdf.gerarOficial(paraPdf, snapshot);
+      await this.prisma.proposta.update({
+        where: { id },
+        data: { pdfObjectName: objectName, pdfGeradoEm: new Date(), pdfAssinado: assinado === true },
+      });
       pdfDisponivel = true;
     } catch (err) {
       this.logger.error(

@@ -215,6 +215,61 @@ describe("PropostasService.obterPdf (55-13, D-09, D-18)", () => {
     expect(linha(ctx, id).pdfGeradoEm).toBeInstanceOf(Date);
   });
 
+  it("regeneracao grava pdfAssinado true quando gerarOficial devolve assinado true (D-14)", async () => {
+    const ctx = criarContexto();
+    const id = await semear(ctx, { pdfObjectName: null });
+    ctx.propostasPdf.baixarOficial.mockResolvedValue(PDF_REGERADO);
+    ctx.propostasPdf.gerarOficial.mockResolvedValue({ objectName: "propostas/777/Proposta-777.pdf", assinado: true });
+
+    await ctx.service.obterPdf(id);
+
+    expect(linha(ctx, id).pdfObjectName).toBe("propostas/777/Proposta-777.pdf");
+    expect(linha(ctx, id).pdfAssinado).toBe(true);
+  });
+
+  it("arquivo guardado existente e servido como esta, sem reassinar, mesmo com pdfAssinado false (arquivo antigo, D-07)", async () => {
+    const ctx = criarContexto();
+    const id = await semear(ctx);
+    expect(linha(ctx, id).pdfAssinado).toBe(false);
+
+    const r = await ctx.service.obterPdf(id);
+
+    expect(r.buffer).toBe(PDF_ARMAZENADO);
+    expect(ctx.propostasPdf.gerarOficial).not.toHaveBeenCalled();
+    expect(linha(ctx, id).pdfAssinado).toBe(false);
+    expect(chamadasAoAthos(ctx)).toBe(0);
+  });
+
+  it("falha de assinatura no download: propaga o 503, nao grava nada e a nova tentativa regenera e assina (D-08, D-14)", async () => {
+    const ctx = criarContexto();
+    const id = await semear(ctx, { pdfObjectName: null });
+    const antes = { ...linha(ctx, id) };
+    ctx.propostasPdf.gerarOficial.mockRejectedValueOnce(
+      new PropostaError("PDF_INDISPONIVEL", "Nao foi possivel assinar o PDF da proposta: certificado A1 vencido.", 503),
+    );
+
+    const erro = await esperarErro(ctx.service.obterPdf(id), "PDF_INDISPONIVEL", 503);
+
+    expect(JSON.stringify(erro.getResponse())).toContain("certificado A1 vencido");
+    expect(linha(ctx, id).pdfObjectName).toBeNull();
+    expect(linha(ctx, id).pdfAssinado).toBe(false);
+    expect(linha(ctx, id).pdfGeradoEm).toBe(antes.pdfGeradoEm);
+    expect(ctx.propostasPdf.baixarOficial).not.toHaveBeenCalled();
+    expect(chamadasAoAthos(ctx)).toBe(0);
+
+    // Nova tentativa depois de renovar o certificado: regenera, guarda e registra a assinatura.
+    ctx.propostasPdf.gerarOficial.mockResolvedValueOnce({ objectName: "propostas/777/Proposta-777.pdf", assinado: true });
+    ctx.propostasPdf.baixarOficial.mockResolvedValue(PDF_REGERADO);
+
+    const r = await ctx.service.obterPdf(id);
+
+    expect(r.buffer).toBe(PDF_REGERADO);
+    expect(ctx.propostasPdf.gerarOficial).toHaveBeenCalledTimes(2);
+    expect(linha(ctx, id).pdfObjectName).toBe("propostas/777/Proposta-777.pdf");
+    expect(linha(ctx, id).pdfAssinado).toBe(true);
+    expect(chamadasAoAthos(ctx)).toBe(0);
+  });
+
   it.each(["ENVIADA", "FECHADA", "CANCELADA"])("%s com numero mas sem pdfSnapshot: 409 PDF_INDISPONIVEL pedindo para duplicar, sem regenerar", async (status) => {
     const ctx = criarContexto();
     const id = await semear(ctx, { status, pdfObjectName: null, pdfSnapshot: null });
