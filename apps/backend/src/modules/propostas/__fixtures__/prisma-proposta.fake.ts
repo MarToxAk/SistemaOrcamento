@@ -118,6 +118,8 @@ export function criarPrismaPropostaFake() {
         pdfObjectName: null,
         pdfGeradoEm: null,
         pdfAssinado: false,
+        chatwootConversationId: null,
+        enviadaChatwootEm: null,
         pdfSnapshot: null,
         duplicadaDeId: null,
         criadoEm: agora,
