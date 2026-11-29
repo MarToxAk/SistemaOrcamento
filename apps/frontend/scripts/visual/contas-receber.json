@@ -1,0 +1,71 @@
+{
+  "rota": "/contas-receber",
+  "slug": "contas-receber",
+  "exigeBootstrap": true,
+  "api": [
+    {
+      "metodo": "GET",
+      "padrao": "/api/cobranca/boleto/dashboard",
+      "status": 200,
+      "corpo": []
+    },
+    {
+      "metodo": "GET",
+      "padrao": "/api/athos/contas-receber/dashboard/indicadores",
+      "status": 200,
+      "corpo": {
+        "topProduto": null,
+        "topServico": null,
+        "clientesInativos": [],
+        "totalClientesInativos": 0,
+        "truncado": false
+      }
+    },
+    {
+      "metodo": "GET",
+      "padrao": "/api/athos/contas-receber/dashboard",
+      "status": 200,
+      "corpo": {
+        "summary": {
+          "total_a_receber": 0,
+          "total_atrasado": 0,
+          "total_clientes_devedores": 2,
+          "total_recebido_mes": 0,
+          "taxa_inadimplencia": 0,
+          "aging": { "d1_30": 0, "d31_60": 0, "d61_90": 0, "d90_mais": 0 },
+          "a_vencer": { "d7": 0, "d15": 0, "d30": 0 }
+        },
+        "clientes": [
+          {
+            "idcliente": 101,
+            "nome_cliente": "Cliente Exemplo Alfa",
+            "telefone_completo": null,
+            "emailcliente": null,
+            "emailcobrancacliente": null,
+            "limitecredito": 0,
+            "bloqueaprazo": null,
+            "total_devido": 0,
+            "total_atrasado": 0,
+            "titulos_pendentes": 0,
+            "maior_atraso_dias": null,
+            "total_pago": 0
+          },
+          {
+            "idcliente": 102,
+            "nome_cliente": "Cliente Exemplo Beta",
+            "telefone_completo": null,
+            "emailcliente": null,
+            "emailcobrancacliente": null,
+            "limitecredito": 0,
+            "bloqueaprazo": null,
+            "total_devido": 0,
+            "total_atrasado": 0,
+            "titulos_pendentes": 0,
+            "maior_atraso_dias": null,
+            "total_pago": 0
+          }
+        ]
+      }
+    }
+  ]
+}
