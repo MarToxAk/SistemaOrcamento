@@ -510,10 +510,38 @@ padrao (ex.: /orcamento, /orcamento/novo, /orcamento/[id], /status, /cupons, Con
 Usar a skill ui-ux-pro-max no planejamento: /gsd-discuss-phase 58 -> /gsd-ui-phase 58 (UI-SPEC) -> /gsd-plan-phase 58.
 **Requirements**: TBD
 **Depends on:** Phase 57
-**Plans:** 0 plans
+**Plans:** 20 plans
 
 Plans:
-- [ ] TBD (run /gsd-plan-phase 58 to break down)
+**Wave 1**
+- [ ] 58-01-PLAN.md — Ferramentas de verificacao: checar-recursos-bootstrap, checar-shell-rotas, checar-sem-mudanca-comportamento e 11 baselines de comportamento do commit base, mais build e 7 checagens existentes verdes (Wave 1)
+- [ ] 58-02-PLAN.md — Harness visual Playwright: overflow a 400 e 1280 px, window.bootstrap, contraste do botao publico e screenshots, com /api interceptado por fixtures (Wave 1)
+- [ ] 58-03-PLAN.md — Colunas Proposta.chatwootConversationId e enviadaChatwootEm: migration aditiva idempotente, schema, fake e validacao BLOCKING em Postgres 16 descartavel (Wave 1)
+- [ ] 58-04-PLAN.md — Importar CSV de itens: leitor puro com casos executaveis (;/, BOM, decimais BR, custo ignorado com aviso, linha original), modelo CSV, instrucao para IA e ligacao no modal Colar lista (Wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 58-05-PLAN.md — Tracer: AdminShell e RecursosBootstrap movidos para src/components com re-exports, /cupons nos novos caminhos e PasswordGate no carregador com SRI (Wave 2)
+- [ ] 58-06-PLAN.md — Gate Chatwoot compartilhado: logica pura, hook useChatwootGate e ChatwootGateEstado extraidos verbatim de /orcamento, com baseline atualizado (Wave 2)
+- [ ] 58-07-PLAN.md — Backend: POST /propostas/:id/enviar-chatwoot com guardas de PDF/status, verificacao da conversa, limitador, 503 sem Chatwoot, sem log do PDF e campos de auditoria no detalhe (Wave 2)
+- [ ] 58-10-PLAN.md — PublicShell e contraste D3 (puro e testado) para as paginas publicas (Wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 58-08-PLAN.md — Sistema pa-* compartilhado: tokens WCAG, snaps de espacamento e tipografia, novas classes (pill-info, table-scroll, modal, kanban), regras de 400 px, foco, override de accent e EmpresaResumo (Wave 3)
+- [ ] 58-09-PLAN.md — /propostas e /propostas/[id] atras do gate Chatwoot (origem estrita) e e2e Playwright dos cenarios do gate no build de producao (Wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 58-11-PLAN.md — Botao Enviar ao cliente pelo Chatwoot: rota liberada no proxy, estado puro do botao, dica, confirmacao e linha Enviada pelo Chatwoot em (Wave 4)
+- [ ] 58-12-PLAN.md — Pagina / (lista de orcamentos) no AdminShell (Wave 4)
+- [ ] 58-13-PLAN.md — /orcamento no AdminShell mantendo o gate e os toasts (Wave 4)
+- [ ] 58-14-PLAN.md — /orcamento/novo no AdminShell, so marcacao e classes (Wave 4)
+- [ ] 58-15-PLAN.md — /orcamento/[id] no AdminShell com modal de PDF pa-modal, so marcacao e classes (Wave 4)
+- [ ] 58-16-PLAN.md — /status (kanban de producao) no AdminShell com a familia pa-kanban (Wave 4)
+- [ ] 58-17-PLAN.md — /configuracoes/templates no AdminShell mantendo o gate inline (Wave 4)
+- [ ] 58-18-PLAN.md — Paginas publicas de aprovacao e status do pedido no PublicShell, com SRI e contraste D3 (Wave 4)
+- [ ] 58-19-PLAN.md — Pesquisa publica /pesquisa/[token] no PublicShell, so CSS de icones (Wave 4)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 58-20-PLAN.md — Limpeza do globals.css, regra do body, ultimo emoji, correcao da nota de arquitetura e gate completo da fase com checklist de UAT (Wave 5)
 
 ---
 
