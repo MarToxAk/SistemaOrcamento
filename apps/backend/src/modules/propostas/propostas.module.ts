@@ -1,10 +1,13 @@
-import { Module } from "@nestjs/common";
+import { Module, forwardRef } from "@nestjs/common";
 
 import { AthosModule } from "../integrations/athos/athos.module";
+import { ChatwootModule } from "../integrations/chatwoot/chatwoot.module";
 import { PdfTemplatesRepository } from "../pdf-templates/pdf-templates.repository";
 import { PdfTemplatesService } from "../pdf-templates/pdf-templates.service";
 import { QuotesModule } from "../quotes/quotes.module";
 import { PropostasController } from "./propostas.controller";
+import { PropostasChatwootController } from "./propostas-chatwoot.controller";
+import { PropostasChatwootService } from "./propostas-chatwoot.service";
 import { PropostasPdfService } from "./propostas-pdf.service";
 import { PropostasService } from "./propostas.service";
 
@@ -16,8 +19,8 @@ import { PropostasService } from "./propostas.service";
  * PdfTemplatesService (validateUpload, usado pelas rotas de previa de template do plano 55-13).
  */
 @Module({
-  imports: [AthosModule, QuotesModule],
-  controllers: [PropostasController],
-  providers: [PropostasService, PropostasPdfService, PdfTemplatesRepository, PdfTemplatesService],
+  imports: [AthosModule, QuotesModule, forwardRef(() => ChatwootModule)],
+  controllers: [PropostasController, PropostasChatwootController],
+  providers: [PropostasService, PropostasPdfService, PropostasChatwootService, PdfTemplatesRepository, PdfTemplatesService],
 })
 export class PropostasModule {}
