@@ -2,8 +2,8 @@
 
 import { Suspense } from "react";
 
-import AdminShell from "../contas-receber/admin-shell";
-import RecursosBootstrap from "../contas-receber/_shared/recursos-bootstrap";
+import AdminShell from "@/components/admin-shell/admin-shell";
+import RecursosBootstrap from "@/components/recursos-bootstrap";
 import CuponsManager from "./cupons-manager";
 
 /**
