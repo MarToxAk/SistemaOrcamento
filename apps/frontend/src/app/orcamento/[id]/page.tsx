@@ -1264,64 +1264,6 @@ export default function OrcamentoDetailPage() {
           </div>
         </div>
       ) : null}
-
-      <style>{`
-        body { background: #f9f7ed; }
-        .orcamento-header { border-radius: 8px 8px 0 0; display: grid; grid-template-columns: 1fr auto; align-items: start; gap: 1rem; }
-        .orcamento-section { border-radius: 0 0 8px 8px; box-shadow: 0 2px 8px #0001; }
-        .itens-table thead th { background: #f9e7f5; }
-        .pdf-modal-backdrop {
-          position: fixed;
-          inset: 0;
-          background: rgba(0, 0, 0, 0.55);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          z-index: 1050;
-          padding: 1rem;
-        }
-        .pdf-modal-card {
-          width: min(1200px, 100%);
-          height: min(860px, calc(100vh - 2rem));
-          background: #fff;
-          border-radius: 10px;
-          box-shadow: 0 20px 45px rgba(0,0,0,0.22);
-          display: grid;
-          grid-template-rows: auto auto 1fr;
-          overflow: hidden;
-        }
-        .pdf-modal-header {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          padding: 0.85rem 1rem;
-          border-bottom: 1px solid #ececec;
-          background: #f8fafb;
-        }
-        .pdf-modal-actions {
-          display: flex;
-          gap: 0.5rem;
-          padding: 0.7rem 1rem;
-          border-bottom: 1px solid #f0f0f0;
-          background: #fff;
-        }
-        .pdf-modal-body {
-          min-height: 0;
-          height: 100%;
-          background: #2d3339;
-        }
-        .orcamento-header .small { font-size: 0.85rem; opacity: 0.9; }
-        .header-right { text-align: right; display:flex; flex-direction:column; justify-content:flex-start; align-items:flex-end; }
-        .header-left { display:flex; align-items:flex-start; gap:1rem; }
-        .logo-img { max-width:140px; max-height:100px; }
-        @media (max-width: 768px) {
-          .orcamento-header { display:block; text-align: center; }
-          .header-left { display:flex; align-items:center; justify-content:center; gap:1rem; }
-          .header-right { text-align:center; align-items:center; margin-top:0.75rem; }
-          .logo-img { margin: 0 auto; }
-          .pdf-modal-card { height: calc(100vh - 1.25rem); }
-        }
-      `}</style>
     </>
   );
 }
