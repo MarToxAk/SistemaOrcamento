@@ -1,4 +1,3 @@
-import { createPrivateKey } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -7,12 +6,16 @@ import { ConfigService } from "@nestjs/config";
 import { PdfTemplateFamilia } from "@prisma/client";
 
 import { CalcOrcamentoError } from "../integrations/athos/athos-orcamento-calc.util";
-import { carregarParPemNfseNacional } from "../integrations/nfse/nfse-nacional-cert.util";
 import { PrismaService } from "../database/prisma.service";
 import { PdfTemplatesRepository } from "../pdf-templates/pdf-templates.repository";
 import { QuotesPdfStorageService } from "../quotes/quotes-pdf-storage.service";
 import { PropostaError } from "./propostas.errors";
-import { CadesPemSigner, PERFIS, assinarPdf, separarCertificadosPem } from "./propostas-assinatura.util";
+import {
+  EstadoAssinaturaServidor,
+  assinarPdf,
+  descreverEstadoAssinatura,
+  resolverConfigAssinatura,
+} from "./propostas-assinatura.util";
 import { CalcPropostaError } from "./propostas-calc.util";
 import { formatarNumeroProposta } from "./propostas-numero.util";
 import {
@@ -202,35 +205,61 @@ export class PropostasPdfService {
   }
 
   /**
-   * Assinatura digital PAdES do PDF oficial (Fase 57). So assina com PROPOSTA_ASSINATURA_ATIVA
-   * exatamente "true" E o par PEM do A1 da NFS-e Nacional configurado (D-01, D-02, D-03); senao
-   * devolve o PDF intacto. Falha ao assinar vira PDF_INDISPONIVEL e o log leva so o nome do erro:
-   * nunca PEM, chave, caminho ou mensagem de biblioteca (T-57-01).
+   * Estado da assinatura digital calculado SO da configuracao do servidor (sem I/O de rede, sem
+   * banco), para o detalhe da proposta. Nunca lanca e nunca devolve PEM, caminho ou texto de biblioteca.
+   */
+  estadoAssinatura(): EstadoAssinaturaServidor {
+    return descreverEstadoAssinatura(this.configService, new Date());
+  }
+
+  /**
+   * Assinatura digital PAdES do PDF oficial (Fase 57). Falha segura (D-08):
+   * - flag diferente do texto exato "true" (D-02): devolve o PDF intacto, `assinado` false;
+   * - flag ligada SEM certificado configurado: tambem intacto (D-02) e avisa no log;
+   * - flag ligada COM certificado que nao serve (vencido, nao confere, fraco, ilegivel) ou erro ao
+   *   assinar: PDF_INDISPONIVEL 503 ANTES de armazenar, nunca um PDF sem assinatura no bucket;
+   * - certificado perto do vencimento, perfil desconhecido e cadeia incompleta: assina e avisa no log (D-09, D-12, D-13).
+   * Nenhuma mensagem nem log leva PEM, chave, caminho ou texto de biblioteca (T-57-01, T-57-05).
    */
   private async assinarSeAtivo(
     pdf: Buffer,
     dados: { empresa: string; cnpj: string; numero: string },
   ): Promise<{ buffer: Buffer; assinado: boolean }> {
-    if (this.configService.get<string>("PROPOSTA_ASSINATURA_ATIVA") !== "true") {
-      return { buffer: pdf, assinado: false };
+    // Um unico "agora" para a validade do certificado, o texto visivel e o /M da assinatura.
+    const agora = new Date();
+    const config = resolverConfigAssinatura(this.configService, agora);
+
+    switch (config.tipo) {
+      case "DESLIGADA":
+        return { buffer: pdf, assinado: false };
+      case "SEM_CERTIFICADO":
+        this.logger.warn(
+          `PROPOSTA_ASSINATURA_ATIVA esta ligada, mas nao ha certificado A1 configurado: o PDF da proposta ${dados.numero} sai sem assinatura.`,
+        );
+        return { buffer: pdf, assinado: false };
+      case "INVALIDA":
+        this.logger.error(`Assinatura da proposta ${dados.numero} recusada: ${config.motivo}.`);
+        throw pdfIndisponivel(`Nao foi possivel assinar o PDF da proposta: ${config.motivo}.`);
+      case "PRONTA":
+        break;
     }
-    const par = carregarParPemNfseNacional(this.configService);
-    if (!par) return { buffer: pdf, assinado: false };
+
+    for (const aviso of config.avisos) this.logger.warn(aviso);
+    if (config.avisoVencimento) this.logger.warn(config.avisoVencimento);
 
     try {
-      const chave = createPrivateKey(par.keyPem);
-      const certificados = separarCertificadosPem(par.certPem);
-      const signer = new CadesPemSigner(chave, certificados, PERFIS.padrao.politica ?? undefined);
-      const assinado = await assinarPdf(pdf, signer, PERFIS.padrao, {
+      const assinado = await assinarPdf(pdf, config.signer, config.perfil, {
         empresa: dados.empresa,
         cnpj: dados.cnpj,
         motivo: `Proposta comercial ${dados.numero}`,
-        quando: new Date(),
+        quando: agora,
       });
       return { buffer: assinado, assinado: true };
     } catch (err) {
       this.logger.error(`Falha ao assinar o PDF da proposta ${dados.numero}: ${err instanceof Error ? err.name : "erro"}`);
-      throw pdfIndisponivel("Nao foi possivel assinar digitalmente o PDF da proposta.");
+      throw pdfIndisponivel(
+        "Nao foi possivel assinar digitalmente o PDF da proposta. Verifique o certificado A1 configurado no servidor.",
+      );
     }
   }
 
