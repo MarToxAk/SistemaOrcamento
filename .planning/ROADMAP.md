@@ -481,11 +481,11 @@ Plans:
 **Pontos a decidir na discussao:** confirmar se o A1 do servidor e o e-CNPJ da Bom Custo; assinatura visivel ou so no arquivo; carimbo de tempo (TSA) ou nao; o que acontece com propostas ja emitidas (PDF guardado sem assinatura) e com a previa (nunca assinada); falha na assinatura nao pode relancar no Athos.
 **Requirements**: P57-S1, P57-S2, P57-S3, P57-S4, P57-S5, P57-S6, P57-S7
 **Depends on:** Phase 56
-**Plans:** 0/7 plans complete
+**Plans:** 1/7 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 57-01-PLAN.md — Tracer: dependencias (@signpdf 3.3.0, pdf-lib, node-forge), assinador CAdES proprio + placeholder DocMDP + texto visivel, ramo de assinatura em gerarOficial, smoke com Chromium real e testes do util com certificado gerado no teste (Wave 1)
+- [x] 57-01-PLAN.md — Tracer: dependencias (@signpdf 3.3.0, pdf-lib, node-forge), assinador CAdES proprio + placeholder DocMDP + texto visivel, ramo de assinatura em gerarOficial, smoke com Chromium real e testes do util com certificado gerado no teste (Wave 1)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 57-02-PLAN.md — Configuracao completa: flag exata, validade do certificado (vencido/a vencer), perfis padrao/sem-politica/pbad, cadeia por env, falha segura D-08 (503, nao guarda sem assinatura), estadoAssinatura() e previa nunca assinada (Wave 2)
