@@ -1,9 +1,10 @@
 
 "use client";
 
-import Script from "next/script";
 import { useEffect, useState } from "react";
-import { useEmpresa } from "@/lib/empresa";
+import AdminShell from "@/components/admin-shell/admin-shell";
+import EmpresaResumo from "@/components/admin-shell/empresa-resumo";
+import RecursosBootstrap from "@/components/recursos-bootstrap";
 import { ChatwootGateEstado } from "@/components/chatwoot-gate/chatwoot-gate-estado";
 import { useChatwootGate } from "@/components/chatwoot-gate/use-chatwoot-gate";
 
@@ -105,7 +106,6 @@ const FILTER_OPTIONS = [
 ] as const;
 
 export default function OrcamentoListaPage() {
-  const { EMPRESA_NOME, EMPRESA_CNPJ, EMPRESA_ENDERECO, EMPRESA_EMAIL, EMPRESA_TELEFONES, EMPRESA_LOGO_URL } = useEmpresa();
   const [quotes, setQuotes] = useState<QuoteRow[]>([]);
   const [loadingQuotes, setLoadingQuotes] = useState(false);
   const [quotesError, setQuotesError] = useState("");
@@ -220,34 +220,22 @@ export default function OrcamentoListaPage() {
 
   return (
     <>
-      <Script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" strategy="beforeInteractive" />
-      <Script src="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.js" strategy="beforeInteractive" />
-      <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" />
-      <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" />
+      <RecursosBootstrap />
       <ChatwootGateEstado validationState={validationState} validationMessage={validationMessage} />
       {validationState === "valid" && (
-      <div className="container my-5">
-        <div className="orcamento-header d-flex align-items-center justify-content-between flex-wrap gap-3 p-3 rounded-top" style={{background: "linear-gradient(135deg,#c5f2e8 0%,#cbe1f9 25%,#e7d8f9 50%,#f9e7f5 75%,#f0cacb 100%)", color: "#222"}}>
-          <div className="d-flex align-items-center">
-            {EMPRESA_LOGO_URL && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={EMPRESA_LOGO_URL} alt={EMPRESA_NOME} className="me-3" style={{maxWidth:180, maxHeight:120, background: "#fff", borderRadius:8, padding:4}} />
-            )}
-            <div>
-              <h3 className="mb-0">{EMPRESA_NOME}</h3>
-              {EMPRESA_CNPJ && <div className="small">CNPJ: {EMPRESA_CNPJ}</div>}
-              {EMPRESA_ENDERECO && <div className="small">{EMPRESA_ENDERECO}</div>}
-              <div className="small">
-                {EMPRESA_TELEFONES && <>Telefones: {EMPRESA_TELEFONES}<br /></>}
-                {EMPRESA_EMAIL && <>E-mail: {EMPRESA_EMAIL}</>}
-              </div>
-            </div>
-          </div>
-          <div className="text-end">
-            <h5 className="mb-1">Lista de Orçamentos</h5>
-          </div>
-        </div>
-        <div className="orcamento-section bg-white rounded-bottom shadow-sm p-4">
+      <AdminShell
+        activeHref="/orcamento"
+        title="Lista de Orçamentos"
+        actions={
+          <a href={createQuoteHref} className="pa-btn-accent">
+            <i className="bi bi-plus-circle me-1" />
+            Adicionar Orçamento
+          </a>
+        }
+      >
+        <div className="pa-card">
+        <div className="pa-card-body">
+          <EmpresaResumo />
           {quotesError ? <div className="alert alert-danger">{quotesError}</div> : null}
 
           <nav className="d-flex flex-wrap gap-1 mb-3" aria-label="Filtrar por status">
@@ -381,13 +369,9 @@ export default function OrcamentoListaPage() {
               </tbody>
             </table>
           </div>
-          <div className="d-flex justify-content-end">
-            <a href={createQuoteHref} className="btn btn-add-orcamento" style={{fontSize:"1.15rem",padding:"0.7rem 2.2rem",fontWeight:600,backgroundColor:"#7dc8aa",color:"#fff",border:"none",borderRadius:6}}>
-              <i className="bi bi-plus-circle me-2"></i>Adicionar Orçamento
-            </a>
-          </div>
         </div>
-      </div>
+        </div>
+      </AdminShell>
       )}
       <div
         id="toast-container"
