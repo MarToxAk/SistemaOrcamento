@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
-import { useEmpresa } from "@/lib/empresa";
+import AdminShell from "@/components/admin-shell/admin-shell";
+import RecursosBootstrap from "@/components/recursos-bootstrap";
 
 type Quote = {
   id: string;
@@ -14,6 +15,18 @@ type Quote = {
   createdAt: string;
   updatedAt: string;
   total?: number;
+};
+
+const STATUS_PILL: Record<string, string> = {
+  pendente: "pa-pill-warning",
+  enviado: "pa-pill-secondary",
+  aprovado: "pa-pill-success",
+  pagamento_parcial: "pa-pill-warning",
+  em_producao: "pa-pill-info",
+  pronto_para_entrega: "pa-pill-success",
+  entregue: "pa-pill-secondary",
+  cancelado: "pa-pill-danger",
+  recusado: "pa-pill-danger",
 };
 
 function getQuoteIdentifier(quote: Quote): string {
@@ -47,7 +60,6 @@ function getParamFromUrl(param: string): string {
 }
 
 export default function OrcamentosListPage() {
-  const { EMPRESA_NOME, EMPRESA_LOGO_URL } = useEmpresa();
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState("");
@@ -75,71 +87,83 @@ export default function OrcamentosListPage() {
   const accountId = getParamFromUrl("account_id");
 
   return (
-    <div className="orcamento-app">
-      <div className="orcamento-header">
-        {EMPRESA_LOGO_URL && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={EMPRESA_LOGO_URL} alt={EMPRESA_NOME} className="orcamento-logo" />
-        )}
-        <div className="orcamento-title">
-          {EMPRESA_NOME && <div className="fw-semibold" style={{ fontSize: "1.1rem", opacity: 0.9 }}>{EMPRESA_NOME}</div>}
-          <h1>Lista de Orçamentos</h1>
-          <p className="orcamento-subtitle">Consulte, filtre e acompanhe seus orçamentos em tempo real</p>
-        </div>
-      </div>
-      <div className="orcamento-main" style={{ maxWidth: 900, width: "100%" }}>
-        <div className="orcamento-card" style={{ width: "100%", maxWidth: "100%" }}>
-          {loading ? (
-            <div>Carregando orçamentos...</div>
-          ) : erro ? (
-            <div className="orcamento-alert orcamento-alert-info">{erro}</div>
-          ) : (
-            <div className="orcamento-lista">
-              <table className="orcamento-tabela">
-                <thead>
-                  <tr>
-                    <th>Número</th>
-                    <th>Cliente</th>
-                    <th>Status</th>
-                    <th>Atualizado</th>
-                    <th>Ações</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {quotes.map((q) => (
-                    <tr key={q.id}>
-                      <td>{q.body?.idorcamento ?? q.internalNumber ?? q.id}</td>
-                      <td>{q.body?.cliente?.nome || q.body?.cliente?.nomefantasia || q.customer?.nome || 'Nome não disponível'}</td>
-                      <td>
-                        <span className={`orcamento-status orcamento-status-${((q.statusKey ?? "").toString()).toLowerCase() || 'indefinido'}`}>
-                          {q.statusLabel ?? q.statusKey ?? 'Indefinido'}
-                        </span>
-                      </td>
-                      <td>{new Date(q.updatedAt).toLocaleString("pt-BR")}</td>
-                      <td>
-                        <a
-                          className="btn btn-accent btn-sm"
-                          href={`/orcamento/${getQuoteIdentifier(q)}?chatid=${chatid}&account_id=${accountId}`}
-                        >Detalhes</a>
-                        { (q.chatwootConversationUrl || q.chatwootContactUrl) && (
-                          <a
-                            className="btn btn-ghost btn-sm"
-                            style={{ marginLeft: 8 }}
-                            href={q.chatwootConversationUrl ?? q.chatwootContactUrl ?? "#"}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >Abrir conversa</a>
-                        )}
-                      </td>
+    <>
+      <RecursosBootstrap />
+      <AdminShell
+        activeHref="/orcamento"
+        title="Lista de Orçamentos"
+        subtitle="Consulte, filtre e acompanhe seus orçamentos em tempo real"
+      >
+        <div className="pa-card">
+          <div className="pa-card-body pa-card-body-flush">
+            {loading ? (
+              <div className="text-center py-5">
+                <div className="spinner-border pa-spinner" role="status">
+                  <span className="visually-hidden">Carregando...</span>
+                </div>
+                <div className="mt-2">Carregando orçamentos...</div>
+              </div>
+            ) : erro ? (
+              <div className="pa-empty pa-empty-erro" role="alert">
+                <span>{erro}</span>
+              </div>
+            ) : quotes.length === 0 ? (
+              <div className="pa-empty">
+                <div>
+                  <div>Nenhum orçamento encontrado.</div>
+                  <div className="small text-muted">Crie um novo orçamento para começar.</div>
+                </div>
+              </div>
+            ) : (
+              <div className="pa-table-scroll">
+                <table className="pa-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Número</th>
+                      <th scope="col">Cliente</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Atualizado</th>
+                      <th scope="col">Ações</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                  </thead>
+                  <tbody>
+                    {quotes.map((q) => (
+                      <tr key={q.id}>
+                        <td>{q.body?.idorcamento ?? q.internalNumber ?? q.id}</td>
+                        <td className="pa-td-cliente">
+                          <span className="text-truncate">
+                            {q.body?.cliente?.nome || q.body?.cliente?.nomefantasia || q.customer?.nome || 'Nome não disponível'}
+                          </span>
+                        </td>
+                        <td>
+                          <span className={`pa-pill ${STATUS_PILL[((q.statusKey ?? "").toString()).toLowerCase()] ?? "pa-pill-secondary"}`}>
+                            {q.statusLabel ?? q.statusKey ?? 'Indefinido'}
+                          </span>
+                        </td>
+                        <td>{new Date(q.updatedAt).toLocaleString("pt-BR")}</td>
+                        <td>
+                          <a
+                            className="pa-link-btn"
+                            href={`/orcamento/${getQuoteIdentifier(q)}?chatid=${chatid}&account_id=${accountId}`}
+                          >Detalhes</a>
+                          { (q.chatwootConversationUrl || q.chatwootContactUrl) && (
+                            <a
+                              className="pa-link-btn ms-2"
+                              href={q.chatwootConversationUrl ?? q.chatwootContactUrl ?? "#"}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >Abrir conversa</a>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
-    </div>
+      </AdminShell>
+    </>
   );
 }
-
