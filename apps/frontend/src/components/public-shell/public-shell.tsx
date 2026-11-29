@@ -5,8 +5,9 @@ import { COR_PRIMARIA_PADRAO, corDoFoco, corDoTextoSobre, normalizarHex } from "
  * Layout das paginas voltadas ao cliente (Fase 58, D-04): sem sidebar, sem topbar, sem navegacao admin. Fundo creme,
  * cabecalho de marca no gradiente pastel e uma unica coluna centralizada (480px, ou 560px na pesquisa).
  *
- * So props, sem hooks e sem diretiva de cliente: o server component pesquisa/[token]/page.tsx tambem renderiza este
- * componente. As paginas cliente repassam os valores da configuracao da empresa. O Bootstrap NAO e carregado aqui; cada
+ * So props, sem hooks e sem diretiva de cliente: o client component pesquisa/[token]/pesquisa-cliente.tsx tambem
+ * renderiza este componente (o page.tsx so busca os dados). As paginas cliente repassam os valores da configuracao da
+ * empresa. O Bootstrap NAO e carregado aqui; cada
  * pagina escolhe o carregador com SRI ou o link de icones.
  *
  * A cor primaria do CTA vem so da prop (D-09); o texto do botao e o anel de foco seguem a regra D3 (contraste.ts), e

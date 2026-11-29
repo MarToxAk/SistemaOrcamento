@@ -5,7 +5,7 @@ type ChatwootGateEstadoProps = {
   validationMessage: string;
   // Frase mostrada quando nao ha mensagem especifica (novo/[id] usam outras frases).
   mensagemPadrao?: string;
-  // /orcamento mostra o link para /status; novo e [id] nao.
+  // /orcamento mostra o link para /status (painel admin de producao); novo, [id] e /propostas nao.
   mostrarLinkStatus?: boolean;
 };
 
@@ -47,7 +47,7 @@ export function ChatwootGateEstado({
                 <p className="mb-0 small text-muted">{validationMessage || mensagemPadrao}</p>
                 {mostrarLinkStatus && (
                   <a href="/status" className="btn btn-sm btn-outline-primary mt-3">
-                    Abrir painel publico de producao (/status)
+                    Abrir painel de produção (/status)
                   </a>
                 )}
               </div>

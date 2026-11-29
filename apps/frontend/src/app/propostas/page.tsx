@@ -243,6 +243,7 @@ export default function PropostasPage() {
         <ChatwootGateEstado
           validationState={gate.validationState}
           validationMessage={gate.validationMessage}
+          mostrarLinkStatus={false}
         />
       </>
     );
