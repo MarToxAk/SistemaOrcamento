@@ -10,8 +10,10 @@ export const LIMITE_CARACTERES_CSV = 20000;
 const ERRO_VAZIO = "O CSV está vazio.";
 const ERRO_CABECALHO = "O CSV precisa de cabeçalho com as colunas item e quantidade.";
 const ERRO_SEM_LINHAS = "O CSV não tem linhas de itens.";
-const ERRO_LINHAS = "A lista passa de 200 linhas. Cole em partes menores.";
-const ERRO_CARACTERES = "O texto passa de 20.000 caracteres. Cole a lista em partes menores.";
+const ERRO_LINHAS = "O arquivo passa de 200 linhas. Divida o arquivo em partes menores.";
+const ERRO_CARACTERES = "O arquivo passa de 20.000 caracteres. Divida o arquivo em partes menores.";
+const erroAspas = (linha: number) =>
+  `O CSV tem aspas sem fechamento (a partir da linha ${linha}). Feche as aspas e importe o arquivo de novo.`;
 const AVISO_CUSTO = "A coluna custo foi ignorada; preencha o custo na tabela.";
 
 export type ResultadoCsv =
@@ -35,14 +37,21 @@ interface LinhaCsv {
   linha: number;
 }
 
+interface SaidaTokenizador {
+  registros: LinhaCsv[];
+  /** Linha fisica onde abriu um campo entre aspas que nunca fechou; null quando todas as aspas fecharam. */
+  aspasAbertasNaLinha: number | null;
+}
+
 /** Tokenizador RFC 4180 de passagem unica: aspas protegem o separador, aspas duplas e quebras de linha. */
-function tokenizar(texto: string, separador: string): LinhaCsv[] {
+function tokenizar(texto: string, separador: string): SaidaTokenizador {
   const registros: LinhaCsv[] = [];
   let campos: string[] = [];
   let campo = "";
   let entreAspas = false;
   let linhaAtual = 1;
   let linhaInicio = 1;
+  let linhaAspas = 1;
   let i = 0;
 
   function fecharRegistro() {
@@ -78,6 +87,7 @@ function tokenizar(texto: string, separador: string): LinhaCsv[] {
     }
     if (c === '"' && campo === "") {
       entreAspas = true;
+      linhaAspas = linhaAtual;
       i += 1;
       continue;
     }
@@ -98,23 +108,42 @@ function tokenizar(texto: string, separador: string): LinhaCsv[] {
     i += 1;
   }
   if (campo !== "" || campos.length > 0) fecharRegistro();
-  return registros;
+  return { registros, aspasAbertasNaLinha: entreAspas ? linhaAspas : null };
 }
 
-/** Detecta o separador pela linha de cabecalho (fora de aspas): o que aparecer mais; empate fica com ";". */
+/**
+ * Detecta o separador pelo cabecalho: a primeira linha com conteudo (linhas em branco e linhas so de separadores
+ * antes dela sao ignoradas). Conta ; , e TAB fora de aspas; o que aparecer mais vence e o empate fica com ";".
+ */
 function detectarSeparador(texto: string): string {
   let pontoEVirgula = 0;
   let virgula = 0;
+  let tab = 0;
+  let conteudo = false;
   let entreAspas = false;
   for (let i = 0; i < texto.length; i += 1) {
     const c = texto[i];
-    if (c === '"') entreAspas = !entreAspas;
-    else if (!entreAspas) {
-      if (c === "\n" || c === "\r") break;
-      if (c === ";") pontoEVirgula += 1;
-      else if (c === ",") virgula += 1;
+    if (c === '"') {
+      entreAspas = !entreAspas;
+      continue;
     }
+    if (entreAspas) {
+      conteudo = true;
+      continue;
+    }
+    if (c === "\n" || c === "\r") {
+      if (conteudo) break;
+      pontoEVirgula = 0;
+      virgula = 0;
+      tab = 0;
+      continue;
+    }
+    if (c === ";") pontoEVirgula += 1;
+    else if (c === ",") virgula += 1;
+    else if (c === "\t") tab += 1;
+    else if (c.trim() !== "") conteudo = true;
   }
+  if (tab > pontoEVirgula && tab > virgula) return "\t";
   return virgula > pontoEVirgula ? "," : ";";
 }
 
@@ -145,7 +174,8 @@ function linhaEmBranco(campos: string[]): boolean {
 export function interpretarCsvItens(texto: string): ResultadoCsv {
   if (texto.trim() === "") return { ok: false, erro: ERRO_VAZIO };
 
-  const registros = tokenizar(texto, detectarSeparador(texto));
+  const { registros, aspasAbertasNaLinha } = tokenizar(texto, detectarSeparador(texto));
+  if (aspasAbertasNaLinha !== null) return { ok: false, erro: erroAspas(aspasAbertasNaLinha) };
   const naoVazios = registros.filter((r) => !linhaEmBranco(r.campos));
   if (naoVazios.length === 0) return { ok: false, erro: ERRO_VAZIO };
 

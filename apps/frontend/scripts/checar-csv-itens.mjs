@@ -121,7 +121,7 @@ caso("201 linhas de dados e recusado; 200 passa", () => {
   const corpo = (n) => Array.from({ length: n }, (_, i) => `Item ${i};1`).join("\n");
   assert.deepEqual(csv.interpretarCsvItens(`item;quantidade\n${corpo(201)}`), {
     ok: false,
-    erro: "A lista passa de 200 linhas. Cole em partes menores.",
+    erro: "O arquivo passa de 200 linhas. Divida o arquivo em partes menores.",
   });
   assert.equal(csv.interpretarCsvItens(`item;quantidade\n${corpo(200)}`).ok, true);
 });
@@ -129,13 +129,52 @@ caso("texto passa de 20.000 caracteres e recusado", () => {
   const nome = "x".repeat(150);
   const corpo = Array.from({ length: 190 }, () => `${nome};1`).join("\n");
   const r = csv.interpretarCsvItens(`item;quantidade\n${corpo}`);
-  assert.deepEqual(r, { ok: false, erro: "O texto passa de 20.000 caracteres. Cole a lista em partes menores." });
+  assert.deepEqual(r, { ok: false, erro: "O arquivo passa de 20.000 caracteres. Divida o arquivo em partes menores." });
 });
 caso("linha de dados com item ou quantidade vazios continua emitida", () => {
   const r = csv.interpretarCsvItens("item;quantidade\n;5\nCaneta;");
   assert.equal(r.ok, true);
   assert.equal(r.texto, ";5;UN\nCaneta;;UN");
   assert.deepEqual(r.linhasOrigem, [2, 3]);
+});
+
+// WR-03: separador pelo cabecalho (primeira linha com conteudo)
+caso("WR-03: linha em branco antes do cabecalho com virgula", () => {
+  const r = csv.interpretarCsvItens("\nitem,quantidade\nA,1\n");
+  assert.equal(r.ok, true);
+  assert.equal(r.texto, "A;1;UN");
+  assert.deepEqual(r.linhasOrigem, [3]);
+});
+caso("WR-03: varias linhas em branco, so espacos e so separadores antes do cabecalho", () => {
+  const r = csv.interpretarCsvItens("\r\n   \r\n,,\r\nitem,quantidade,unidade\r\nA,2,CX");
+  assert.equal(r.ok, true);
+  assert.equal(r.texto, "A;2;CX");
+});
+caso("WR-03: BOM seguido de linha em branco e cabecalho com virgula", () => {
+  const texto = csv.decodificarBytes(new Uint8Array([0xef, 0xbb, 0xbf, ...enc("\nitem,quantidade\nA,1")]));
+  assert.equal(csv.interpretarCsvItens(texto).ok, true);
+});
+caso("WR-03: cabecalho com ; continua valendo com linha em branco antes", () => {
+  const r = csv.interpretarCsvItens("\n\nitem;quantidade\nCaneta, azul;5");
+  assert.equal(r.ok, true);
+  assert.equal(r.texto, "Caneta, azul;5;UN");
+});
+
+// IN-02: TAB, aspas sem fechamento e copy de arquivo
+caso("IN-02: arquivo separado por TAB (texto do Excel)", () => {
+  const r = csv.interpretarCsvItens("item\tquantidade\tunidade\nPapel, A4\t10\tRESMA\nCaneta\t5");
+  assert.equal(r.ok, true);
+  assert.equal(r.texto, "Papel, A4;10;RESMA\nCaneta;5;UN");
+});
+caso("IN-02: aspas sem fechamento viram erro explicito com a linha de abertura", () => {
+  const r = csv.interpretarCsvItens('item;quantidade\nCaneta;5\n"Papel;2\nLapis;3');
+  assert.deepEqual(r, {
+    ok: false,
+    erro: "O CSV tem aspas sem fechamento (a partir da linha 3). Feche as aspas e importe o arquivo de novo.",
+  });
+});
+caso("IN-02: aspas bem fechadas (inclusive escapadas) nao disparam o erro", () => {
+  assert.equal(csv.interpretarCsvItens('item;quantidade\n"Pasta ""A4""";2').ok, true);
 });
 
 // limites duplicados e instrucao
