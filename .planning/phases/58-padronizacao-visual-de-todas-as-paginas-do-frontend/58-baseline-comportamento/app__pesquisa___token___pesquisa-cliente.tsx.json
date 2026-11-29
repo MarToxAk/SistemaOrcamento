@@ -19,7 +19,6 @@
     },
     "funcoes": [
       "BlocoGoogle",
-      "Cabecalho",
       "CartaoCupom",
       "ErroCarregamento",
       "Formulario",
@@ -50,5 +49,13 @@
       "nota"
     ]
   },
-  "aceitos": []
+  "aceitos": [
+    {
+      "em": "2026-11-29T18:21:11.775Z",
+      "motivo": "D-04: cabecalho local substituido pelo PublicShell",
+      "diferencas": [
+        "- funcoes: Cabecalho"
+      ]
+    }
+  ]
 }
