@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Script from "next/script";
-import { useEmpresa } from "@/lib/empresa";
+import AdminShell from "@/components/admin-shell/admin-shell";
+import EmpresaResumo from "@/components/admin-shell/empresa-resumo";
+import RecursosBootstrap from "@/components/recursos-bootstrap";
 
 type StatusOption = {
   value: string;
@@ -73,7 +74,6 @@ function showToast(message: string, type: "success" | "danger") {
 }
 
 export default function StatusPage() {
-  const { EMPRESA_NOME, EMPRESA_LOGO_URL } = useEmpresa();
   const [quotes, setQuotes] = useState<QuoteRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState("");
@@ -130,7 +130,7 @@ export default function StatusPage() {
         const data = JSON.parse(event.data) as { numeroordem?: string };
         const ordem = data?.numeroordem ?? "—";
         const label = `Pedido #${ordem} — ${new Date().toLocaleTimeString("pt-BR")}`;
-        showToast(`✅ Pagamento do Pedido #${ordem} confirmado no caixa!`, "success");
+        showToast(`Pagamento do Pedido #${ordem} confirmado no caixa!`, "success");
         try {
           localStorage.setItem(LS_LAST_PAYMENT, label);
           localStorage.removeItem(LS_DISMISSED);
@@ -286,60 +286,50 @@ export default function StatusPage() {
 
   return (
     <>
-      <Script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" strategy="beforeInteractive" />
-      <Script src="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.js" strategy="beforeInteractive" />
-      <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" />
-      <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" />
-
-      {/* Banner persistente */}
-      {lastPayment && !bannerDismissed && (
-        <div className="alert alert-success alert-dismissible d-flex align-items-center gap-2 mb-0 rounded-0 py-2 px-3" role="alert">
-          <i className="bi bi-cash-coin fs-5" />
-          <span><strong>Último pagamento no caixa:</strong> {lastPayment}</span>
-          <button type="button" className="btn-close ms-auto" aria-label="Fechar" onClick={dismissBanner} />
-        </div>
-      )}
-
-      <div className="container my-4">
-        <div className="orcamento-header d-flex align-items-center justify-content-between flex-wrap gap-3 p-3 rounded-top">
-          <div className="d-flex align-items-center gap-3 flex-wrap">
-            {EMPRESA_LOGO_URL && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={EMPRESA_LOGO_URL} alt={EMPRESA_NOME} className="logo-img" />
-            )}
-            <div>
-              {EMPRESA_NOME && <div className="fw-semibold" style={{ fontSize: "0.95rem", opacity: 0.9 }}>{EMPRESA_NOME}</div>}
-              <h3 className="mb-1">Produção de Orçamentos</h3>
-              <div className="small d-flex align-items-center gap-2">
-                <span className="badge bg-success-subtle text-success-emphasis">
-                  <i className="bi bi-broadcast me-1" />Tempo real
-                </span>
-                <span>Aprovados, em produção e prontos para entrega.</span>
-              </div>
-            </div>
-          </div>
-          <div className="d-flex align-items-center gap-2 flex-wrap">
+      <RecursosBootstrap />
+      <AdminShell
+        activeHref="/status"
+        title="Produção"
+        subtitle="Produção de Orçamentos"
+        actions={
+          <>
             <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => void fetchQuotes()} title="Atualizar lista">
-              <i className="bi bi-arrow-clockwise me-1" />Atualizar
+              <i className="bi bi-arrow-clockwise me-1" />Atualizar lista
             </button>
-            <a href="/contas-receber" className="btn btn-sm btn-outline-warning">
+            <a href="/contas-receber" className="btn btn-sm btn-outline-secondary">
               <i className="bi bi-receipt me-1" />Contas a Receber
             </a>
-            <a href="/orcamento/novo#condPagamento" className="btn btn-sm btn-success">
+            <a href="/orcamento/novo#condPagamento" className="btn btn-sm btn-outline-secondary">
               <i className="bi bi-plus-circle me-1" />Novo Orçamento
             </a>
-            <div className="text-end">
-              <div className="small">{visibleQuotes.length}/{quotes.length} orçamento(s)</div>
-              {efiStatus !== null && (
-                <span className={`badge ${efiStatus.enabled ? "bg-success" : "bg-danger"}`} title={efiStatus.message ?? ""}>
-                  EFI: {efiStatus.enabled ? "✓" : "✗"}
-                </span>
-              )}
-            </div>
+          </>
+        }
+      >
+        <EmpresaResumo />
+
+        {/* Banner persistente */}
+        {lastPayment && !bannerDismissed && (
+          <div className="pa-empty pa-empty-sucesso mb-3" role="alert">
+            <span><i className="bi bi-cash-coin me-2" /><strong>Último pagamento no caixa:</strong> {lastPayment}</span>
+            <button type="button" className="btn-close" aria-label="Fechar" onClick={dismissBanner} />
           </div>
+        )}
+
+        <div className="d-flex align-items-center flex-wrap gap-2 mb-3">
+          <span className="pa-pill pa-pill-success">
+            <i className="bi bi-broadcast me-1" />Tempo real
+          </span>
+          <span className="small text-muted">Aprovados, em produção e prontos para entrega.</span>
+          <span className="small text-muted ms-auto">{visibleQuotes.length}/{quotes.length} orçamento(s)</span>
+          {efiStatus !== null && (
+            <span className={`pa-pill ${efiStatus.enabled ? "pa-pill-success" : "pa-pill-danger"}`} title={efiStatus.message ?? ""}>
+              EFI: <i className={`bi ${efiStatus.enabled ? "bi-check-circle" : "bi-x-circle"}`} />
+            </span>
+          )}
         </div>
 
-        <div className="orcamento-section bg-white rounded-bottom shadow-sm p-4">
+        <div className="pa-card">
+          <div className="pa-card-body">
           {erro ? <div className="alert alert-danger mb-4">{erro}</div> : null}
 
           <div className="badge-filter-bar d-flex flex-wrap gap-2 mb-3" role="group" aria-label="Filtrar por tipo de pagamento">
@@ -446,8 +436,9 @@ export default function StatusPage() {
             </div>
             </>
           )}
+          </div>
         </div>
-      </div>
+      </AdminShell>
 
       <div id="toast-container" className="toast-container position-fixed bottom-0 end-0 p-3" style={{ zIndex: 1100 }} />
 
