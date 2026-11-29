@@ -90,7 +90,9 @@ export function violacoesLegado(fonte, { permitirStyle = false } = {}) {
   const m = fonte.match(RE_CLASSE_LEGADA);
   if (m) motivos.push(`classe legada "${m[0].slice(-30)}"`);
   for (const t of TEXTOS_LEGADOS) {
-    if (fonte.includes(t)) motivos.push(`texto legado "${t}"`);
+    // "pa-btn-accent" (classe padrao do AdminShell) contem "btn-accent": so conta o texto sem prefixo.
+    const re = new RegExp(`(?<![\\w-])${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
+    if (re.test(fonte)) motivos.push(`texto legado "${t}"`);
   }
   if (!permitirStyle && /<style[\s>]/.test(fonte)) motivos.push("elemento <style>");
   return motivos;
@@ -123,6 +125,8 @@ function autoteste() {
   assert.ok(violacoesLegado(`.orcamento-card { }`).length > 0);
   ok("chave orcamento-nao-encontrado nao e classe legada; className orcamento-header e");
 
+  assert.ok(violacoesLegado(`<button className="btn-accent">x</button>`).length > 0);
+  assert.deepEqual(violacoesLegado(`<button className="pa-btn-accent">x</button>`), []);
   assert.ok(violacoesLegado(`<style>x</style>`).length > 0);
   assert.deepEqual(violacoesLegado(`<style>x</style>`, { permitirStyle: true }), []);
   ok("<style> proibido salvo --permitir-style");
