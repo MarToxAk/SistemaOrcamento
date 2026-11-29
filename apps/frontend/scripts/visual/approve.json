@@ -1,0 +1,45 @@
+{
+  "rota": "/orcamento/[id]/approve",
+  "caminhoReal": "/orcamento/1001/approve?token=teste-token",
+  "slug": "approve",
+  "exigeBootstrap": true,
+  "botaoPrimario": ".pa-public-btn",
+  "api": [
+    {
+      "metodo": "GET",
+      "padrao": "/api/quotes/1001",
+      "status": 200,
+      "corpo": {
+        "approved": false,
+        "body": {
+          "idorcamento_interno": 1001,
+          "cliente": { "nome": "Maria das Dores Fernandes de Albuquerque Cavalcanti" },
+          "totais": { "valor": 1380.5 },
+          "itens": [
+            {
+              "produto": { "descricaocurta": "Cartao de visita 4x4 verniz localizado", "descricaoproduto": "" },
+              "quantidadeitem": 500,
+              "valoritem": 0.45,
+              "orcamentovalorfinalitem": 225
+            },
+            {
+              "produto": {
+                "descricaocurta": "Banner em lona 440g com acabamento em bastao e corda impressao digital alta resolucao tamanho 2x1m palavra_extremamente_longa_sem_espacos_para_testar_quebra_de_linha_em_390px",
+                "descricaoproduto": ""
+              },
+              "quantidadeitem": 2,
+              "valoritem": 577.75,
+              "orcamentovalorfinalitem": 1155.5
+            }
+          ]
+        }
+      }
+    },
+    {
+      "metodo": "POST",
+      "padrao": "/api/quotes/1001/approve",
+      "status": 200,
+      "corpo": {}
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "rota": "/orcamento/[id]/status",
+  "caminhoReal": "/orcamento/1001/status",
+  "slug": "status-publico",
+  "exigeBootstrap": true,
+  "api": [
+    {
+      "metodo": "GET",
+      "padrao": "/api/quotes/1001",
+      "status": 200,
+      "corpo": {
+        "statusKey": "em_producao",
+        "statusLabel": "Em Produção",
+        "saleExternalId": 7788,
+        "paymentConfirmedAt": "2026-11-27T15:30:00.000Z",
+        "updatedAt": "2026-11-28T10:15:00.000Z",
+        "body": {
+          "idorcamento_interno": 1001,
+          "cliente": { "nome": "Maria das Dores Fernandes de Albuquerque Cavalcanti" }
+        }
+      }
+    }
+  ]
+}
