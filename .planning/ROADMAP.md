@@ -510,7 +510,7 @@ padrao (ex.: /orcamento, /orcamento/novo, /orcamento/[id], /status, /cupons, Con
 Usar a skill ui-ux-pro-max no planejamento: /gsd-discuss-phase 58 -> /gsd-ui-phase 58 (UI-SPEC) -> /gsd-plan-phase 58.
 **Requirements**: TBD
 **Depends on:** Phase 57
-**Plans:** 19/20 plans executed
+**Plans:** 20/20 plans executed
 
 Plans:
 **Wave 1**
@@ -541,7 +541,7 @@ Plans:
 - [x] 58-19-PLAN.md — Pesquisa publica /pesquisa/[token] no PublicShell, so CSS de icones (Wave 4)
 
 **Wave 5** *(blocked on Wave 4 completion)*
-- [ ] 58-20-PLAN.md — Limpeza do globals.css, regra do body, ultimo emoji, correcao da nota de arquitetura e gate completo da fase com checklist de UAT (Wave 5)
+- [x] 58-20-PLAN.md — Limpeza do globals.css, regra do body, ultimo emoji, correcao da nota de arquitetura e gate completo da fase com checklist de UAT (Wave 5)
 
 ---
 
