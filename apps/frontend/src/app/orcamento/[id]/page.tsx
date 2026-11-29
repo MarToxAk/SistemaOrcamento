@@ -84,9 +84,21 @@ function formatarDataHoraSaoPaulo(iso: string | null | undefined): string {
 }
 
 const SITUACAO_PAGAMENTO_ROTULO: Record<PagamentoNfse["situacao"], { texto: string; classe: string }> = {
-  INTEGRAL: { texto: "Pagamento integral", classe: "bg-success" },
-  PARCIAL: { texto: "Pagamento parcial", classe: "bg-warning text-dark" },
-  SEM_PAGAMENTO: { texto: "Sem pagamento", classe: "bg-secondary" },
+  INTEGRAL: { texto: "Pagamento integral", classe: "pa-pill-success" },
+  PARCIAL: { texto: "Pagamento parcial", classe: "pa-pill-warning" },
+  SEM_PAGAMENTO: { texto: "Sem pagamento", classe: "pa-pill-secondary" },
+};
+
+// UI-SPEC: statusKey do orcamento -> variante de pa-pill (desconhecido cai em pa-pill-secondary).
+const STATUS_PILL: Record<string, string> = {
+  pendente: "pa-pill-warning",
+  enviado: "pa-pill-secondary",
+  aprovado: "pa-pill-success",
+  pagamento_parcial: "pa-pill-warning",
+  em_producao: "pa-pill-info",
+  pronto_para_entrega: "pa-pill-success",
+  entregue: "pa-pill-secondary",
+  cancelado: "pa-pill-danger",
 };
 
 function rotuloOrigemPagamento(origem: PagamentoNfse["origem"]): string {
@@ -99,10 +111,10 @@ function rotuloOrigemPagamento(origem: PagamentoNfse["origem"]): string {
 function PagamentoIdentificado({ pagamento }: { pagamento: PagamentoNfse }) {
   const selo = SITUACAO_PAGAMENTO_ROTULO[pagamento.situacao] ?? SITUACAO_PAGAMENTO_ROTULO.SEM_PAGAMENTO;
   return (
-    <div className="border rounded p-3 mb-3 bg-light">
+    <div className="pa-card pa-card-body mb-3">
       <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
         <h6 className="mb-0">Pagamento identificado</h6>
-        <span className={`badge ${selo.classe}`}>{selo.texto}</span>
+        <span className={`pa-pill ${selo.classe}`}>{selo.texto}</span>
       </div>
       <dl className="row mb-0 small">
         <dt className="col-sm-5">Valor pago</dt>
@@ -739,225 +751,248 @@ export default function OrcamentoDetailPage() {
             </div>
           )}
 
-          <div className="pa-card pa-card-body">
-            {loading ? <div className="text-muted">Carregando orçamento...</div> : null}
-            {error ? <div className="alert alert-danger">{error}</div> : null}
+          <div>
+            {loading ? <div className="pa-empty mb-3">Carregando orçamento...</div> : null}
+            {error ? <div className="pa-empty pa-empty-erro mb-3" role="alert">{error}</div> : null}
 
             {!loading && !error && body && (
               <>
-                <div className="row g-3 mb-4">
-                  <div className="col-md-4">
-                    <strong>Status:</strong>{" "}
-                    <span className="badge bg-light text-dark border me-2">{body.status ?? "-"}</span>
-                    {quote?.availableNextStatuses && quote.availableNextStatuses.length > 0 && (
-                      <div className="d-inline-block mt-1">
-                        <select
-                          className="form-select form-select-sm"
-                          style={{ maxWidth: 180 }}
-                          value=""
-                          disabled={statusSavingState === "saving"}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            e.target.value = "";
-                            if (v) void handleStatusChange(v);
-                          }}
-                        >
-                          <option value="">{statusSavingState === "saving" ? "Salvando..." : "Alterar status"}</option>
-                          {quote.availableNextStatuses.map((s) => (
-                            <option key={s.value} value={s.value}>{s.label}</option>
-                          ))}
-                        </select>
-                        {statusError && <div className="text-danger small mt-1">{statusError}</div>}
-                      </div>
-                    )}
+                <div className="pa-card">
+                  <div className="pa-card-header">
+                    <h2 className="h6 fw-semibold mb-0">Dados do orçamento</h2>
                   </div>
-                  <div className="col-md-4"><strong>Vendedor:</strong> {body.vendedorNome ?? "-"}</div>
-                  <div className="col-md-4"><strong>Data:</strong> {body.dataorcamento ? new Date(body.dataorcamento).toLocaleDateString("pt-BR") : "-"}</div>
+                  <div className="pa-card-body">
+                    <div className="row g-3 mb-3">
+                      <div className="col-md-4">
+                        <strong>Status:</strong>{" "}
+                        <span className={`pa-pill ${STATUS_PILL[(quote?.statusKey ?? "").toLowerCase()] ?? "pa-pill-secondary"} me-2`}>{body.status ?? "-"}</span>
+                        {quote?.availableNextStatuses && quote.availableNextStatuses.length > 0 && (
+                          <div className="d-inline-block mt-1">
+                            <select
+                              className="form-select form-select-sm"
+                              style={{ maxWidth: 180 }}
+                              value=""
+                              disabled={statusSavingState === "saving"}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                e.target.value = "";
+                                if (v) void handleStatusChange(v);
+                              }}
+                            >
+                              <option value="">{statusSavingState === "saving" ? "Salvando..." : "Alterar status"}</option>
+                              {quote.availableNextStatuses.map((s) => (
+                                <option key={s.value} value={s.value}>{s.label}</option>
+                              ))}
+                            </select>
+                            {statusError && <div className="text-danger small mt-1">{statusError}</div>}
+                          </div>
+                        )}
+                      </div>
+                      <div className="col-md-4 text-break"><strong>Vendedor:</strong> {body.vendedorNome ?? "-"}</div>
+                      <div className="col-md-4"><strong>Data:</strong> {body.dataorcamento ? new Date(body.dataorcamento).toLocaleDateString("pt-BR") : "-"}</div>
+                    </div>
+
+                    <div className="row g-3">
+                      <div className="col-md-4 text-break"><strong>Cliente:</strong> {body.cliente?.nome ?? "-"}</div>
+                      <div className="col-md-4 text-break"><strong>Telefone:</strong> {body.cliente?.telefone ?? "-"}</div>
+                      <div className="col-md-4 text-break"><strong>E-mail:</strong> {body.cliente?.email ?? "-"}</div>
+                      <div className="col-md-4"><strong>Validade:</strong> {body.validade ?? "-"}</div>
+                      <div className="col-md-4"><strong>Prazo entrega:</strong> {body.prazoEntrega ?? "-"}</div>
+                      <div className="col-md-4"><strong>Pagamento:</strong> {body.condicaoPagamento ?? "-"}</div>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="row g-3 mb-4">
-                  <div className="col-md-4"><strong>Cliente:</strong> {body.cliente?.nome ?? "-"}</div>
-                  <div className="col-md-4"><strong>Telefone:</strong> {body.cliente?.telefone ?? "-"}</div>
-                  <div className="col-md-4"><strong>E-mail:</strong> {body.cliente?.email ?? "-"}</div>
-                  <div className="col-md-4"><strong>Validade:</strong> {body.validade ?? "-"}</div>
-                  <div className="col-md-4"><strong>Prazo entrega:</strong> {body.prazoEntrega ?? "-"}</div>
-                  <div className="col-md-4"><strong>Pagamento:</strong> {body.condicaoPagamento ?? "-"}</div>
-                </div>
-
-                <h5>Itens</h5>
-                <div className="table-responsive mb-4">
-                  <table className="table table-bordered align-middle itens-table">
-                    <thead className="table-light">
-                      <tr>
-                        <th>#</th>
-                        <th>Descrição</th>
-                        <th>Qtd</th>
-                        <th>Valor</th>
-                        <th>Desconto</th>
-                        <th>Total</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {itens.map((item, idx) => (
-                        <tr key={`${item.sequenciaitem ?? idx}-${idx}`}>
-                          <td>{item.sequenciaitem ?? idx + 1}</td>
-                          <td>{item.produto?.descricaocurta || item.produto?.descricaoproduto || "-"}</td>
-                          <td>{Number(item.quantidadeitem ?? 0)}</td>
-                          <td>{Number(item.valoritem ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</td>
-                          <td>{Number(item.valordesconto ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</td>
-                          <td>{Number(item.orcamentovalorfinalitem ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="pa-card">
+                  <div className="pa-card-header">
+                    <h2 className="h6 fw-semibold mb-0">Itens</h2>
+                  </div>
+                  <div className="pa-card-body pa-card-body-flush">
+                    <div className="pa-table-scroll">
+                      <table className="pa-table align-middle">
+                        <thead>
+                          <tr>
+                            <th scope="col">#</th>
+                            <th scope="col">Descrição</th>
+                            <th scope="col">Qtd</th>
+                            <th scope="col">Valor</th>
+                            <th scope="col">Desconto</th>
+                            <th scope="col">Total</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {itens.map((item, idx) => (
+                            <tr key={`${item.sequenciaitem ?? idx}-${idx}`}>
+                              <td>{item.sequenciaitem ?? idx + 1}</td>
+                              <td className="text-break">{item.produto?.descricaocurta || item.produto?.descricaoproduto || "-"}</td>
+                              <td>{Number(item.quantidadeitem ?? 0)}</td>
+                              <td>{Number(item.valoritem ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</td>
+                              <td>{Number(item.valordesconto ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</td>
+                              <td>{Number(item.orcamentovalorfinalitem ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                  <div className="pa-card-body border-top">
+                    <div className="row g-3">
+                      <div className="col-md-4"><strong>Total:</strong> {Number(body.totais?.valor ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</div>
+                      <div className="col-md-4"><strong>Desconto:</strong> {Number(body.totais?.desconto ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</div>
+                      <div className="col-md-4"><strong>Acréscimo:</strong> {Number(body.totais?.valoracrescimo ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</div>
+                    </div>
+                    {body.observacoes ? <div className="mt-3 text-break"><strong>Observações:</strong> {body.observacoes}</div> : null}
+                  </div>
                 </div>
 
                 {carimbos.length > 0 && (
-                  <>
-                    <h5>Carimbos</h5>
-                    <ul className="list-group mb-4">
-                      {carimbos.map((carimbo, idx) => (
-                        <li key={`${carimbo.numero ?? idx}-${idx}`} className="list-group-item">
-                          <strong>{carimbo.numero ?? idx + 1}.</strong> {carimbo.carimbo ?? "-"}
-                          {carimbo.dimensoes ? ` - ${carimbo.dimensoes}` : ""}
-                          {carimbo.descricao ? ` - ${carimbo.descricao}` : ""}
-                        </li>
-                      ))}
-                    </ul>
-                  </>
+                  <div className="pa-card">
+                    <div className="pa-card-header">
+                      <h2 className="h6 fw-semibold mb-0">Carimbos</h2>
+                    </div>
+                    <div className="pa-card-body">
+                      <ul className="list-group">
+                        {carimbos.map((carimbo, idx) => (
+                          <li key={`${carimbo.numero ?? idx}-${idx}`} className="list-group-item text-break">
+                            <strong>{carimbo.numero ?? idx + 1}.</strong> {carimbo.carimbo ?? "-"}
+                            {carimbo.dimensoes ? ` - ${carimbo.dimensoes}` : ""}
+                            {carimbo.descricao ? ` - ${carimbo.descricao}` : ""}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
                 )}
 
-                <div className="row g-3 mb-4">
-                  <div className="col-md-4"><strong>Total:</strong> {Number(body.totais?.valor ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</div>
-                  <div className="col-md-4"><strong>Desconto:</strong> {Number(body.totais?.desconto ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</div>
-                  <div className="col-md-4"><strong>Acréscimo:</strong> {Number(body.totais?.valoracrescimo ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</div>
-                </div>
-
-                {body.observacoes ? <div className="alert alert-light"><strong>Observações:</strong> {body.observacoes}</div> : null}
-
                 {sendMessage ? (
-                  <div className={`alert ${sendingState === "success" ? "alert-success" : "alert-danger"} mb-3`}>
+                  <div className={`pa-empty ${sendingState === "success" ? "pa-empty-sucesso" : "pa-empty-erro"} mb-3`} role="status">
                     {sendMessage}
                   </div>
                 ) : null}
 
                 {nfseMsg ? (
-                  <div className={`alert ${nfseState === "sucesso" ? "alert-success" : "alert-danger"} mb-3`}>
-                    <i className={`bi ${nfseState === "sucesso" ? "bi-check-circle" : "bi-exclamation-triangle"} me-2`} />
-                    {nfseMsg}
+                  <div className={`pa-empty ${nfseState === "sucesso" ? "pa-empty-sucesso" : "pa-empty-erro"} mb-3`} role="status">
+                    <i className={`bi ${nfseState === "sucesso" ? "bi-check-circle" : "bi-exclamation-triangle"}`} />
+                    <span className="flex-grow-1 text-break">{nfseMsg}</span>
                   </div>
                 ) : null}
 
-                <div className="d-flex gap-2 flex-wrap align-items-center">
-                  {quote?.statusKey && quote.statusKey !== "CANCELADO" && !nfseNumero ? (
-                    <>
-                      <input
-                        id="nfse-xml-input"
-                        type="file"
-                        accept=".xml,application/xml,text/xml"
-                        style={{ display: "none" }}
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          e.target.value = "";
-                          if (file) void handleAnexarNfseFile(file);
-                        }}
-                      />
-                      <label
-                        htmlFor="nfse-xml-input"
-                        className={`btn btn-warning mb-0${nfseState === "enviando" ? " disabled" : ""}`}
-                      >
-                        {nfseState === "enviando" ? (
-                          <>
-                            <span className="spinner-border spinner-border-sm me-2" role="status" />
-                            Enviando XML...
-                          </>
-                        ) : (
-                          <>
-                            <i className="bi bi-file-earmark-arrow-up me-2" />
-                            Anexar NFS-e (XML)
-                          </>
-                        )}
-                      </label>
-                      <button
-                        type="button"
-                        className="btn btn-outline-warning mb-0"
-                        onClick={() => (emitirFormOpen ? fecharFormularioEmissao() : abrirFormularioEmissao())}
-                      >
-                        <i className="bi bi-lightning-charge me-2" />
-                        Emitir NFS-e automaticamente
-                      </button>
-                      {pagamentoNfse ? (
-                        <span
-                          className={`badge ${SITUACAO_PAGAMENTO_ROTULO[pagamentoNfse.situacao]?.classe ?? "bg-secondary"}`}
-                          title="Pagamento identificado do orçamento"
+                <div className="pa-card">
+                  <div className="pa-card-body">
+                    <div className="d-flex gap-2 flex-wrap align-items-center">
+                      {quote?.statusKey && quote.statusKey !== "CANCELADO" && !nfseNumero ? (
+                        <>
+                          <input
+                            id="nfse-xml-input"
+                            type="file"
+                            accept=".xml,application/xml,text/xml"
+                            style={{ display: "none" }}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = "";
+                              if (file) void handleAnexarNfseFile(file);
+                            }}
+                          />
+                          <label
+                            htmlFor="nfse-xml-input"
+                            className={`btn btn-outline-secondary mb-0${nfseState === "enviando" ? " disabled" : ""}`}
+                          >
+                            {nfseState === "enviando" ? (
+                              <>
+                                <span className="spinner-border spinner-border-sm me-2" role="status" />
+                                Enviando XML...
+                              </>
+                            ) : (
+                              <>
+                                <i className="bi bi-file-earmark-arrow-up me-2" />
+                                Anexar NFS-e (XML)
+                              </>
+                            )}
+                          </label>
+                          <button
+                            type="button"
+                            className="btn btn-outline-secondary mb-0"
+                            onClick={() => (emitirFormOpen ? fecharFormularioEmissao() : abrirFormularioEmissao())}
+                          >
+                            <i className="bi bi-lightning-charge me-2" />
+                            Emitir NFS-e automaticamente
+                          </button>
+                          {pagamentoNfse ? (
+                            <span
+                              className={`pa-pill ${SITUACAO_PAGAMENTO_ROTULO[pagamentoNfse.situacao]?.classe ?? "pa-pill-secondary"}`}
+                              title="Pagamento identificado do orçamento"
+                            >
+                              {pagamentoNfse.situacao === "SEM_PAGAMENTO"
+                                ? "Sem pagamento identificado"
+                                : `${formatarMoedaBrl(pagamentoNfse.valorPago)} pago via ${rotuloOrigemPagamento(pagamentoNfse.origem)}${pagamentoNfse.situacao === "PARCIAL" ? " (parcial)" : ""}`}
+                            </span>
+                          ) : pagamentoNfseEstado === "erro" ? (
+                            <span className="pa-pill pa-pill-secondary" title="Não foi possível consultar o pagamento">
+                              Pagamento não consultado
+                            </span>
+                          ) : null}
+                        </>
+                      ) : nfseNumero ? (
+                        <>
+                          <span className="btn btn-outline-success disabled">
+                            <i className="bi bi-check-circle me-2" />
+                            NFS-e #{nfseNumero}
+                          </span>
+                          {nfseLink ? (
+                            <a className="btn btn-outline-primary" href={nfseLink} target="_blank" rel="noreferrer">
+                              <i className="bi bi-box-arrow-up-right me-2" />
+                              Abrir XML
+                            </a>
+                          ) : null}
+                          <a className="btn btn-outline-primary" href={`/api/quotes/${encodeURIComponent(quoteId)}/nfse/pdf`}>
+                            <i className="bi bi-file-earmark-pdf me-2" />
+                            Baixar PDF (DANFSe)
+                          </a>
+                          <button type="button" className="btn btn-outline-danger" onClick={() => void handleRemoverNfse()}>
+                            <i className="bi bi-x-circle me-2" />
+                            Remover anexo
+                          </button>
+                        </>
+                      ) : null}
+                      {canEnviar ? (
+                        <button
+                          type="button"
+                          className="pa-btn-accent"
+                          onClick={() => void handleEnviar()}
+                          disabled={sendingState === "sending"}
                         >
-                          {pagamentoNfse.situacao === "SEM_PAGAMENTO"
-                            ? "Sem pagamento identificado"
-                            : `${formatarMoedaBrl(pagamentoNfse.valorPago)} pago via ${rotuloOrigemPagamento(pagamentoNfse.origem)}${pagamentoNfse.situacao === "PARCIAL" ? " (parcial)" : ""}`}
-                        </span>
-                      ) : pagamentoNfseEstado === "erro" ? (
-                        <span className="badge bg-secondary" title="Não foi possível consultar o pagamento">
-                          Pagamento não consultado
-                        </span>
+                          {sendingState === "sending" ? (
+                            <>
+                              <span className="spinner-border spinner-border-sm me-2" role="status" />
+                              Enviando...
+                            </>
+                          ) : (
+                            <>
+                              <i className="bi bi-send me-2" />
+                              Enviar ao Cliente
+                            </>
+                          )}
+                        </button>
                       ) : null}
-                    </>
-                  ) : nfseNumero ? (
-                    <>
-                      <span className="btn btn-outline-success disabled">
-                        <i className="bi bi-check-circle me-2" />
-                        NFS-e #{nfseNumero}
-                      </span>
-                      {nfseLink ? (
-                        <a className="btn btn-outline-primary" href={nfseLink} target="_blank" rel="noreferrer">
-                          <i className="bi bi-box-arrow-up-right me-2" />
-                          Abrir XML
-                        </a>
+                      {pdfViewerUrl ? (
+                        <button type="button" className="btn btn-outline-primary" onClick={() => setPdfModalOpen(true)}>
+                          Visualizar PDF
+                        </button>
                       ) : null}
-                      <a className="btn btn-outline-primary" href={`/api/quotes/${encodeURIComponent(quoteId)}/nfse/pdf`}>
-                        <i className="bi bi-file-earmark-pdf me-2" />
-                        Baixar PDF (DANFSe)
-                      </a>
-                      <button type="button" className="btn btn-outline-danger" onClick={() => void handleRemoverNfse()}>
-                        <i className="bi bi-x-circle me-2" />
-                        Remover anexo
-                      </button>
-                    </>
-                  ) : null}
-                  {canEnviar ? (
-                    <button
-                      type="button"
-                      className="btn btn-success"
-                      onClick={() => void handleEnviar()}
-                      disabled={sendingState === "sending"}
-                    >
-                      {sendingState === "sending" ? (
-                        <>
-                          <span className="spinner-border spinner-border-sm me-2" role="status" />
-                          Enviando...
-                        </>
-                      ) : (
-                        <>
-                          <i className="bi bi-send me-2" />
-                          Enviar ao Cliente
-                        </>
-                      )}
-                    </button>
-                  ) : null}
-                  {pdfViewerUrl ? (
-                    <button type="button" className="btn btn-primary" onClick={() => setPdfModalOpen(true)}>
-                      Visualizar PDF
-                    </button>
-                  ) : null}
-                  {documentoPdf?.publicUrl ? (
-                    <a className="btn btn-outline-dark" href={documentoPdf.publicUrl} target="_blank" rel="noreferrer">Abrir PDF</a>
-                  ) : null}
-                  <a className="btn btn-outline-secondary" href="/orcamento">Voltar para lista</a>
+                      {documentoPdf?.publicUrl ? (
+                        <a className="btn btn-outline-dark" href={documentoPdf.publicUrl} target="_blank" rel="noreferrer">Abrir PDF</a>
+                      ) : null}
+                      <a className="btn btn-outline-secondary" href="/orcamento">Voltar para lista</a>
+                    </div>
+                  </div>
                 </div>
 
                 {emitirFormOpen ? (
-                  <div className="card mt-3">
-                    <div className="card-body">
-                      <h6 className="card-title">Emitir NFS-e automaticamente</h6>
+                  <div className="pa-card mt-3">
+                    <div className="pa-card-header">
+                      <h2 className="h6 fw-semibold mb-0">Emitir NFS-e automaticamente</h2>
+                    </div>
+                    <div className="pa-card-body">
 
                       {pagamentoNfse ? (
                         <PagamentoIdentificado pagamento={pagamentoNfse} />
@@ -1172,7 +1207,7 @@ export default function OrcamentoDetailPage() {
                       <div className="d-flex gap-2 mt-3">
                         <button
                           type="button"
-                          className="btn btn-warning"
+                          className="pa-btn-accent"
                           disabled={emitirState === "enviando" || (modoLiberacaoSenha && !liberacaoSenhaCompleta)}
                           onClick={() => void handleEmitirNfseAutomatica()}
                         >
