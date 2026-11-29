@@ -9,6 +9,7 @@ import {
   decidirEstadoNoTimeout,
   ehAmbienteDeDesenvolvimento,
   extrairContextoDaMensagem,
+  resolverOrigemEsperada,
   type EstadoValidacao,
 } from "./chatwoot-gate-logica";
 
@@ -47,8 +48,29 @@ export function useChatwootGate(opcoes?: OpcoesChatwootGate) {
       setChatwootContactId(urlCtx.chatwootContactId);
     }
 
+    // WR-02: origem esperada do Chatwoot (so no modo estrito; /orcamento segue como esta).
+    const origemEsperada = exigirOrigemPai
+      ? resolverOrigemEsperada({
+          envOrigem: process.env.NEXT_PUBLIC_CHATWOOT_ORIGIN,
+          ancestorOrigins: window.location.ancestorOrigins,
+          referrer: document.referrer,
+          origemPropria: window.location.origin,
+        })
+      : null;
+
     const handleMessage = (event: MessageEvent) => {
-      if (!aceitaMensagem({ source: event.source, pai: window.parent, exigirOrigemPai })) return;
+      if (
+        !aceitaMensagem({
+          source: event.source,
+          pai: window.parent,
+          exigirOrigemPai,
+          origem: event.origin,
+          origemEsperada,
+          janelaPropria: window,
+        })
+      ) {
+        return;
+      }
 
       const ctx = extrairContextoDaMensagem(event.data);
       if (!ctx) return;

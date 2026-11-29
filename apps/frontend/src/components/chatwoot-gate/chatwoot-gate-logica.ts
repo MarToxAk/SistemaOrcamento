@@ -133,13 +133,65 @@ export function decidirEstadoNoTimeout(entrada: {
   return null;
 }
 
-// Regra de origem da mensagem (D-22). Frouxo (/orcamento hoje): qualquer origem passa.
-// Estrito: so mensagens cuja origem e a janela pai.
+// Regra de origem da mensagem (D-22, WR-02). Frouxo (/orcamento hoje): qualquer origem passa.
+// Estrito: so mensagens cuja janela e a janela pai (e nao a propria pagina) e, quando a origem
+// esperada do pai e conhecida, cuja `event.origin` e exatamente essa origem.
 export function aceitaMensagem(entrada: {
   source: unknown;
   pai: unknown;
   exigirOrigemPai: boolean;
+  /** `event.origin` da mensagem. */
+  origem?: string | null;
+  /** Origem esperada do pai (ver `resolverOrigemEsperada`); ausente = so a checagem da janela. */
+  origemEsperada?: string | null;
+  /** A janela da propria pagina: no topo `window.parent === window`, e o proprio frame nao e um pai valido. */
+  janelaPropria?: unknown;
 }): boolean {
   if (!entrada.exigirOrigemPai) return true;
-  return entrada.source !== null && entrada.source !== undefined && entrada.source === entrada.pai;
+  if (entrada.source === null || entrada.source === undefined) return false;
+  if (entrada.janelaPropria !== undefined && entrada.source === entrada.janelaPropria) return false;
+  if (entrada.source !== entrada.pai) return false;
+  if (typeof entrada.origemEsperada === "string" && entrada.origemEsperada !== "") {
+    return entrada.origem === entrada.origemEsperada;
+  }
+  return true;
+}
+
+const ORIGEM_INVALIDA = "origem-invalida-configurada";
+
+function origemDeUrl(valor: string): string | null {
+  try {
+    const o = new URL(valor).origin;
+    return o && o !== "null" ? o : null;
+  } catch {
+    return null;
+  }
+}
+
+// Origem esperada do Chatwoot que hospeda o iframe (WR-02). Prioridade:
+//  1. NEXT_PUBLIC_CHATWOOT_ORIGIN, quando definida (valor invalido => nada passa, falha fechada);
+//  2. location.ancestorOrigins[0] (origem do pai imediato, quando o navegador expoe);
+//  3. origem de document.referrer, ignorada se for a propria origem da pagina (navegacao interna no iframe);
+//  4. null: so a checagem da janela (comportamento anterior).
+export function resolverOrigemEsperada(entrada: {
+  envOrigem?: string | null;
+  ancestorOrigins?: ArrayLike<string> | null;
+  referrer?: string | null;
+  origemPropria?: string | null;
+}): string | null {
+  const env = typeof entrada.envOrigem === "string" ? entrada.envOrigem.trim() : "";
+  if (env !== "") return origemDeUrl(env) ?? ORIGEM_INVALIDA;
+
+  const ancestral = entrada.ancestorOrigins && entrada.ancestorOrigins.length > 0 ? entrada.ancestorOrigins[0] : null;
+  if (typeof ancestral === "string" && ancestral !== "") {
+    const o = origemDeUrl(ancestral);
+    if (o) return o;
+  }
+
+  const referrer = typeof entrada.referrer === "string" ? entrada.referrer.trim() : "";
+  if (referrer !== "") {
+    const o = origemDeUrl(referrer);
+    if (o && o !== entrada.origemPropria) return o;
+  }
+  return null;
 }

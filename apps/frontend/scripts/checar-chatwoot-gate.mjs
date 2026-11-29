@@ -135,6 +135,56 @@ caso("origem: modo estrito so aceita window.parent", () => {
   assert.equal(g.aceitaMensagem({ source: undefined, pai, exigirOrigemPai: true }), false);
 });
 
+// WR-02: origem do pai no modo estrito
+const ORIGEM = "https://chat.exemplo.com.br";
+caso("origem: com origem esperada, event.origin igual passa e diferente e recusada", () => {
+  const base = { source: pai, pai, exigirOrigemPai: true, origemEsperada: ORIGEM };
+  assert.equal(g.aceitaMensagem({ ...base, origem: ORIGEM }), true);
+  assert.equal(g.aceitaMensagem({ ...base, origem: "https://evil.example" }), false);
+  assert.equal(g.aceitaMensagem({ ...base, origem: "https://chat.exemplo.com.br.evil.example" }), false);
+  assert.equal(g.aceitaMensagem({ ...base, origem: undefined }), false);
+});
+caso("origem: sem origem esperada cai so na checagem da janela", () => {
+  assert.equal(g.aceitaMensagem({ source: pai, pai, exigirOrigemPai: true, origem: "https://qualquer.example", origemEsperada: null }), true);
+  assert.equal(g.aceitaMensagem({ source: outra, pai, exigirOrigemPai: true, origem: ORIGEM, origemEsperada: ORIGEM }), false);
+});
+caso("origem: a propria janela nunca e um pai valido (pagina no topo)", () => {
+  assert.equal(g.aceitaMensagem({ source: pai, pai, exigirOrigemPai: true, janelaPropria: pai }), false);
+  assert.equal(g.aceitaMensagem({ source: pai, pai, exigirOrigemPai: true, janelaPropria: outra }), true);
+});
+caso("origem: modo leniente ignora origem esperada (/orcamento intacto)", () => {
+  assert.equal(g.aceitaMensagem({ source: null, pai, exigirOrigemPai: false, origem: "https://evil.example", origemEsperada: ORIGEM, janelaPropria: pai }), true);
+});
+caso("resolverOrigemEsperada: env vence, com barra final e caminho normalizados", () => {
+  assert.equal(
+    g.resolverOrigemEsperada({ envOrigem: "https://chat.exemplo.com.br/", ancestorOrigins: ["https://outro.example"], referrer: "https://x.example/a" }),
+    ORIGEM,
+  );
+});
+caso("resolverOrigemEsperada: env invalida falha fechada (nenhuma origem real casa)", () => {
+  const o = g.resolverOrigemEsperada({ envOrigem: "isto nao e url" });
+  assert.ok(typeof o === "string" && o !== ORIGEM && !o.startsWith("http"));
+  assert.equal(g.aceitaMensagem({ source: pai, pai, exigirOrigemPai: true, origem: ORIGEM, origemEsperada: o }), false);
+});
+caso("resolverOrigemEsperada: ancestorOrigins[0] vence o referrer", () => {
+  assert.equal(
+    g.resolverOrigemEsperada({ ancestorOrigins: [ORIGEM + "/"], referrer: "https://x.example/a" }),
+    ORIGEM,
+  );
+});
+caso("resolverOrigemEsperada: usa a origem do referrer quando nao ha ancestorOrigins", () => {
+  assert.equal(g.resolverOrigemEsperada({ referrer: "https://chat.exemplo.com.br/app/accounts/1/conversations/9" }), ORIGEM);
+  assert.equal(g.resolverOrigemEsperada({ ancestorOrigins: [], referrer: ORIGEM + "/" }), ORIGEM);
+});
+caso("resolverOrigemEsperada: referrer da propria pagina (navegacao interna) e ignorado", () => {
+  assert.equal(g.resolverOrigemEsperada({ referrer: "https://app.exemplo.com.br/propostas", origemPropria: "https://app.exemplo.com.br" }), null);
+});
+caso("resolverOrigemEsperada: sem nenhuma fonte devolve null", () => {
+  assert.equal(g.resolverOrigemEsperada({}), null);
+  assert.equal(g.resolverOrigemEsperada({ envOrigem: "  ", referrer: "", ancestorOrigins: null }), null);
+  assert.equal(g.resolverOrigemEsperada({ referrer: "lixo" }), null);
+});
+
 // equivalencia estatica de /orcamento (D-21): o handshake saiu da pagina e vive no hook
 const raiz = new URL("../src/", import.meta.url);
 const paginaOrcamento = readFileSync(new URL("app/orcamento/page.tsx", raiz), "utf8");
@@ -151,6 +201,10 @@ caso("estatico: /orcamento nao tem mais o handshake inline", () => {
   assert.ok(!paginaOrcamento.includes("window.setTimeout"), "timer ainda na pagina");
   assert.ok(!/\b1200\b/.test(paginaOrcamento), "atraso 1200 ainda na pagina");
   assert.ok(!paginaOrcamento.includes("Autenticando com Chatwoot"), "markup do gate ainda na pagina");
+});
+caso("estatico: o hook so le a origem do Chatwoot no modo estrito e le o env literal (inlinado pelo Next)", () => {
+  assert.ok(arquivoHook.includes("process.env.NEXT_PUBLIC_CHATWOOT_ORIGIN"), "env NEXT_PUBLIC_CHATWOOT_ORIGIN ausente");
+  assert.ok(arquivoHook.includes("exigirOrigemPai\n      ? resolverOrigemEsperada("), "origem so no modo estrito");
 });
 caso("estatico: o hook posta fetch-info para window.parent com alvo '*' exatamente duas vezes", () => {
   const n = (arquivoHook.match(/window\.parent\?\.postMessage\([^;]*,\s*"\*"\)/g) ?? []).length;
