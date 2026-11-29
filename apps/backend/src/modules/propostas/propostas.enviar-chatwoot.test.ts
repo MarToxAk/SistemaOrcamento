@@ -15,6 +15,11 @@ const CONVERSA = 999999001;
 const ID = "11111111-1111-4111-8111-111111111111";
 const OBJETO = "propostas/P-0012/Proposta-P-0012.pdf";
 const PDF = Buffer.from("%PDF-1.7 conteudo-sigiloso-do-cliente");
+const TELEFONE_CLIENTE = "+5513999990001";
+
+function conversaDo(telefone: string | null, extra: { email?: string | null; identifier?: string | null } = {}) {
+  return { status: "open", meta: { sender: { id: 7, phone_number: telefone, email: extra.email ?? null, identifier: extra.identifier ?? null } } };
+}
 
 type Mocks = {
   prisma: { proposta: { findUnique: jest.Mock; update: jest.Mock } };
@@ -31,14 +36,25 @@ function criar(): { service: PropostasChatwootService; m: Mocks } {
   m.prisma.proposta.update.mockResolvedValue({});
   m.pdf.existeOficial.mockResolvedValue(true);
   m.pdf.baixarOficial.mockResolvedValue(PDF);
-  m.chatwoot.getConversation.mockResolvedValue({ status: "open" });
+  m.chatwoot.getConversation.mockResolvedValue(conversaDo(TELEFONE_CLIENTE));
   m.chatwoot.sendAttachment.mockResolvedValue({ enabled: true, response: { id: 1 } });
   const service = new PropostasChatwootService(m.prisma as any, m.pdf as any, m.chatwoot as any);
   return { service, m };
 }
 
 function proposta(extra: Record<string, unknown> = {}) {
-  return { id: ID, status: "ENVIADA", numeroProposta: 12, idorcamentoAthos: null, pdfObjectName: OBJETO, ...extra };
+  return {
+    id: ID,
+    status: "ENVIADA",
+    numeroProposta: 12,
+    idorcamentoAthos: null,
+    pdfObjectName: OBJETO,
+    contatoTelefone: "(13) 99999-0001",
+    contatoEmail: null,
+    clienteSnapshot: null,
+    clienteOverride: null,
+    ...extra,
+  };
 }
 
 async function falha(promessa: Promise<unknown>): Promise<PropostaError> {
@@ -252,7 +268,98 @@ describe("PropostasChatwootService.enviar (Fase 58, D-17 D-24 D-25 D-26)", () =>
     });
   });
 
-  describe("limite de envios (D-25b)", () => {
+  describe("vinculo da conversa com o cliente (CR-01)", () => {
+    it("casa pelo telefone: +55, mascara e 9o digito nao atrapalham", async () => {
+      const { service, m } = criar();
+      m.prisma.proposta.findUnique.mockResolvedValue(proposta({ contatoTelefone: "13 9999-90001" }));
+      m.chatwoot.getConversation.mockResolvedValue(conversaDo("+55 13 99999-0001"));
+      const r = await service.enviar(ID, CONVERSA);
+      expect(r.enviada).toBe(true);
+      expect(m.chatwoot.sendAttachment).toHaveBeenCalledTimes(1);
+    });
+
+    it("casa pelo telefone do snapshot do Athos", async () => {
+      const { service, m } = criar();
+      m.prisma.proposta.findUnique.mockResolvedValue(
+        proposta({ contatoTelefone: null, clienteSnapshot: { razaoSocial: "X", telefone: "(13) 3333-4444 / (13) 99999-0001" } }),
+      );
+      const r = await service.enviar(ID, CONVERSA);
+      expect(r.enviada).toBe(true);
+    });
+
+    it("casa pelo e-mail (sem caixa e sem espacos), inclusive quando o telefone da conversa e outro", async () => {
+      const { service, m } = criar();
+      m.prisma.proposta.findUnique.mockResolvedValue(
+        proposta({ contatoTelefone: null, contatoEmail: "Compras@Orgao.gov.br" }),
+      );
+      m.chatwoot.getConversation.mockResolvedValue(conversaDo("+5511988887777", { email: "  compras@orgao.GOV.br " }));
+      const r = await service.enviar(ID, CONVERSA);
+      expect(r.enviada).toBe(true);
+      expect(m.chatwoot.sendAttachment).toHaveBeenCalledTimes(1);
+    });
+
+    it("casa pelo e-mail do clienteOverride e pelo identifier do WhatsApp", async () => {
+      const { service, m } = criar();
+      m.prisma.proposta.findUnique.mockResolvedValue(
+        proposta({ contatoTelefone: null, clienteOverride: { email: "x@y.com", telefone: "13999990001" } }),
+      );
+      m.chatwoot.getConversation.mockResolvedValue(conversaDo(null, { identifier: "5513999990001@s.whatsapp.net" }));
+      const r = await service.enviar(ID, CONVERSA);
+      expect(r.enviada).toBe(true);
+    });
+
+    it("conversa de outro cliente: 409 CONVERSA_DE_OUTRO_CLIENTE sem envio", async () => {
+      const { service, m } = criar();
+      m.prisma.proposta.findUnique.mockResolvedValue(proposta());
+      m.chatwoot.getConversation.mockResolvedValue(conversaDo("+5511977776666", { email: "outro@cliente.com" }));
+      const e = await falha(service.enviar(ID, CONVERSA));
+      expect(e.codigo).toBe("CONVERSA_DE_OUTRO_CLIENTE");
+      expect(e.getStatus()).toBe(409);
+      expect((e.getResponse() as any).mensagem).toBe("Esta conversa do Chatwoot não é do cliente desta proposta.");
+      expect(m.pdf.baixarOficial).not.toHaveBeenCalled();
+      semEnvio(m);
+    });
+
+    it("conversa sem telefone nem e-mail do remetente: recusa (fecha por padrao)", async () => {
+      const { service, m } = criar();
+      m.prisma.proposta.findUnique.mockResolvedValue(proposta());
+      m.chatwoot.getConversation.mockResolvedValue({ status: "open" });
+      const e = await falha(service.enviar(ID, CONVERSA));
+      expect(e.codigo).toBe("CONVERSA_DE_OUTRO_CLIENTE");
+      semEnvio(m);
+    });
+
+    it("proposta sem telefone nem e-mail: 409 CLIENTE_SEM_CONTATO sem envio", async () => {
+      const { service, m } = criar();
+      m.prisma.proposta.findUnique.mockResolvedValue(proposta({ contatoTelefone: null, contatoEmail: null }));
+      const e = await falha(service.enviar(ID, CONVERSA));
+      expect(e.codigo).toBe("CLIENTE_SEM_CONTATO");
+      expect(e.getStatus()).toBe(409);
+      expect((e.getResponse() as any).mensagem).toBe("Informe o telefone ou o e-mail do cliente na proposta para enviar pelo Chatwoot.");
+      semEnvio(m);
+    });
+
+    it("conversa inexistente continua 404, antes do vinculo", async () => {
+      const { service, m } = criar();
+      m.prisma.proposta.findUnique.mockResolvedValue(proposta({ contatoTelefone: null }));
+      m.chatwoot.getConversation.mockRejectedValue({ response: { status: 404 } });
+      const e = await falha(service.enviar(ID, CONVERSA));
+      expect(e.codigo).toBe("CONVERSA_NAO_ENCONTRADA");
+    });
+
+    it("o log da recusa nao carrega telefone nem e-mail", async () => {
+      const { service, m } = criar();
+      m.prisma.proposta.findUnique.mockResolvedValue(proposta({ contatoEmail: "privado@cliente.com" }));
+      m.chatwoot.getConversation.mockResolvedValue(conversaDo("+5511977776666", { email: "outro@cliente.com" }));
+      await falha(service.enviar(ID, CONVERSA));
+      const linhas = warnSpy.mock.calls.map((c) => c.map(String).join(" ")).join("\n");
+      expect(linhas).not.toContain("99999-0001");
+      expect(linhas).not.toContain("977776666");
+      expect(linhas).not.toContain("@cliente.com");
+    });
+  });
+
+  describe("limite de envios (D-25b, WR-01)", () => {
     beforeEach(() => {
       jest.useFakeTimers().setSystemTime(new Date("2026-06-01T12:00:00Z"));
     });
@@ -263,12 +370,10 @@ describe("PropostasChatwootService.enviar (Fase 58, D-17 D-24 D-25 D-26)", () =>
       for (let i = 0; i < 3; i += 1) await service.enviar(ID, CONVERSA);
       m.chatwoot.getConversation.mockClear();
       m.chatwoot.sendAttachment.mockClear();
-      m.prisma.proposta.findUnique.mockClear();
 
       const e = await falha(service.enviar(ID, CONVERSA));
       expect(e.codigo).toBe("ENVIO_LIMITE");
       expect(e.getStatus()).toBe(429);
-      expect(m.prisma.proposta.findUnique).not.toHaveBeenCalled();
       expect(m.chatwoot.getConversation).not.toHaveBeenCalled();
       expect(m.chatwoot.sendAttachment).not.toHaveBeenCalled();
 
@@ -278,21 +383,36 @@ describe("PropostasChatwootService.enviar (Fase 58, D-17 D-24 D-25 D-26)", () =>
       expect(m.chatwoot.sendAttachment).toHaveBeenCalledTimes(1);
     });
 
-    it("a 21a chamada global em 60 s e recusada", async () => {
+    it("a 61a chamada global em 60 s e recusada (limite global alto: 60)", async () => {
       const { service, m } = criar();
       m.prisma.proposta.findUnique.mockImplementation(async ({ where }: any) => proposta({ id: where.id }));
-      const ids = Array.from({ length: 7 }, (_, i) => `00000000-0000-4000-8000-00000000000${i}`);
+      const ids = Array.from({ length: 21 }, (_, i) => `00000000-0000-4000-8000-0000000000${String(i).padStart(2, "0")}`);
       let feitas = 0;
       for (const id of ids) {
-        for (let j = 0; j < 3 && feitas < 20; j += 1) {
+        for (let j = 0; j < 3 && feitas < 60; j += 1) {
           await service.enviar(id, CONVERSA);
           feitas += 1;
         }
       }
-      expect(feitas).toBe(20);
-      const e = await falha(service.enviar(ids[6], CONVERSA));
+      expect(feitas).toBe(60);
+      const e = await falha(service.enviar(ids[20], CONVERSA));
       expect(e.codigo).toBe("ENVIO_LIMITE");
       expect(e.getStatus()).toBe(429);
+    });
+
+    it("UUIDs inexistentes contam no limite global mas nao consomem o limite de nenhuma proposta", async () => {
+      const { service, m } = criar();
+      m.prisma.proposta.findUnique.mockImplementation(async ({ where }: any) => (where.id === ID ? proposta() : null));
+      for (let i = 0; i < 59; i += 1) {
+        const e = await falha(service.enviar(`aaaaaaaa-aaaa-4aaa-8aaa-${String(i).padStart(12, "0")}`, CONVERSA));
+        expect(e.codigo).toBe("PROPOSTA_NAO_ENCONTRADA");
+      }
+      // a 60a tentativa global ainda cabe e uma proposta valida nao perdeu nenhuma das suas 3
+      const r = await service.enviar(ID, CONVERSA);
+      expect(r.enviada).toBe(true);
+      // a 61a tentativa global e recusada, mesmo sendo de uma proposta valida
+      const e = await falha(service.enviar(ID, CONVERSA));
+      expect(e.codigo).toBe("ENVIO_LIMITE");
     });
 
     it("depois de 60 s a janela libera", async () => {
@@ -305,7 +425,7 @@ describe("PropostasChatwootService.enviar (Fase 58, D-17 D-24 D-25 D-26)", () =>
       expect(r.enviada).toBe(true);
     });
 
-    it("tentativas recusadas pelas travas de status e PDF tambem contam (o limitador roda antes da consulta)", async () => {
+    it("tentativas recusadas pelas travas de status e PDF tambem contam no limite da proposta", async () => {
       const { service, m } = criar();
       m.prisma.proposta.findUnique.mockResolvedValue(proposta({ status: "CANCELADA" }));
       for (let i = 0; i < 3; i += 1) {

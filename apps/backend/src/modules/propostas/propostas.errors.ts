@@ -24,7 +24,9 @@ export type PropostaCodigo =
   | "CHATWOOT_INDISPONIVEL"
   | "CONVERSA_NAO_ENCONTRADA"
   | "CHATWOOT_FALHA"
-  | "ENVIO_LIMITE";
+  | "ENVIO_LIMITE"
+  | "CLIENTE_SEM_CONTATO"
+  | "CONVERSA_DE_OUTRO_CLIENTE";
 
 /** Erro legivel pelo frontend: corpo { statusCode, codigo, mensagem } (mesmo formato de OrcamentoAthosError). */
 export class PropostaError extends HttpException {

@@ -4,6 +4,7 @@ import { PrismaService } from "../database/prisma.service";
 import { ChatwootService } from "../integrations/chatwoot/chatwoot.service";
 import { PropostaError } from "./propostas.errors";
 import { numeroExibicaoProposta } from "./propostas-numero.util";
+import { contatosDaConversa, contatosDaProposta, conversaEhDoCliente } from "./propostas-chatwoot-contato.util";
 import { LimitadorEnvio } from "./propostas-envio-limite.util";
 import { PropostasPdfService } from "./propostas-pdf.service";
 
@@ -26,7 +27,10 @@ const STATUS_SEM_ENVIO: readonly string[] = ["RASCUNHO", "CANCELADA"];
 @Injectable()
 export class PropostasChatwootService {
   private readonly logger = new Logger(PropostasChatwootService.name);
-  private readonly limitador = new LimitadorEnvio({ porChave: 3, global: 20, janelaMs: 60_000 });
+  /** Por proposta: so ids de propostas que existem consomem este limite (WR-01). O teto global fica no outro limitador. */
+  private readonly limitador = new LimitadorEnvio({ porChave: 3, global: Number.MAX_SAFE_INTEGER, janelaMs: 60_000 });
+  /** Global: conta toda tentativa, ate de UUID inexistente, com teto alto para um ataque nao travar o recurso por muito tempo. */
+  private readonly limitadorGlobal = new LimitadorEnvio({ porChave: 60, global: 60, janelaMs: 60_000 });
 
   constructor(
     private readonly prisma: PrismaService,
@@ -35,18 +39,24 @@ export class PropostasChatwootService {
   ) {}
 
   async enviar(id: string, conversationId: number): Promise<PropostaEnviadaChatwoot> {
-    // 1. Limite primeiro: tentativas recusadas pelas demais travas tambem contam.
-    const limite = this.limitador.tentar(id);
-    if (!limite.permitido) {
-      this.logger.warn(`Envio recusado por limite (${limite.motivo}): proposta ${id}, conversa ${conversationId}.`);
+    // 1. Teto global primeiro: conta toda tentativa, inclusive de ids que nao existem.
+    if (!this.limitadorGlobal.tentar("global").permitido) {
+      this.logger.warn(`Envio recusado por limite (GLOBAL): proposta ${id}, conversa ${conversationId}.`);
       throw new PropostaError("ENVIO_LIMITE", "Muitos envios em sequencia. Aguarde um minuto e tente de novo.", 429);
     }
 
-    // 2. Proposta, PDF e status (D-24).
+    // 2. Proposta: so ids validos consomem o limite por proposta (WR-01).
     const proposta = await this.prisma.proposta.findUnique({ where: { id } });
     if (!proposta) {
       throw new PropostaError("PROPOSTA_NAO_ENCONTRADA", "Proposta nao encontrada.", 404);
     }
+    // Tentativas recusadas pelas demais travas tambem contam no limite da proposta.
+    if (!this.limitador.tentar(id).permitido) {
+      this.logger.warn(`Envio recusado por limite (CHAVE): proposta ${id}, conversa ${conversationId}.`);
+      throw new PropostaError("ENVIO_LIMITE", "Muitos envios em sequencia. Aguarde um minuto e tente de novo.", 429);
+    }
+
+    // 3. PDF e status (D-24).
     if (!proposta.pdfObjectName) {
       throw new PropostaError("PDF_INDISPONIVEL", "Gere o PDF antes de enviar.", 409);
     }
@@ -65,10 +75,11 @@ export class PropostasChatwootService {
       );
     }
 
-    // 3. A conversa precisa existir (D-25a).
-    await this.verificarConversa(id, conversationId);
+    // 4. A conversa precisa existir (D-25a) e ser do cliente da proposta (CR-01).
+    const conversa = await this.verificarConversa(id, conversationId);
+    this.verificarVinculo(id, conversationId, proposta, conversa);
 
-    // 4. Envio do objeto armazenado (nunca regenera).
+    // 5. Envio do objeto armazenado (nunca regenera).
     const buffer = await this.propostasPdf.baixarOficial(proposta.pdfObjectName);
     const numero = numeroExibicaoProposta(proposta);
     let resultado: { enabled?: boolean } | undefined;
@@ -85,7 +96,7 @@ export class PropostasChatwootService {
       throw new PropostaError("CHATWOOT_INDISPONIVEL", "Chatwoot nao esta configurado.", 503);
     }
 
-    // 5. Trilha de auditoria (D-26): falha aqui nao desfaz a mensagem ja entregue.
+    // 6. Trilha de auditoria (D-26): falha aqui nao desfaz a mensagem ja entregue.
     const agora = new Date();
     try {
       await this.prisma.proposta.update({
@@ -99,7 +110,7 @@ export class PropostasChatwootService {
     return { enviada: true, mensagem: "PDF enviado ao Chatwoot.", enviadaChatwootEm: agora.toISOString(), conversationId };
   }
 
-  private async verificarConversa(id: string, conversationId: number): Promise<void> {
+  private async verificarConversa(id: string, conversationId: number): Promise<unknown> {
     let conversa: unknown;
     try {
       conversa = await this.chatwoot.getConversation(String(conversationId));
@@ -115,6 +126,33 @@ export class PropostasChatwootService {
     if (conversa === null || conversa === undefined) {
       this.logger.warn(`Chatwoot nao configurado: proposta ${id}, conversa ${conversationId}.`);
       throw new PropostaError("CHATWOOT_INDISPONIVEL", "Chatwoot nao esta configurado.", 503);
+    }
+    return conversa;
+  }
+
+  /**
+   * CR-01: o destino nao vem so do corpo da requisicao. A conversa precisa ser do cliente da proposta (telefone ou
+   * e-mail do remetente da conversa contra os contatos da proposta). Sem contato na proposta nao ha como provar o
+   * vinculo, entao nao envia. Os valores comparados nunca vao para o log.
+   */
+  private verificarVinculo(
+    id: string,
+    conversationId: number,
+    proposta: { contatoTelefone?: unknown; contatoEmail?: unknown; clienteSnapshot?: unknown; clienteOverride?: unknown },
+    conversa: unknown,
+  ): void {
+    const cliente = contatosDaProposta(proposta);
+    if (cliente.telefones.length === 0 && cliente.emails.length === 0) {
+      this.logger.warn(`Proposta sem contato do cliente: proposta ${id}, conversa ${conversationId}.`);
+      throw new PropostaError(
+        "CLIENTE_SEM_CONTATO",
+        "Informe o telefone ou o e-mail do cliente na proposta para enviar pelo Chatwoot.",
+        409,
+      );
+    }
+    if (!conversaEhDoCliente(cliente, contatosDaConversa(conversa))) {
+      this.logger.warn(`Conversa de outro cliente: proposta ${id}, conversa ${conversationId}.`);
+      throw new PropostaError("CONVERSA_DE_OUTRO_CLIENTE", "Esta conversa do Chatwoot não é do cliente desta proposta.", 409);
     }
   }
 }
