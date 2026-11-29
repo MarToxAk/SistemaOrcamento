@@ -29,7 +29,6 @@
     "hooks": {
       "useChatwootGate": 1,
       "useEffect": 2,
-      "useEmpresa": 1,
       "useState": 6
     },
     "estado": [
@@ -61,6 +60,13 @@
         "- estado: conversationId",
         "- estado: validationMessage",
         "- estado: validationState"
+      ]
+    },
+    {
+      "em": "2026-11-29T18:15:58.640Z",
+      "motivo": "D-02/D-08 plan 58-13: useEmpresa call removed from the page; company data now comes from EmpresaResumo and AdminShell. No fetch, handler, effect or state changed.",
+      "diferencas": [
+        "- hooks: useEmpresa x1"
       ]
     }
   ]

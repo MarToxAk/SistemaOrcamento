@@ -59,15 +59,15 @@ function getQuoteIdentifier(quote: QuoteRow): string {
 }
 
 
-const STATUS_CLASS: Record<string, string> = {
-  aprovado: "status-aprovado",
-  em_producao: "status-em_producao",
-  pronto_para_entrega: "status-pronto_para_entrega",
-  entregue: "status-entregue",
-  cancelado: "status-cancelado",
-  pendente: "status-pendente",
-  enviado: "status-enviado",
-  recusado: "status-recusado",
+const STATUS_PILL: Record<string, string> = {
+  aprovado: "pa-pill-success",
+  em_producao: "pa-pill-info",
+  pronto_para_entrega: "pa-pill-success",
+  entregue: "pa-pill-secondary",
+  cancelado: "pa-pill-danger",
+  pendente: "pa-pill-warning",
+  enviado: "pa-pill-secondary",
+  recusado: "pa-pill-danger",
 };
 
 function showToast(message: string, type: "success" | "danger") {
@@ -236,14 +236,18 @@ export default function OrcamentoListaPage() {
         <div className="pa-card">
         <div className="pa-card-body">
           <EmpresaResumo />
-          {quotesError ? <div className="alert alert-danger">{quotesError}</div> : null}
+          {quotesError ? (
+            <div className="pa-empty pa-empty-erro mb-3" role="alert">
+              <span>{quotesError}</span>
+            </div>
+          ) : null}
 
-          <nav className="d-flex flex-wrap gap-1 mb-3" aria-label="Filtrar por status">
+          <nav className="pa-seg mb-3" aria-label="Filtrar por status">
             {FILTER_OPTIONS.map(({ value, label }) => (
               <button
                 key={value}
                 type="button"
-                className={`btn btn-sm ${activeFilter === value ? "btn-primary" : "btn-outline-secondary"}`}
+                className={`pa-seg-btn${activeFilter === value ? " pa-seg-btn-active" : ""}`}
                 onClick={() => setActiveFilter(value)}
               >
                 {label}
@@ -251,34 +255,43 @@ export default function OrcamentoListaPage() {
             ))}
           </nav>
 
-          <div className="table-responsive mb-4">
-            <table className="table orcamento-list-table align-middle">
+          <div className="pa-table-scroll">
+            <table className="pa-table">
               <thead>
                 <tr>
-                  <th>Nº</th>
-                  <th>Pedido/Pagamento</th>
-                  <th>Cliente</th>
-                  <th>Data</th>
-                  <th>Vendedor</th>
-                  <th>Total</th>
-                  <th>Status</th>
-                  <th>Ações</th>
+                  <th scope="col">Nº</th>
+                  <th scope="col">Pedido/Pagamento</th>
+                  <th scope="col">Cliente</th>
+                  <th scope="col">Data</th>
+                  <th scope="col">Vendedor</th>
+                  <th scope="col">Total</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Ações</th>
                 </tr>
               </thead>
               <tbody>
                 {loadingQuotes ? (
                   <tr>
-                    <td colSpan={8} className="text-center text-muted py-4">
-                      <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true" />
+                    <td colSpan={8} className="text-center py-4">
+                      <span className="spinner-border spinner-border-sm pa-spinner me-2" role="status" aria-hidden="true" />
                       Carregando orçamentos do contato...
                     </td>
                   </tr>
                 ) : quotes.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="text-center text-muted py-4">
-                      {activeFilter
-                        ? `Nenhum orçamento com status "${activeFilter}" para este contato.`
-                        : "Nenhum orçamento encontrado para este contato."}
+                    <td colSpan={8}>
+                      <div className="pa-empty flex-column">
+                        <strong>
+                          {activeFilter
+                            ? `Nenhum orçamento com status "${activeFilter}" para este contato.`
+                            : "Nenhum orçamento encontrado para este contato."}
+                        </strong>
+                        <span>
+                          {activeFilter
+                            ? "Escolha outro status no filtro ou crie um novo orçamento."
+                            : "Crie um novo orçamento para começar."}
+                        </span>
+                      </div>
                     </td>
                   </tr>
                 ) : (
@@ -286,7 +299,7 @@ export default function OrcamentoListaPage() {
                     const status = quote.statusLabel || quote.statusKey || "-";
                     const quoteNumber = quote.body?.idorcamento ?? quote.internalNumber;
                     const quoteIdentifier = getQuoteIdentifier(quote);
-                    const statusClass = STATUS_CLASS[(quote.statusKey ?? "").toLowerCase()] ?? "";
+                    const statusPill = STATUS_PILL[(quote.statusKey ?? "").toLowerCase()] ?? "pa-pill-secondary";
                     const orderNumber = quote.orderNumber ?? (quote.saleExternalId != null ? String(quote.saleExternalId) : null);
                     const isPaid = Boolean(orderNumber || quote.paymentConfirmedAt);
                     const isAssociated = Boolean(quote.isAssociated);
@@ -295,32 +308,36 @@ export default function OrcamentoListaPage() {
                     const linkBusy = linkSendingId === quote.id;
 
                     return (
-                      <tr key={quote.id} className={isPaid ? "row-paid" : ""}>
+                      <tr key={quote.id} className={isPaid ? "pa-row-pago" : ""}>
                         <td>{quoteNumber ?? "-"}</td>
                         <td>
                           <div className="d-flex flex-column gap-1">
-                            <span className={`badge ${orderNumber ? "bg-success" : "bg-secondary"}`}>
+                            <span className={`pa-pill ${orderNumber ? "pa-pill-success" : "pa-pill-secondary"}`}>
                               Pedido: {orderNumber ? `#${orderNumber}` : "nao gerado"}
                             </span>
-                            <span className={`badge ${isPaid ? "bg-success-subtle text-success-emphasis" : "bg-warning text-dark"}`}>
+                            <span className={`pa-pill ${isPaid ? "pa-pill-success" : "pa-pill-warning"}`}>
                               {isPaid ? "Pagamento confirmado" : "Aguardando pagamento"}
                             </span>
                           </div>
                         </td>
-                        <td>{quote.body?.cliente?.nome || "Não informado"}</td>
+                        <td className="pa-td-cliente">
+                          <span className="text-truncate" title={quote.body?.cliente?.nome || undefined}>
+                            {quote.body?.cliente?.nome || "Não informado"}
+                          </span>
+                        </td>
                         <td>{quote.updatedAt ? new Date(quote.updatedAt).toLocaleDateString("pt-BR") : "-"}</td>
                         <td>{quote.body?.vendedorNome || "-"}</td>
                         <td>{(quote.body?.totais?.valor ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</td>
                         <td>
-                          <span className={statusClass}>{status}</span>
+                          <span className={`pa-pill ${statusPill}`}>{status}</span>
                           {isAssociated && (
                             <div className="mt-1">
                               {approved ? (
-                                <span className="badge bg-success" title={quote.approvedAt ? `Aprovado em ${new Date(quote.approvedAt).toLocaleString("pt-BR")}` : ""}>
+                                <span className="pa-pill pa-pill-success" title={quote.approvedAt ? `Aprovado em ${new Date(quote.approvedAt).toLocaleString("pt-BR")}` : ""}>
                                   <i className="bi bi-check-circle me-1" />Cliente aprovou
                                 </span>
                               ) : (
-                                <span className="badge bg-warning text-dark">
+                                <span className="pa-pill pa-pill-warning">
                                   <i className="bi bi-hourglass-split me-1" />Aguardando aprovação
                                 </span>
                               )}
@@ -328,8 +345,8 @@ export default function OrcamentoListaPage() {
                           )}
                         </td>
                         <td>
-                          <div className="acoes-lista">
-                            <a href={getQuoteDetailHref(quoteIdentifier)} className="btn btn-sm btn-outline-primary" title="Visualizar orçamento"><i className="bi bi-eye"></i></a>
+                          <div className="d-flex gap-2 flex-wrap align-items-center">
+                            <a href={getQuoteDetailHref(quoteIdentifier)} className="pa-icon-btn" title="Visualizar orçamento" aria-label="Visualizar orçamento"><i className="bi bi-eye"></i></a>
                             {needsApproval && (
                               <button
                                 type="button"
@@ -378,29 +395,6 @@ export default function OrcamentoListaPage() {
         className="toast-container position-fixed bottom-0 end-0 p-3"
         style={{ zIndex: 1100 }}
       />
-      <style>{`
-        body { background: #f9f7ed; font-size: 1.18rem; }
-        .status-pendente { color: #f39c12; font-weight: 600; }
-        .status-aprovado { color: #27ae60; font-weight: 600; }
-        .status-recusado, .status-cancelado { color: #ee3637; font-weight: 600; }
-        .status-em_producao { color: #2457a6; font-weight: 600; }
-        .status-pronto_para_entrega { color: #a65b12; font-weight: 600; }
-        .status-entregue { color: #444; font-weight: 600; }
-        .status-enviado { color: #1565c0; font-weight: 600; }
-        .row-paid { background: #effaf3; }
-        .acoes-lista { display: flex; gap: 0.5rem; }
-        .orcamento-header { border-radius: 8px 8px 0 0; }
-        .orcamento-section { border-radius: 0 0 8px 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
-        .orcamento-list-table th, .orcamento-list-table td { vertical-align: middle; white-space: normal; word-break: break-word; font-size: 1.15rem; }
-        .orcamento-list-table th { background: #f9e7f5; color: #222; border-bottom: 2px solid rgba(0,0,0,0.04); }
-        .btn-add-orcamento:hover { background-color: #6ab594 !important; color: #fff !important; }
-        @media (max-width: 576px) {
-          .orcamento-header { padding: 0.75rem !important; }
-          .orcamento-section { padding: 1rem !important; }
-          .orcamento-list-table th, .orcamento-list-table td { font-size: 0.98rem !important; }
-          .btn-add-orcamento { font-size: 1rem !important; padding: 0.6rem 1.2rem !important; }
-        }
-      `}</style>
     </>
   );
 }
