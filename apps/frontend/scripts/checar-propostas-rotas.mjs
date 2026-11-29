@@ -37,6 +37,7 @@ const aceitos = [
   ["POST", [U1, "gerar"]],
   ["POST", [U1, "recuperar"]],
   ["POST", [U1, "duplicar"]],
+  ["POST", [U1, "enviar-chatwoot"]],
   ["PATCH", [U1, "status"]],
   ["GET", [U1, "pdf"]],
   ["GET", [U1, "previa"]],
@@ -94,6 +95,15 @@ const recusados = [
   ["GET em uuid/duplicar", "GET", [U1, "duplicar"]],
   ["POST em uuid/status", "POST", [U1, "status"]],
   ["POST em uuid/previa", "POST", [U1, "previa"]],
+  ["GET enviar-chatwoot", "GET", [U1, "enviar-chatwoot"]],
+  ["PATCH enviar-chatwoot", "PATCH", [U1, "enviar-chatwoot"]],
+  ["PUT enviar-chatwoot", "PUT", [U1, "enviar-chatwoot"]],
+  ["DELETE enviar-chatwoot", "DELETE", [U1, "enviar-chatwoot"]],
+  ["POST enviar-chatwoot sem uuid", "POST", ["abc", "enviar-chatwoot"]],
+  ["POST enviar-chatwoot com uuid em maiuscula", "POST", [U1.toUpperCase(), "enviar-chatwoot"]],
+  ["POST enviar-chatwoot com segmento extra", "POST", [U1, "enviar-chatwoot", "x"]],
+  ["POST enviar-chatwoot sozinho", "POST", ["enviar-chatwoot"]],
+  ["POST ENVIAR-CHATWOOT em maiuscula", "POST", [U1, "ENVIAR-CHATWOOT"]],
   ["gerar sem uuid", "POST", ["abc", "gerar"]],
   ["pdf com uuid em maiuscula", "GET", [U1.toUpperCase(), "pdf"]],
   ["4 segmentos desconhecidos", "GET", [U1, "itens", U2, "extra"]],
@@ -250,6 +260,24 @@ for (const [metodo, segmentos] of exigemAdmin) {
 caso("decidirAcessoProxy POST config e 404 com e sem sessao", () => {
   for (const temSessao of [false, true]) {
     const d = r.decidirAcessoProxy({ temSessao, metodo: "POST", segmentos: ["config"], search: "" });
+    assert.equal(d.ok, false);
+    assert.equal(d.status, 404);
+  }
+});
+
+// Envio pelo Chatwoot (plano 58-11, D-17/D-25): rota aberta, so a chave interna, com ou sem sessao.
+for (const temSessao of [false, true]) {
+  caso(`decidirAcessoProxy POST enviar-chatwoot ${temSessao ? "com" : "sem"} sessao e ok sem admin`, () => {
+    const d = r.decidirAcessoProxy({ temSessao, metodo: "POST", segmentos: [U1, "enviar-chatwoot"], search: "" });
+    assert.deepEqual(d, { ok: true, caminho: `/propostas/${U1}/enviar-chatwoot`, exigeAdmin: false });
+  });
+}
+caso("exigeAdmin falso em POST enviar-chatwoot", () => {
+  assert.equal(r.exigeAdmin("POST", [U1, "enviar-chatwoot"]), false);
+});
+caso("decidirAcessoProxy GET enviar-chatwoot e 404 com e sem sessao", () => {
+  for (const temSessao of [false, true]) {
+    const d = r.decidirAcessoProxy({ temSessao, metodo: "GET", segmentos: [U1, "enviar-chatwoot"], search: "" });
     assert.equal(d.ok, false);
     assert.equal(d.status, 404);
   }
