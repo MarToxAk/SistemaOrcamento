@@ -2,6 +2,7 @@
 // Requer Node >= 22.18 (type stripping de .ts). Uso: node apps/frontend/scripts/checar-chatwoot-gate.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 
 const [maior, menor] = process.versions.node.split(".").map(Number);
 if (maior < 22 || (maior === 22 && menor < 18)) {
@@ -165,4 +166,43 @@ caso("estatico: ordem dos efeitos em /orcamento (EventSource, gate, fetch)", () 
   const iGate = paginaOrcamento.indexOf("useChatwootGate()");
   const iFetch = paginaOrcamento.indexOf("const fetchQuotes");
   assert.ok(iEs >= 0 && iGate > iEs && iFetch > iGate, `ordem inesperada: ${iEs} ${iGate} ${iFetch}`);
+});
+
+// /propostas (58-09, D-16/D-22): o gate vive no hook compartilhado, as paginas so o consomem
+const paginaPropostas = readFileSync(new URL("app/propostas/page.tsx", raiz), "utf8");
+const paginaProposta = readFileSync(new URL("app/propostas/[id]/page.tsx", raiz), "utf8");
+
+for (const [nome, fonte] of [
+  ["propostas/page.tsx", paginaPropostas],
+  ["propostas/[id]/page.tsx", paginaProposta],
+]) {
+  caso(`estatico: ${nome} usa o gate estrito e o bloco do gate`, () => {
+    assert.ok(fonte.includes("useChatwootGate({ exigirOrigemPai: true })"), "useChatwootGate({ exigirOrigemPai: true }) ausente");
+    assert.ok(fonte.includes("<ChatwootGateEstado"), "<ChatwootGateEstado ausente");
+  });
+  caso(`estatico: ${nome} nao tem handshake proprio`, () => {
+    assert.ok(!fonte.includes("postMessage("), "postMessage( na pagina");
+    assert.ok(!fonte.includes('window.addEventListener("message"'), "listener de message na pagina");
+  });
+  caso(`estatico: ${nome} mantem RecursosBootstrap fora do bloco do gate (D-29)`, () => {
+    const iRecursos = fonte.indexOf("<RecursosBootstrap />");
+    const iGate = fonte.indexOf("<ChatwootGateEstado");
+    assert.ok(iRecursos >= 0 && iRecursos < iGate, "RecursosBootstrap deve vir antes do bloco do gate");
+  });
+}
+caso("estatico: [id] repassa o conversationId do gate ate AcoesProposta", () => {
+  assert.ok(paginaProposta.includes("conversationId={gate.conversationId}"), "gate.conversationId nao repassado");
+  assert.ok(/<AcoesProposta[^>]*conversationId=\{conversationId\}/s.test(paginaProposta), "AcoesProposta sem conversationId");
+});
+caso("estatico: sugestao-cliente-chatwoot.tsx identico ao commit base 788cf9a", () => {
+  const caminho = "apps/frontend/src/app/propostas/_componentes/sugestao-cliente-chatwoot.tsx";
+  let base;
+  try {
+    base = execFileSync("git", ["show", `788cf9a:${caminho}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    console.log("   (commit base 788cf9a indisponivel neste clone: comparacao ignorada)");
+    return;
+  }
+  const atual = readFileSync(new URL("app/propostas/_componentes/sugestao-cliente-chatwoot.tsx", raiz), "utf8");
+  assert.equal(atual, base);
 });

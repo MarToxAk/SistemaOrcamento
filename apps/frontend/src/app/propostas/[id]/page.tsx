@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import AdminShell from "../../contas-receber/admin-shell";
 import RecursosBootstrap from "../../contas-receber/_shared/recursos-bootstrap";
+import { ChatwootGateEstado } from "@/components/chatwoot-gate/chatwoot-gate-estado";
+import { useChatwootGate } from "@/components/chatwoot-gate/use-chatwoot-gate";
 import type {
   AnaliseLista,
   Assinante,
@@ -96,7 +98,7 @@ function BannerStatus({ proposta }: { proposta: PropostaDetalhe }) {
  * Tela da proposta. O estado e sempre a resposta do servidor: nenhum preco e calculado no navegador (D-02),
  * so intencoes sao enviadas. Todo texto vindo da API e renderizado como texto React.
  */
-function DetalheProposta({ id }: { id: string }) {
+function DetalheProposta({ id, conversationId }: { id: string; conversationId?: number }) {
   const [proposta, setProposta] = useState<PropostaDetalhe | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
@@ -333,6 +335,7 @@ function DetalheProposta({ id }: { id: string }) {
         assinante={assinante}
         onAssinanteChange={alterarAssinante}
         onAtualizar={carregar}
+        conversationId={conversationId}
       />
 
       <ClientePainel proposta={proposta} desabilitado={desabilitado} onSalvar={salvarCabecalho} />
@@ -397,6 +400,19 @@ function DetalheProposta({ id }: { id: string }) {
 export default function PropostaPage() {
   const params = useParams<{ id: string }>();
   const id = params?.id ?? "";
+  const gate = useChatwootGate({ exigirOrigemPai: true });
+
+  if (gate.validationState !== "valid") {
+    return (
+      <>
+        <RecursosBootstrap />
+        <ChatwootGateEstado
+          validationState={gate.validationState}
+          validationMessage={gate.validationMessage}
+        />
+      </>
+    );
+  }
 
   return (
     <>
@@ -412,7 +428,7 @@ export default function PropostaPage() {
           </a>
         }
       >
-        {id ? <DetalheProposta key={id} id={id} /> : null}
+        {id ? <DetalheProposta key={id} id={id} conversationId={gate.conversationId} /> : null}
       </AdminShell>
     </>
   );
