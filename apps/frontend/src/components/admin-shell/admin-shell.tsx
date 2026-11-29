@@ -733,6 +733,8 @@ export default function AdminShell({ activeHref, title, subtitle, actions, child
           .pa-seg-btn { border: 1px solid var(--pa-border); border-radius: 8px; }
           .pa-seg-btn:last-child { border-right: 1px solid var(--pa-border); }
           .pa-modal { width: calc(100vw - 24px); }
+          /* tabelas ainda sem pa-table-scroll rolam dentro do card, nunca a pagina */
+          .pa-card-body-flush { overflow-x: auto; }
         }
 
         @media (prefers-reduced-motion: reduce) {
