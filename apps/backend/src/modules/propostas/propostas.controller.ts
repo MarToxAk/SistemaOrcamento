@@ -181,6 +181,15 @@ export class PropostasController {
     return this.propostasService.atualizarCabecalho(id, dto);
   }
 
+  @Delete(":id")
+  @Throttle({ default: THROTTLE_SENSITIVE })
+  @ApiOperation({
+    summary: "Excluir a proposta (so RASCUNHO ou CANCELADA e sem PDF assinado; enviada e fechada nunca). So local.",
+  })
+  async excluir(@Param("id", new ParseUUIDPipe()) id: string): Promise<{ id: string; excluida: true }> {
+    return this.propostasService.excluir(id);
+  }
+
   @Post(":id/itens")
   @ApiOperation({ summary: "Adicionar item (idproduto e quantidade); o servidor busca preco e custo no Athos" })
   async adicionarItem(
