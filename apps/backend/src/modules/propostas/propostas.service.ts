@@ -266,6 +266,9 @@ const STATUS_COM_PDF: readonly string[] = ["ENVIADA", "FECHADA", "CANCELADA"];
 const TRANSICAO_PARA_FECHADA: readonly string[] = ["ENVIADA"];
 const TRANSICAO_PARA_CANCELADA: readonly string[] = ["RASCUNHO", "ENVIADA", "FECHADA"];
 
+/** So rascunho e cancelada podem ser excluidas; enviada, fechada, lancando e qualquer PDF assinado nunca. */
+export const STATUS_EXCLUIVEL: readonly string[] = ["RASCUNHO", "CANCELADA"];
+
 /** Orcamento do Athos achado ou criado para a proposta. */
 interface OrcamentoLancado {
   idorcamento: number;
@@ -1729,6 +1732,40 @@ export class PropostasService {
       resposta.aviso = `Proposta cancelada apenas aqui no sistema. O orcamento ${proposta.idorcamentoAthos} continua aberto no Athos e deve ser cancelado pelo Balcao.`;
     }
     return resposta;
+  }
+
+  /**
+   * Exclui a proposta (e os itens, por cascade). Permitido so em RASCUNHO ou CANCELADA, sem PDF assinado e sem
+   * lancamento no Athos em andamento. Enviada e fechada nunca. A exclusao e condicionada ao estado lido
+   * (`deleteMany`) para nao correr com gerar, cancelar ou lancar. E so local: nada e apagado no Athos.
+   */
+  async excluir(id: string): Promise<{ id: string; excluida: true }> {
+    const proposta = await this.carregar(id);
+    if (!STATUS_EXCLUIVEL.includes(proposta.status)) {
+      throw new PropostaError(
+        "EXCLUSAO_NAO_PERMITIDA",
+        "So e possivel excluir propostas em rascunho ou canceladas. Propostas enviadas e fechadas nao podem ser excluidas.",
+        409,
+      );
+    }
+    if (proposta.pdfAssinado === true) {
+      throw new PropostaError("EXCLUSAO_NAO_PERMITIDA", "Propostas com PDF assinado nao podem ser excluidas.", 409);
+    }
+    if (proposta.lancandoAthosEm !== null && proposta.lancandoAthosEm !== undefined) {
+      throw new PropostaError(
+        "LANCAMENTO_EM_ANDAMENTO",
+        "Ha um lancamento no Athos em andamento para esta proposta. Aguarde terminar antes de excluir.",
+        409,
+      );
+    }
+
+    const resultado = await this.prisma.proposta.deleteMany({
+      where: { id, status: proposta.status, pdfAssinado: false, lancandoAthosEm: null },
+    });
+    if (resultado.count !== 1) {
+      throw new PropostaError("TRANSICAO_INVALIDA", "A proposta mudou durante a operacao. Atualize a pagina e tente novamente.", 409);
+    }
+    return { id, excluida: true };
   }
 
   // -------------------------------------------------------------------------
