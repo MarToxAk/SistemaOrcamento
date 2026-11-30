@@ -9,7 +9,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Body inválido ou ausente." }, { status: 400 });
   }
 
-  const { idclienteAthos, idcontasReceber, expireAt, observacao } = body as Record<string, unknown>;
+  const { idclienteAthos, idcontasReceber, expireAt, observacao, trocarVencimentoAthos } = body as Record<string, unknown>;
 
   if (typeof idclienteAthos !== "number" || !Number.isFinite(idclienteAthos) || idclienteAthos <= 0) {
     return NextResponse.json({ error: "idclienteAthos inválido ou ausente." }, { status: 400 });
@@ -33,6 +33,8 @@ export async function POST(req: NextRequest) {
   try {
     const payload: Record<string, unknown> = { idclienteAthos, idcontasReceber, expireAt };
     if (typeof observacao === "string" && observacao.trim()) payload.observacao = observacao.trim();
+    // Opt-in: so repassa quando for estritamente true (quick 261130-p5k).
+    if (trocarVencimentoAthos === true) payload.trocarVencimentoAthos = true;
 
     const res = await backendFetch("/cobranca/boleto", {
       method: "POST",
