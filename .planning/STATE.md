@@ -6,10 +6,10 @@ current_phase: 57
 current_phase_name: Padronizacao visual de todas as paginas do frontend
 status: executing
 stopped_at: Phase 58 UI-SPEC approved
-last_updated: "2026-11-29T17:37:36.214Z"
+last_updated: "2026-11-30T12:50:19.825Z"
 last_activity: 2026-11-28
 last_activity_desc: Phase 57 execution started
-state_head: 788cf9a6002e1740e822eb92738b9469412e882f
+state_head: 262ed42cc7d50789843d2dac1c7157e7cf915e6a
 progress:
   total_phases: 20
   completed_phases: 4
@@ -31,7 +31,7 @@ Milestone: v2.5 — API de Produtos Compostos (Kits) no Athos
 Phase: 58 (Padronizacao visual de todas as paginas do frontend) — READY TO EXECUTE
 Plan: 7 of 7
 Status: Ready to execute
-Last activity: 2026-11-28 — Phase 57 execution started
+Last activity: 2026-11-30 - Completed quick task 261130-dd6: Itens da proposta legiveis em telas medias (cartao por container query)
 
 Progress: [██░░░░░░░░] 20% (2/2 phases complete)
 
@@ -234,6 +234,7 @@ Current focus: v2.5 — API de Produtos Compostos (Kits) no Athos (Fases 39-40)
 | 261123-ot3 | Fechamento Chatwoot: webhook sem pesquisa e pesquisa só para pedido entregue/enviado | 2026-11-23 | c07eb74 | [261123-ot3-fechamento-chatwoot-webhook-sem-pesquisa](./quick/261123-ot3-fechamento-chatwoot-webhook-sem-pesquisa/) |
 | 261128-ffd | Custo da proposta = valorcustounitario do Athos e ajuste por Margem % sobre o custo (markup) | 2026-11-28 | quick/custo-e-margem-da-proposta | [261128-ffd](./quick/261128-ffd-custo-e-margem-da-proposta-custo-valorcu/) |
 | 261128-g1i | Template base com instrucoes para IA para download (orcamento e proposta) | 2026-11-28 | quick/template-base-para-ia | [261128-g1i](./quick/261128-g1i-template-base-com-instrucoes-para-ia-par/) |
+| 261130-dd6 | Itens da proposta legiveis em telas medias (cartao por container query) | 2026-11-30 | 262ed42c | [261130-dd6-itens-da-proposta-legiveis-em-telas-medi](./quick/261130-dd6-itens-da-proposta-legiveis-em-telas-medi/) |
 
 ---
 
