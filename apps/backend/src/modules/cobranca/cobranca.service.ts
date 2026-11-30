@@ -22,6 +22,11 @@ import {
   calcularDiasParaVencer,
   classificarVencimento,
 } from "./cobranca-aviso-vencimento.util";
+import {
+  CobrancaVencimentoAthosService,
+  VENCIMENTO_ATHOS_NAO_SOLICITADO,
+  VencimentoAthosResultado,
+} from "./cobranca-vencimento-athos.service";
 import { DadosPagamentoEfi, chavesBoletoEfi, extrairDadosPagamentoEfi } from "./cobranca-efi-detalhe.util";
 import { AnexarNfseCobrancaDto } from "./dto/anexar-nfse-cobranca.dto";
 import { CriarBoletoDto } from "./dto/criar-boleto.dto";
@@ -37,6 +42,8 @@ export interface CriarBoletoResponseDto {
   valor: number;
   expireAt: string;
   nomeArquivo: string;
+  /** Resultado da troca opcional de vencimento no Athos (quick 261130-p5k). */
+  vencimentoAthos: VencimentoAthosResultado;
 }
 
 /** Contexto compartilhado para emitir cobranca na EFI (Fase 50): cliente autenticado, customer e webhook. */
@@ -85,6 +92,8 @@ export class CobrancaService {
     private readonly danfseNacionalPdfService: DanfseNacionalPdfService,
     private readonly nfseNacionalDistribuicaoService: NfseNacionalDistribuicaoService,
     private readonly baixaAthos: CobrancaBaixaAthosService,
+    // Opcional e ultimo: construtores posicionais existentes nos testes continuam validos.
+    private readonly vencimentoAthos?: CobrancaVencimentoAthosService,
   ) {}
 
   /**
@@ -348,7 +357,24 @@ export class CobrancaService {
       },
     });
 
-    // Passo 9: Retornar resposta
+    // Passo 9: troca opcional do vencimento no Athos. So depois de o boleto estar emitido e salvo;
+    // falha aqui nunca derruba a emissao (o resultado vai na resposta e pode ser repetido).
+    let vencimentoAthos: VencimentoAthosResultado = VENCIMENTO_ATHOS_NAO_SOLICITADO;
+    if (dto.trocarVencimentoAthos === true) {
+      vencimentoAthos = this.vencimentoAthos
+        ? await this.vencimentoAthos.aplicar({
+            idclienteAthos: dto.idclienteAthos,
+            idcontasReceber: dto.idcontasReceber,
+            expireAt: dto.expireAt,
+          })
+        : {
+            ...VENCIMENTO_ATHOS_NAO_SOLICITADO,
+            status: "falhou",
+            mensagem: "Serviço de troca de vencimento indisponível.",
+          };
+    }
+
+    // Passo 10: Retornar resposta
     return {
       cobrancaId: boleto.id,
       chargeId,
@@ -357,6 +383,7 @@ export class CobrancaService {
       valor: totalValor,
       expireAt: dto.expireAt,
       nomeArquivo,
+      vencimentoAthos,
     };
   }
 

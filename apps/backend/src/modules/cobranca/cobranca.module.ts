@@ -14,13 +14,15 @@ import { CobrancaEncargosConfigService } from "./cobranca-encargos-config.servic
 import { CobrancaNotasController } from "./cobranca-notas.controller";
 import { CobrancaNotasService } from "./cobranca-notas.service";
 import { CobrancaReconciliationJob } from "./cobranca-reconciliation.job";
+import { CobrancaVencimentoAthosController } from "./cobranca-vencimento-athos.controller";
+import { CobrancaVencimentoAthosService } from "./cobranca-vencimento-athos.service";
 import { CobrancaController } from "./cobranca.controller";
 import { CobrancaService } from "./cobranca.service";
 import { EmailEnvioService } from "./email-envio.service";
 
 @Module({
   imports: [EfiModule, AthosModule, NfseModule],
-  controllers: [CobrancaController, CobrancaNotasController, CobrancaBoletoAtualizadoController, CobrancaEncargosConfigController],
+  controllers: [CobrancaController, CobrancaNotasController, CobrancaBoletoAtualizadoController, CobrancaEncargosConfigController, CobrancaVencimentoAthosController],
   providers: [
     CobrancaService,
     CobrancaNotasService,
@@ -32,6 +34,7 @@ import { EmailEnvioService } from "./email-envio.service";
     CobrancaAvisoVencimentoJob,
     CobrancaBoletoAtualizadoService,
     CobrancaEncargosConfigService,
+    CobrancaVencimentoAthosService,
   ],
 })
 export class CobrancaModule {}
