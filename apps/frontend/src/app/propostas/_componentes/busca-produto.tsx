@@ -23,7 +23,6 @@ interface BuscaProdutoPropsAssociar extends BuscaProdutoPropsBase {
   modo: "associar";
   /** Pede ao servidor para associar. Devolve a mensagem de erro, ou null quando deu certo. */
   onAssociar: (idproduto: number) => Promise<string | null>;
-  onCancelar?: () => void;
 }
 
 type BuscaProdutoProps = BuscaProdutoPropsAdicionar | BuscaProdutoPropsAssociar;
