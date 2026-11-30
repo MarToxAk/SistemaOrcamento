@@ -27,6 +27,7 @@ const aceitos = [
   ["GET", ["clientes", "123"]],
   ["GET", [U1]],
   ["PATCH", [U1]],
+  ["DELETE", [U1]],
   ["POST", [U1, "itens"]],
   ["PATCH", [U1, "itens", U2]],
   ["DELETE", [U1, "itens", U2]],
@@ -53,7 +54,8 @@ for (const [metodo, segmentos] of aceitos) {
 }
 
 const recusados = [
-  ["DELETE no uuid sozinho", "DELETE", [U1]],
+  ["DELETE em uuid/status", "DELETE", [U1, "status"]],
+  ["DELETE em uuid/itens", "DELETE", [U1, "itens"]],
   ["POST em config", "POST", ["config"]],
   ["DELETE em config", "DELETE", ["config"]],
   ["PUT em config", "PUT", ["config"]],
@@ -198,6 +200,7 @@ const naoExigemAdmin = [
   ["GET", ["clientes", "123"]],
   ["GET", [U1]],
   ["PATCH", [U1]],
+  ["DELETE", [U1]],
   ["POST", [U1, "itens"]],
   ["PATCH", [U1, "itens", U2]],
   ["DELETE", [U1, "itens", U2]],
@@ -286,6 +289,13 @@ caso("decidirAcessoProxy GET enviar-chatwoot e 404 com e sem sessao", () => {
 caso("decidirAcessoProxy GET [uuid] resulta em /propostas/<uuid>", () => {
   const d = r.decidirAcessoProxy({ temSessao: true, metodo: "GET", segmentos: [U1], search: "" });
   assert.deepEqual(d, { ok: true, caminho: `/propostas/${U1}`, exigeAdmin: false });
+});
+
+caso("decidirAcessoProxy DELETE [uuid] resulta em /propostas/<uuid> sem exigir admin", () => {
+  for (const temSessao of [false, true]) {
+    const d = r.decidirAcessoProxy({ temSessao, metodo: "DELETE", segmentos: [U1], search: "" });
+    assert.deepEqual(d, { ok: true, caminho: `/propostas/${U1}`, exigeAdmin: false });
+  }
 });
 
 caso("decidirAcessoProxy GET listagem repassa a query string", () => {
