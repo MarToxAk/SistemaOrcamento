@@ -959,3 +959,207 @@ describe("AthosContaReceberBaixaService - encargos fixos (boleto atualizado)", (
     expect(tipos()).not.toContain("LER_CONF");
   });
 });
+
+// ===========================================================================
+// Troca de vencimento ("Alterar Venc.") - quick 261130-p5k. pg falso; nunca o Athos real.
+// ===========================================================================
+describe("AthosContaReceberBaixaService.trocarVencimentoTitulos", () => {
+  const envOriginal3 = { ...process.env };
+  let service: AthosContaReceberBaixaService;
+  const HOJE_V = "2026-11-30";
+  const NOVO = "2026-12-10";
+
+  interface TitV {
+    idcontareceber: number;
+    idcliente: number;
+    datavencimento: string;
+    statusconta: string;
+  }
+
+  function titV(id: number, extra: Partial<TitV> = {}): TitV {
+    return { idcontareceber: id, idcliente: 2641, datavencimento: "2026-11-28", statusconta: "AVC", ...extra };
+  }
+
+  function tipoV(sql: string): string {
+    const s = sql.replace(/\s+/g, " ").trim();
+    if (/^BEGIN/i.test(s)) return "BEGIN";
+    if (/^COMMIT/i.test(s)) return "COMMIT";
+    if (/^ROLLBACK/i.test(s)) return "ROLLBACK";
+    if (/^SELECT .* FROM conta_receber /i.test(s)) return "LER_TIT";
+    if (/^UPDATE conta_receber /i.test(s)) return "UPD_CONTA";
+    if (/^INSERT INTO log/i.test(s)) return "INS_LOG";
+    return `OUTRO:${s}`;
+  }
+
+  const tiposV = () => mClient.query.mock.calls.map((c: unknown[]) => tipoV(c[0] as string));
+  const chamadasV = (t: string) => mClient.query.mock.calls.filter((c: unknown[]) => tipoV(c[0] as string) === t);
+
+  /** falhaEm: [tipo, ocorrencia (1-based), erro] */
+  function prepararVenc(titulos: TitV[], falhaEm?: [string, number, unknown], rowCountUpd = 1) {
+    mClient.query.mockReset();
+    mClient.release.mockClear();
+    const contagem: Record<string, number> = {};
+    mClient.query.mockImplementation(async (sql: string) => {
+      const t = tipoV(sql);
+      contagem[t] = (contagem[t] ?? 0) + 1;
+      if (falhaEm && falhaEm[0] === t && falhaEm[1] === contagem[t]) throw falhaEm[2];
+      if (t === "LER_TIT") return { rows: titulos, rowCount: titulos.length };
+      if (t === "UPD_CONTA") return { rows: [], rowCount: rowCountUpd };
+      return { rows: [], rowCount: 0 };
+    });
+  }
+
+  const entradaV = (ids: number[], extra: Record<string, unknown> = {}) => ({
+    idclienteAthos: 2641,
+    idcontasReceber: ids,
+    novoVencimento: NOVO,
+    idFuncionario: 1,
+    hoje: HOJE_V,
+    ...extra,
+  });
+
+  const erroDe = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (e) {
+      return e as BaixaAthosError;
+    }
+    throw new Error("esperava erro");
+  };
+
+  beforeEach(() => {
+    process.env.NODE_ENV = "test";
+    process.env.ATHOS_PG_HOST = "localhost";
+    process.env.ATHOS_PG_DB = "athos_mock";
+    process.env.ATHOS_PG_USER = "usuario_mock";
+    process.env.ATHOS_PG_PASS = "senha_mock";
+    process.env.ATHOS_PG_PORT = "5432";
+    mClient.query.mockReset();
+    mClient.release.mockClear();
+    mPool.connect.mockClear();
+    mPool.connect.mockResolvedValue(mClient);
+    service = new AthosContaReceberBaixaService();
+    (service as any).logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  });
+
+  afterAll(() => {
+    process.env = envOriginal3;
+  });
+
+  it("V1. dois titulos com datas diferentes: UPDATE+log por titulo, um COMMIT", async () => {
+    prepararVenc([titV(11, { datavencimento: "2026-11-28" }), titV(12, { datavencimento: "2026-11-25" })]);
+    const r = await service.trocarVencimentoTitulos(entradaV([12, 11]));
+    expect(tiposV()).toEqual(["BEGIN", "LER_TIT", "UPD_CONTA", "INS_LOG", "UPD_CONTA", "INS_LOG", "COMMIT"]);
+    const upds = chamadasV("UPD_CONTA");
+    expect(upds[0][1]).toEqual([11, NOVO, "|Alterou Venc. 28/11/2026"]);
+    expect(upds[1][1]).toEqual([12, NOVO, "|Alterou Venc. 25/11/2026"]);
+    const logs = chamadasV("INS_LOG");
+    expect(logs[0][1]).toEqual([1, "Alterou Venc. conta: 11 de: 28/11/2026 - Para: 10/12/2026"]);
+    expect(logs[1][1]).toEqual([1, "Alterou Venc. conta: 12 de: 25/11/2026 - Para: 10/12/2026"]);
+    expect(r.alterados).toEqual([
+      { idcontareceber: 11, vencimentoAnterior: "2026-11-28" },
+      { idcontareceber: 12, vencimentoAnterior: "2026-11-25" },
+    ]);
+    expect(r.novoVencimento).toBe(NOVO);
+    expect(mClient.release).toHaveBeenCalledTimes(1);
+  });
+
+  it("V2. titulo ja na data: sem UPDATE/log; todos na data -> ROLLBACK sem COMMIT", async () => {
+    prepararVenc([titV(11, { datavencimento: NOVO }), titV(12, { datavencimento: "2026-11-25" })]);
+    const r1 = await service.trocarVencimentoTitulos(entradaV([11, 12]));
+    expect(r1.jaNaData).toEqual([11]);
+    expect(chamadasV("UPD_CONTA")).toHaveLength(1);
+    expect(chamadasV("INS_LOG")).toHaveLength(1);
+
+    prepararVenc([titV(11, { datavencimento: NOVO })]);
+    const r2 = await service.trocarVencimentoTitulos(entradaV([11]));
+    expect(r2.jaNaData).toEqual([11]);
+    expect(r2.alterados).toEqual([]);
+    expect(tiposV()).toEqual(["BEGIN", "LER_TIT", "ROLLBACK"]);
+  });
+
+  it("V3. titulo REC nunca e atualizado e vai para ignoradosRecebidos", async () => {
+    prepararVenc([titV(11, { statusconta: "REC" }), titV(12)]);
+    const r = await service.trocarVencimentoTitulos(entradaV([11, 12]));
+    expect(r.ignoradosRecebidos).toEqual([11]);
+    expect(r.alterados.map((a) => a.idcontareceber)).toEqual([12]);
+    expect(chamadasV("UPD_CONTA").map((c) => (c[1] as number[])[0])).toEqual([12]);
+  });
+
+  it("V4. somente UPDATE conta_receber e INSERT log; UPDATE com COALESCE e guarda REC; leitura FOR UPDATE", async () => {
+    prepararVenc([titV(11)]);
+    await service.trocarVencimentoTitulos(entradaV([11]));
+    for (const t of tiposV()) {
+      expect(["BEGIN", "COMMIT", "ROLLBACK", "LER_TIT", "UPD_CONTA", "INS_LOG"]).toContain(t);
+    }
+    const sqlUpd = (chamadasV("UPD_CONTA")[0][0] as string).replace(/\s+/g, " ");
+    expect(sqlUpd).toContain("COALESCE(observacao");
+    expect(sqlUpd).toMatch(/TRIM\(statusconta\) <> 'REC'/);
+    expect(sqlUpd).toContain("statusconta = 'AVC'");
+    expect(sqlUpd).not.toMatch(/valor|juros|multa/i);
+    expect((chamadasV("LER_TIT")[0][0] as string).replace(/\s+/g, " ")).toContain("FOR UPDATE");
+  });
+
+  it("V5. falha no UPDATE do 2o titulo (42501) -> ROLLBACK, sem COMMIT, PERMISSAO_NEGADA com GRANT; 22001 -> TEXTO_LONGO", async () => {
+    prepararVenc([titV(11), titV(12)], ["UPD_CONTA", 2, Object.assign(new Error("denied"), { code: "42501" })]);
+    const e = await erroDe(service.trocarVencimentoTitulos(entradaV([11, 12])));
+    expect(e).toBeInstanceOf(BaixaAthosError);
+    expect(e.codigo).toBe("PERMISSAO_NEGADA");
+    expect(e.message).toContain("GRANT");
+    expect(tiposV()).toContain("ROLLBACK");
+    expect(tiposV()).not.toContain("COMMIT");
+    expect(mClient.release).toHaveBeenCalledTimes(1);
+
+    prepararVenc([titV(11)], ["INS_LOG", 1, Object.assign(new Error("too long"), { code: "22001" })]);
+    const e2 = await erroDe(service.trocarVencimentoTitulos(entradaV([11])));
+    expect(e2.codigo).toBe("TEXTO_LONGO");
+  });
+
+  it("V6. validacao pura falha antes de conectar", async () => {
+    const casos: Array<[Record<string, unknown>, string]> = [
+      [{ novoVencimento: "10/12/2026" }, "DATA_VENCIMENTO_INVALIDA"],
+      [{ novoVencimento: "2026-02-31" }, "DATA_VENCIMENTO_INVALIDA"],
+      [{ novoVencimento: "2026-11-29" }, "DATA_VENCIMENTO_INVALIDA"],
+      [{ idcontasReceber: [] }, "TITULO_NAO_ENCONTRADO"],
+      [{ idcontasReceber: [1, -2] }, "TITULO_NAO_ENCONTRADO"],
+      [{ idFuncionario: 0 }, "CONFIG_INVALIDA"],
+    ];
+    for (const [extra, codigo] of casos) {
+      const e = await erroDe(service.trocarVencimentoTitulos(entradaV([11], extra)));
+      expect(e.codigo).toBe(codigo);
+    }
+    expect(mPool.connect).not.toHaveBeenCalled();
+  });
+
+  it("V7. host nao local em NODE_ENV=test -> AMBIENTE_TESTE_HOST_REAL sem conectar", async () => {
+    process.env.ATHOS_PG_HOST = "db.empresa.exemplo";
+    const e = await erroDe(service.trocarVencimentoTitulos(entradaV([11])));
+    expect(e.codigo).toBe("AMBIENTE_TESTE_HOST_REAL");
+    expect(mPool.connect).not.toHaveBeenCalled();
+  });
+
+  it("V8. titulo ausente / outro cliente / status invalido: erro sem nenhuma escrita", async () => {
+    prepararVenc([titV(11)]);
+    expect((await erroDe(service.trocarVencimentoTitulos(entradaV([11, 99])))).codigo).toBe("TITULO_NAO_ENCONTRADO");
+    expect(chamadasV("UPD_CONTA")).toHaveLength(0);
+
+    prepararVenc([titV(11, { idcliente: 7 })]);
+    expect((await erroDe(service.trocarVencimentoTitulos(entradaV([11])))).codigo).toBe("CLIENTE_DIVERGENTE");
+    expect(chamadasV("UPD_CONTA")).toHaveLength(0);
+
+    prepararVenc([titV(11, { statusconta: "CAN" })]);
+    expect((await erroDe(service.trocarVencimentoTitulos(entradaV([11])))).codigo).toBe("STATUS_INVALIDO");
+    expect(chamadasV("UPD_CONTA")).toHaveLength(0);
+    expect(chamadasV("INS_LOG")).toHaveLength(0);
+    expect(tiposV()).not.toContain("COMMIT");
+  });
+
+  it("V9. UPDATE com rowCount 0 -> ROLLBACK e erro, nunca COMMIT", async () => {
+    prepararVenc([titV(11)], undefined, 0);
+    const e = await erroDe(service.trocarVencimentoTitulos(entradaV([11])));
+    expect(e.codigo).toBe("ERRO_BANCO");
+    expect(tiposV()).toContain("ROLLBACK");
+    expect(tiposV()).not.toContain("COMMIT");
+    expect(chamadasV("INS_LOG")).toHaveLength(0);
+  });
+});

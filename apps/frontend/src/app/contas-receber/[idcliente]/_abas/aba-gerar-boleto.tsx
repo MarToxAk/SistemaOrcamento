@@ -15,6 +15,16 @@ interface AbaGerarBoletoProps {
   onRecarregar: (mostrarCarregando?: boolean) => void;
 }
 
+/** Resultado da troca opcional de vencimento no Athos (quick 261130-p5k). */
+interface VencimentoAthosResultado {
+  status: "nao_solicitado" | "alterado" | "nada_a_alterar" | "falhou";
+  alterados: number[];
+  jaNaData: number[];
+  ignoradosRecebidos: number[];
+  novoVencimento: string | null;
+  mensagem?: string;
+}
+
 /** Selecao de titulos livres, geracao de boleto e anexo/emissao de NFS-e (modais incluidos). */
 export function AbaGerarBoleto({
   idcliente,
@@ -42,7 +52,10 @@ export function AbaGerarBoleto({
     valor: number;
     expireAt: string;
     nomeArquivo: string;
+    vencimentoAthos?: VencimentoAthosResultado;
   } | null>(null);
+  const [trocarVencimentoAthos, setTrocarVencimentoAthos] = useState(false);
+  const [retentandoVencimento, setRetentandoVencimento] = useState(false);
   const [boletoErro, setBoletoErro] = useState("");
   const [boletoErroDetalhe, setBoletoErroDetalhe] = useState("");
   const [copiado, setCopiado] = useState(false);
@@ -155,6 +168,7 @@ export function AbaGerarBoleto({
       );
     }
     setBoletoPreview(null);
+    setTrocarVencimentoAthos(false);
     setBoletoModalState("confirm");
     setLoadingPreview(true);
     try {
@@ -174,6 +188,7 @@ export function AbaGerarBoleto({
   async function confirmarGerarBoleto() {
     setBoletoModalState("loading");
     const titulosSelecionados = titulos.filter((t) => selectedIds.has(t.idcontareceber));
+    const datasDiferem = Boolean(expireAt) && titulosSelecionados.some((t) => (t.datavencimento ?? "").slice(0, 10) !== expireAt);
     try {
       const res = await fetch("/api/cobranca/boleto", {
         method: "POST",
@@ -183,6 +198,7 @@ export function AbaGerarBoleto({
           idcontasReceber: titulosSelecionados.map((t) => t.idcontareceber),
           expireAt,
           ...(observacaoBoleto.trim() ? { observacao: observacaoBoleto.trim() } : {}),
+          ...(trocarVencimentoAthos && datasDiferem ? { trocarVencimentoAthos: true } : {}),
         }),
       });
       const data = await res.json().catch(() => ({ error: "Resposta inválida." }));
@@ -197,6 +213,9 @@ export function AbaGerarBoleto({
       } else {
         setBoletoResult(data as typeof boletoResult);
         setBoletoModalState("success");
+        if ((data as { vencimentoAthos?: VencimentoAthosResultado }).vencimentoAthos?.status === "alterado") {
+          onRecarregar(false);
+        }
       }
     } catch (err) {
       setBoletoErro(
@@ -207,8 +226,42 @@ export function AbaGerarBoleto({
     }
   }
 
+  /** "Tentar de novo": repete SOMENTE a troca de vencimento no Athos; nunca recria o boleto. */
+  async function tentarTrocarVencimentoDeNovo() {
+    if (!boletoResult) return;
+    setRetentandoVencimento(true);
+    const falha = (mensagem: string): VencimentoAthosResultado => ({
+      status: "falhou",
+      alterados: [],
+      jaNaData: [],
+      ignoradosRecebidos: [],
+      novoVencimento: boletoResult.expireAt,
+      mensagem,
+    });
+    let novo: VencimentoAthosResultado;
+    try {
+      const res = await fetch(`/api/cobranca/boleto/${boletoResult.cobrancaId}/trocar-vencimento-athos`, {
+        method: "POST",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        novo = data as VencimentoAthosResultado;
+        if (novo.status === "alterado") onRecarregar(false);
+      } else {
+        const msg = (data as { message?: string; error?: string })?.message ?? (data as { error?: string })?.error;
+        novo = falha(typeof msg === "string" && msg ? msg : "Não foi possível tentar de novo. Verifique a conexão.");
+      }
+    } catch {
+      novo = falha("Não foi possível tentar de novo. Verifique a conexão.");
+    }
+    setBoletoResult((prev) => (prev ? { ...prev, vencimentoAthos: novo } : prev));
+    setRetentandoVencimento(false);
+  }
+
   function fecharBoletoModal() {
     setBoletoModalState("idle");
+    setTrocarVencimentoAthos(false);
+    setRetentandoVencimento(false);
     setBoletoResult(null);
     setBoletoErro("");
     setBoletoErroDetalhe("");
@@ -412,6 +465,9 @@ export function AbaGerarBoleto({
   const selecionadosSemNf = titulosSelecionadosParaBoleto.filter((t) => !t.tipoNf && t.valor >= 0);
   const hoje = new Date().toISOString().slice(0, 10);
   const expireAtInvalido = !expireAt || expireAt < hoje;
+  // Checkbox "trocar vencimento no Athos": so quando a data do boleto difere de algum titulo selecionado.
+  const existeVencimentoDiferente =
+    Boolean(expireAt) && titulosSelecionadosParaBoleto.some((t) => (t.datavencimento ?? "").slice(0, 10) !== expireAt);
 
 
   return (
@@ -700,6 +756,22 @@ export function AbaGerarBoleto({
                     )}
                   </div>
 
+                  {/* Opt-in: trocar tambem o vencimento no Athos */}
+                  {existeVencimentoDiferente && (
+                    <div className="form-check mb-3">
+                      <input
+                        className="form-check-input"
+                        type="checkbox"
+                        id="trocar-vencimento-athos"
+                        checked={trocarVencimentoAthos}
+                        onChange={(e) => setTrocarVencimentoAthos(e.target.checked)}
+                      />
+                      <label className="form-check-label small" htmlFor="trocar-vencimento-athos">
+                        Trocar também o vencimento do(s) título(s) no Athos para esta data
+                      </label>
+                    </div>
+                  )}
+
                   {/* Campo de observação */}
                   <div className="mb-3">
                     <label className="form-label fw-semibold small">
@@ -775,6 +847,45 @@ export function AbaGerarBoleto({
                       </div>
                     </div>
                   </div>
+
+                  {boletoResult.vencimentoAthos?.status === "alterado" && (
+                    <div className="alert alert-success small py-2 mb-3" role="status">
+                      Vencimento alterado no Athos para {formatDate(boletoResult.vencimentoAthos.novoVencimento ?? boletoResult.expireAt)} (
+                      {boletoResult.vencimentoAthos.alterados.length} título(s)).
+                    </div>
+                  )}
+                  {boletoResult.vencimentoAthos?.status === "nada_a_alterar" && (
+                    <div className="alert alert-info small py-2 mb-3" role="status">
+                      Os títulos já estavam com esta data no Athos.
+                    </div>
+                  )}
+                  {boletoResult.vencimentoAthos?.status === "falhou" && (
+                    <div className="alert alert-warning small py-2 mb-3" role="alert">
+                      <div className="fw-semibold">
+                        O boleto foi gerado, mas o vencimento no Athos não foi alterado.
+                      </div>
+                      {boletoResult.vencimentoAthos.mensagem && <div className="mt-1">{boletoResult.vencimentoAthos.mensagem}</div>}
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-warning mt-2"
+                        onClick={() => void tentarTrocarVencimentoDeNovo()}
+                        disabled={retentandoVencimento}
+                      >
+                        {retentandoVencimento ? (
+                          <span className="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true" />
+                        ) : (
+                          <i className="bi bi-arrow-repeat me-1" />
+                        )}
+                        Tentar de novo
+                      </button>
+                    </div>
+                  )}
+                  {(boletoResult.vencimentoAthos?.ignoradosRecebidos?.length ?? 0) > 0 && (
+                    <div className="small text-warning-emphasis mb-3">
+                      <i className="bi bi-exclamation-triangle me-1" />
+                      Título(s) já recebido(s) no Athos, vencimento não alterado: {boletoResult.vencimentoAthos?.ignoradosRecebidos.join(", ")}.
+                    </div>
+                  )}
 
                   <label className="form-label small fw-semibold">Linha Digitável</label>
                   <div className="d-flex gap-2 align-items-start mb-3">
