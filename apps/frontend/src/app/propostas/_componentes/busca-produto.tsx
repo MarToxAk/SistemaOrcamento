@@ -4,11 +4,29 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { ProdutoBusca } from "../_shared/tipos";
 import { formatarDinheiro, formatarQuantidade } from "../_shared/formatadores";
 
-interface BuscaProdutoProps {
-  /** Pede ao servidor para adicionar o item. Devolve a mensagem de erro, ou null quando deu certo. */
-  onAdicionar: (idproduto: number, quantidade: number) => Promise<string | null>;
+interface BuscaProdutoPropsBase {
   desabilitado?: boolean;
 }
+
+/** Modo padrao: escolhe o produto e informa a quantidade para ADICIONAR um item novo. */
+interface BuscaProdutoPropsAdicionar extends BuscaProdutoPropsBase {
+  modo?: "adicionar";
+  /** Pede ao servidor para adicionar o item. Devolve a mensagem de erro, ou null quando deu certo. */
+  onAdicionar: (idproduto: number, quantidade: number) => Promise<string | null>;
+}
+
+/**
+ * Modo associar (quick 261130-gzw): escolhe o produto do Athos para um item que ja existe na proposta. Sem campo de
+ * quantidade e sem exigir preco no Athos: o preco do item na proposta nao muda.
+ */
+interface BuscaProdutoPropsAssociar extends BuscaProdutoPropsBase {
+  modo: "associar";
+  /** Pede ao servidor para associar. Devolve a mensagem de erro, ou null quando deu certo. */
+  onAssociar: (idproduto: number) => Promise<string | null>;
+  onCancelar?: () => void;
+}
+
+type BuscaProdutoProps = BuscaProdutoPropsAdicionar | BuscaProdutoPropsAssociar;
 
 const MIN_CHARS = 2;
 const DEBOUNCE_MS = 350;
@@ -35,7 +53,9 @@ function lerQuantidade(texto: string, permiteFracionar: boolean): { valor: numbe
  * escolha: nunca vai para a tabela de itens nem para o PDF (D-22). Todo texto vindo da API e renderizado
  * como texto React.
  */
-export default function BuscaProduto({ onAdicionar, desabilitado = false }: BuscaProdutoProps) {
+export default function BuscaProduto(props: BuscaProdutoProps) {
+  const { desabilitado = false } = props;
+  const associar = props.modo === "associar";
   const [termo, setTermo] = useState("");
   const [itens, setItens] = useState<ProdutoBusca[]>([]);
   const [carregando, setCarregando] = useState(false);
@@ -94,7 +114,7 @@ export default function BuscaProduto({ onAdicionar, desabilitado = false }: Busc
   }, [termo]);
 
   function escolher(produto: ProdutoBusca) {
-    if (produto.preco == null) return;
+    if (!associar && produto.preco == null) return;
     setEscolhido(produto);
     setQuantidade("1");
     setErroAdicao("");
@@ -109,14 +129,21 @@ export default function BuscaProduto({ onAdicionar, desabilitado = false }: Busc
 
   async function confirmar() {
     if (!escolhido || adicionando) return;
-    const lida = lerQuantidade(quantidade, escolhido.permiteFracionar);
-    if ("erro" in lida) {
-      setErroAdicao(lida.erro);
-      return;
+    let mensagem: string | null;
+    if (props.modo === "associar") {
+      setAdicionando(true);
+      setErroAdicao("");
+      mensagem = await props.onAssociar(escolhido.idproduto);
+    } else {
+      const lida = lerQuantidade(quantidade, escolhido.permiteFracionar);
+      if ("erro" in lida) {
+        setErroAdicao(lida.erro);
+        return;
+      }
+      setAdicionando(true);
+      setErroAdicao("");
+      mensagem = await props.onAdicionar(escolhido.idproduto, lida.valor);
     }
-    setAdicionando(true);
-    setErroAdicao("");
-    const mensagem = await onAdicionar(escolhido.idproduto, lida.valor);
     setAdicionando(false);
     if (mensagem) {
       setErroAdicao(mensagem);
@@ -152,9 +179,9 @@ export default function BuscaProduto({ onAdicionar, desabilitado = false }: Busc
     indiceDestacado >= 0 && indiceDestacado < itens.length ? `${listboxId}-opt-${indiceDestacado}` : undefined;
 
   return (
-    <div className="bp-busca" ref={containerRef}>
+    <div className={`bp-busca${associar ? " bp-busca-associar" : ""}`} ref={containerRef}>
       <label className="form-label small text-muted mb-1" htmlFor={`${listboxId}-campo`}>
-        Adicionar produto do Athos
+        {associar ? "Associar a um produto do Athos" : "Adicionar produto do Athos"}
       </label>
       <div className="input-group input-group-sm">
         <span className="input-group-text bg-white">
@@ -205,15 +232,16 @@ export default function BuscaProduto({ onAdicionar, desabilitado = false }: Busc
           ) : (
             itens.map((produto, idx) => {
               const semPreco = produto.preco == null;
+              const bloqueado = semPreco && !associar;
               return (
                 <li
                   key={produto.idproduto}
                   id={`${listboxId}-opt-${idx}`}
                   role="option"
                   aria-selected={idx === indiceDestacado}
-                  aria-disabled={semPreco}
+                  aria-disabled={bloqueado}
                   className={`list-group-item bp-item${idx === indiceDestacado ? " bp-item-ativo" : ""}${
-                    semPreco ? " bp-item-desabilitado" : ""
+                    bloqueado ? " bp-item-desabilitado" : ""
                   }`}
                   onMouseEnter={() => setIndiceDestacado(idx)}
                   onMouseDown={(e) => {
@@ -231,7 +259,12 @@ export default function BuscaProduto({ onAdicionar, desabilitado = false }: Busc
                       {produto.unidade ? `${produto.unidade} · ` : ""}
                       Estoque loja: {formatarQuantidade(produto.estoqueLoja)}
                     </span>
-                    {semPreco ? <span className="bp-apoio bp-erro">Sem preço no Athos: não pode ser adicionado.</span> : null}
+                    {semPreco && !associar ? (
+                      <span className="bp-apoio bp-erro">Sem preço no Athos: não pode ser adicionado.</span>
+                    ) : null}
+                    {semPreco && associar ? (
+                      <span className="bp-apoio">Sem preço no Athos: o preço do item na proposta não muda.</span>
+                    ) : null}
                   </span>
                   <span className="bp-preco">{semPreco ? "—" : formatarDinheiro(produto.preco ?? "")}</span>
                 </li>
@@ -242,41 +275,46 @@ export default function BuscaProduto({ onAdicionar, desabilitado = false }: Busc
       )}
 
       {escolhido ? (
-        <div className="bp-escolhido mt-2" role="group" aria-label="Quantidade do produto escolhido">
+        <div className="bp-escolhido mt-2" role="group" aria-label={associar ? "Produto escolhido" : "Quantidade do produto escolhido"}>
           <div className="small">
             <strong>{escolhido.descricao}</strong>
+            {associar ? <span className="text-muted"> · #{escolhido.idproduto}</span> : null}
             <span className="text-muted">
               {" "}
-              · {formatarDinheiro(escolhido.preco ?? "")}
+              · {escolhido.preco == null ? "sem preço no Athos" : formatarDinheiro(escolhido.preco)}
               {escolhido.unidade ? ` / ${escolhido.unidade}` : ""}
             </span>
           </div>
           <div className="d-flex flex-wrap align-items-center gap-2 mt-1">
-            <label className="small text-muted mb-0" htmlFor={`${listboxId}-qtd`}>
-              Quantidade
-            </label>
-            <input
-              id={`${listboxId}-qtd`}
-              type="text"
-              inputMode="decimal"
-              className="form-control form-control-sm bp-qtd"
-              value={quantidade}
-              disabled={desabilitado || adicionando}
-              onChange={(e) => setQuantidade(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  void confirmar();
-                }
-              }}
-            />
+            {associar ? null : (
+              <>
+                <label className="small text-muted mb-0" htmlFor={`${listboxId}-qtd`}>
+                  Quantidade
+                </label>
+                <input
+                  id={`${listboxId}-qtd`}
+                  type="text"
+                  inputMode="decimal"
+                  className="form-control form-control-sm bp-qtd"
+                  value={quantidade}
+                  disabled={desabilitado || adicionando}
+                  onChange={(e) => setQuantidade(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void confirmar();
+                    }
+                  }}
+                />
+              </>
+            )}
             <button
               type="button"
               className="btn btn-sm btn-primary"
               disabled={desabilitado || adicionando}
               onClick={() => void confirmar()}
             >
-              {adicionando ? "Adicionando..." : "Adicionar"}
+              {associar ? (adicionando ? "Associando..." : "Associar") : adicionando ? "Adicionando..." : "Adicionar"}
             </button>
             <button
               type="button"
@@ -311,6 +349,7 @@ export default function BuscaProduto({ onAdicionar, desabilitado = false }: Busc
           overflow-y: auto;
           padding: 0.25rem;
         }
+        .bp-busca-associar .bp-lista { position: static; margin-top: 4px; box-shadow: none; }
         .bp-item {
           display: flex;
           align-items: center;

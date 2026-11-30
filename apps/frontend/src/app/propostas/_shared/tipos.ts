@@ -138,6 +138,8 @@ export interface PropostaDetalhe {
   lancamentoAthosEmAndamento: boolean;
   /** Se o botao "Lancar no Athos" esta disponivel e, quando nao, os motivos em texto. */
   lancarNoAthos: { disponivel: boolean; motivos: string[] };
+  /** Decisao do servidor: itens podem ser associados a um produto do Athos (rascunho ou enviada ainda nao lancada no Athos). */
+  podeAssociarProduto: boolean;
   athosData: string | null;
   athosHora: string | null;
   pdfDisponivel: boolean;
