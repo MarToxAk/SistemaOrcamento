@@ -505,7 +505,7 @@ export default function TabelaItens({ itens, total, desabilitado, onEditar, onRe
           <span>Esta proposta ainda não tem itens.</span>
         </div>
       ) : (
-        <div className="table-responsive">
+        <div className="table-responsive ti-caixa">
           <table className="pa-table ti-tabela">
             <thead>
               <tr>
@@ -576,16 +576,24 @@ export default function TabelaItens({ itens, total, desabilitado, onEditar, onRe
         .ti-salvando { color: #6c757d; font-size: 0.75rem; }
         .ti-linha-erro td { color: #b02a37; font-size: 0.8rem; padding-top: 0; }
 
-        /* Tela pequena (Chatwoot ~400px, celular): cada item vira um cartao com rotulos, sem rolagem lateral. */
-        @media (max-width: 576px) {
+        /* Espaco curto (painel do Chatwoot, notebook, celular): cada item vira um cartao com rotulos,
+           sem rolagem lateral. Mede a largura do quadro de itens (container query), nao da tela. */
+        .ti-caixa { container-type: inline-size; }
+        @container (max-width: 1200px) {
           .pa-table.ti-tabela { min-width: 0; }
           .pa-table.ti-tabela thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
           .pa-table.ti-tabela, .pa-table.ti-tabela tbody, .pa-table.ti-tabela tfoot, .pa-table.ti-tabela tr, .pa-table.ti-tabela td { display: block; width: 100%; }
           .pa-table.ti-tabela tbody tr:not(.ti-linha-erro) {
             display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 12px;
-            padding: 16px;
+            grid-template-columns: repeat(6, minmax(0, 1fr));
+            grid-template-areas:
+              "cod cod cod cod cod cod"
+              "txt txt txt txt txt txt"
+              "un qtd base fin tot tot"
+              "aj aj aj cus cus mar"
+              "ac ac ac ac ac ac";
+            gap: 12px 16px;
+            padding: 16px 20px;
             border-bottom: 1px solid var(--pa-border, #e3e7ee);
           }
           .pa-table.ti-tabela tbody td { border: none; padding: 0; text-align: left !important; min-width: 0; width: auto; }
@@ -597,17 +605,50 @@ export default function TabelaItens({ itens, total, desabilitado, onEditar, onRe
             color: var(--pa-text-muted, #5f6d82);
             margin-bottom: 4px;
           }
-          .pa-table.ti-tabela .ti-codigo { grid-column: 1 / -1; font-size: 0.75rem; color: var(--pa-text-muted, #5f6d82); }
+          .pa-table.ti-tabela .ti-codigo { grid-area: cod; font-size: 0.75rem; color: var(--pa-text-muted, #5f6d82); }
           .pa-table.ti-tabela .ti-codigo::before { display: inline; margin-right: 4px; }
-          .pa-table.ti-tabela .ti-texto, .pa-table.ti-tabela .ti-ajuste, .pa-table.ti-tabela .ti-custo { grid-column: 1 / -1; min-width: 0; width: auto; }
-          .pa-table.ti-tabela .ti-acoes { grid-column: 1 / -1; display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+          .pa-table.ti-tabela .ti-texto { grid-area: txt; }
+          .pa-table.ti-tabela .ti-un { grid-area: un; }
+          .pa-table.ti-tabela .ti-qtd { grid-area: qtd; }
+          .pa-table.ti-tabela .ti-base { grid-area: base; padding-top: 0; }
+          .pa-table.ti-tabela .ti-final { grid-area: fin; }
+          .pa-table.ti-tabela .ti-total { grid-area: tot; font-size: 1.05rem; font-weight: 700; white-space: nowrap; }
+          .pa-table.ti-tabela .ti-ajuste { grid-area: aj; }
+          .pa-table.ti-tabela .ti-custo { grid-area: cus; }
+          .pa-table.ti-tabela .ti-margem { grid-area: mar; }
+          .pa-table.ti-tabela .ti-acoes { grid-area: ac; display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
           .pa-table.ti-tabela .ti-acoes .btn { min-height: 44px; min-width: 44px; }
-          .pa-table.ti-tabela .ti-ajuste-valor { width: 100%; }
-          .pa-table.ti-tabela .ti-linha-erro td { padding: 0 16px 12px; }
-          .pa-table.ti-tabela tfoot tr { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 16px; }
+          .pa-table.ti-tabela .ti-final, .pa-table.ti-tabela .ti-base { white-space: nowrap; }
+          .pa-table.ti-tabela .ti-ajuste select { flex: 1 1 6rem; min-width: 0; width: auto; }
+          .pa-table.ti-tabela .ti-ajuste-valor { flex: 0 1 5.5rem; width: 5.5rem; min-width: 0; }
+          .pa-table.ti-tabela .ti-linha-erro td { padding: 0 20px 12px; }
+          .pa-table.ti-tabela tfoot tr { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 16px 20px; }
           .pa-table.ti-tabela tfoot td { width: auto; border: none; padding: 0; }
           .pa-table.ti-tabela .ti-rodape-rotulo { text-align: left !important; }
+          .pa-table.ti-tabela .ti-rodape-valor { font-size: 1.1rem; }
           .pa-table.ti-tabela .ti-rodape-vazio { display: none; }
+        }
+        /* Bem estreito (Chatwoot ~400px, celular): cartao em duas colunas. */
+        @container (max-width: 576px) {
+          .pa-table.ti-tabela tbody tr:not(.ti-linha-erro) {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            grid-template-areas:
+              "cod cod"
+              "txt txt"
+              "un qtd"
+              "base fin"
+              "tot mar"
+              "aj aj"
+              "cus cus"
+              "ac ac";
+            gap: 12px;
+            padding: 16px;
+          }
+          .pa-table.ti-tabela .ti-ajuste-valor { flex: 1 1 6rem; width: auto; }
+          .pa-table.ti-tabela .ti-linha-erro td { padding: 0 16px 12px; }
+          .pa-table.ti-tabela tfoot tr { padding: 16px; }
+        }
+        @media (max-width: 576px) {
           .ti-barra .ti-percentual { flex: 1 1 8rem; }
         }
       `}</style>
