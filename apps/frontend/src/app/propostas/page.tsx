@@ -9,6 +9,7 @@ import {
   STATUS_ROTULO,
   type ErroApi,
   type ListaPropostas,
+  type PropostaResumo,
   type PropostaStatus,
 } from "./_shared/tipos";
 import { SeloAssinatura } from "./_componentes/selo-assinatura";
@@ -26,6 +27,13 @@ const FILTROS: { valor: PropostaStatus | ""; rotulo: string }[] = [
 
 const TAMANHO = 20;
 const ATRASO_BUSCA_MS = 350;
+
+const STATUS_EXCLUIVEL: readonly PropostaStatus[] = ["RASCUNHO", "CANCELADA"];
+
+// Espelha a regra do backend só para esconder o botão; quem protege de verdade é o servidor.
+function podeExcluir(p: PropostaResumo): boolean {
+  return STATUS_EXCLUIVEL.includes(p.status) && p.pdfAssinado !== true;
+}
 
 function mensagemDoErro(dados: unknown, padrao: string): string {
   const e = (dados ?? {}) as ErroApi;
@@ -88,6 +96,40 @@ function ListaDePropostas() {
     void carregar();
   }, [carregar]);
 
+  const [excluindoId, setExcluindoId] = useState<string | null>(null);
+  const [erroExcluir, setErroExcluir] = useState<string | null>(null);
+
+  // Trocar filtro, busca ou página descarta a mensagem de erro da exclusão anterior.
+  useEffect(() => {
+    setErroExcluir(null);
+  }, [status, busca, pagina]);
+
+  async function excluir(p: PropostaResumo) {
+    if (excluindoId) return;
+    const rotulo = p.numeroExibicao ?? "rascunho";
+    const avisoAthos = p.idorcamentoAthos != null ? ` O orçamento nº ${p.idorcamentoAthos} continua no Athos.` : "";
+    if (!window.confirm(`Excluir a proposta ${rotulo}? Esta ação não pode ser desfeita.${avisoAthos}`)) return;
+    setExcluindoId(p.id);
+    setErroExcluir(null);
+    try {
+      const res = await fetch(`/api/propostas/${p.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const dados: unknown = await res.json().catch(() => null);
+        setErroExcluir(mensagemDoErro(dados, "Não foi possível excluir a proposta."));
+        // A linha pode estar velha (status mudou em outra aba): recarrega para o botão sumir.
+        if (res.status === 409 || res.status === 404) void carregar();
+        return;
+      }
+      // Excluiu a única linha de uma página que não é a primeira: volta uma página (o effect recarrega).
+      if (lista && lista.itens.length === 1 && pagina > 1) setPagina(pagina - 1);
+      else await carregar();
+    } catch {
+      setErroExcluir("Não foi possível excluir a proposta.");
+    } finally {
+      setExcluindoId(null);
+    }
+  }
+
   const totalPaginas = lista ? Math.max(1, Math.ceil(lista.total / lista.tamanho)) : 1;
 
   return (
@@ -121,6 +163,11 @@ function ListaDePropostas() {
         </div>
       </div>
       <div className="pa-card-body pa-card-body-flush">
+        {erroExcluir ? (
+          <div className="text-danger small px-3 py-2" role="alert">
+            {erroExcluir}
+          </div>
+        ) : null}
         {carregando && !lista ? (
           <div className="text-center py-5">
             <div className="spinner-border text-primary" role="status">
@@ -173,6 +220,17 @@ function ListaDePropostas() {
                       <a href={`/propostas/${p.id}`} className="pa-link-btn" aria-label={`Abrir proposta ${p.numeroExibicao ?? "rascunho"}`}>
                         Abrir
                       </a>
+                      {podeExcluir(p) ? (
+                        <button
+                          type="button"
+                          className={`pa-link-btn ${estilos.excluir}`}
+                          disabled={excluindoId !== null}
+                          aria-label={`Excluir proposta ${p.numeroExibicao ?? "rascunho"}`}
+                          onClick={() => void excluir(p)}
+                        >
+                          {excluindoId === p.id ? "Excluindo..." : "Excluir"}
+                        </button>
+                      ) : null}
                     </td>
                   </tr>
                 ))}

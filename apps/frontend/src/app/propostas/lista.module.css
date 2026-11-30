@@ -1,3 +1,24 @@
+/* Botao "Excluir" ao lado de "Abrir": mesma forma do .pa-link-btn global, em vermelho (acao destrutiva). */
+button.excluir {
+  margin-left: 0.5rem;
+  background: transparent;
+  border-color: var(--pa-danger-text, #c2282d);
+  color: var(--pa-danger-text, #c2282d);
+  cursor: pointer;
+}
+button.excluir:hover:not(:disabled) {
+  background: var(--pa-danger-text, #c2282d);
+  border-color: var(--pa-danger-text, #c2282d);
+  color: #fff;
+}
+button.excluir:disabled,
+button.excluir:disabled:hover {
+  background: transparent;
+  color: var(--pa-danger-text, #c2282d);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 /* Lista de propostas em tela pequena (Chatwoot ~400px, celular): cada proposta vira um cartao. */
 @media (max-width: 576px) {
   table.cartoes { min-width: 0; }
@@ -43,12 +64,21 @@
   table.cartoes td.total { grid-area: total; font-weight: 600; text-align: left !important; }
   table.cartoes td.total::before { content: "R$ "; font-weight: 400; color: var(--pa-text-muted, #5f6d82); }
   table.cartoes td.data { grid-area: data; text-align: right !important; color: var(--pa-text-muted, #5f6d82); font-size: 0.75rem; align-self: center; }
-  table.cartoes td.abrir { grid-area: abrir; text-align: left !important; }
+  table.cartoes td.abrir { grid-area: abrir; text-align: left !important; display: flex; gap: 8px; }
   table.cartoes td.abrir a {
     display: flex;
-    width: 100%;
+    flex: 1 1 0;
+    min-width: 0;
     justify-content: center;
     border: 1px solid var(--pa-border, #e3e7ee);
+    border-radius: 8px;
+  }
+  table.cartoes td.abrir button.excluir {
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    margin-left: 0;
     border-radius: 8px;
   }
   .busca { max-width: none !important; margin-left: 0 !important; flex: 1 1 100%; }
