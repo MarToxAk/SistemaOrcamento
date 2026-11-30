@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { ItemProposta, PuladoMargem } from "../_shared/tipos";
+import BuscaProduto from "./busca-produto";
 import {
   codigoItem,
   ehItemAvulso,
@@ -40,6 +41,10 @@ interface TabelaItensProps {
   onRemover: (itemId: string) => Promise<string | null>;
   /** Aplica a mesma margem sobre o custo de todos os itens; devolve o erro (ou null) e os itens pulados. */
   onAplicarMargem: (margem: number) => Promise<{ erro: string | null; pulados: PuladoMargem[] }>;
+  /** Decisao do servidor: o item pode ser associado a um produto do Athos (vale tambem com `desabilitado`). */
+  podeAssociarProduto: boolean;
+  /** Associa o item ao produto do Athos (ou desfaz com null); devolve a mensagem de erro, ou null quando deu certo. */
+  onAssociarProduto: (itemId: string, idproduto: number | null) => Promise<string | null>;
 }
 
 type TipoAjuste = TipoAjusteTela;
@@ -105,9 +110,11 @@ interface LinhaItemProps {
   desabilitado: boolean;
   onEditar: TabelaItensProps["onEditar"];
   onRemover: TabelaItensProps["onRemover"];
+  podeAssociarProduto: boolean;
+  onAssociarProduto: TabelaItensProps["onAssociarProduto"];
 }
 
-function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) {
+function LinhaItem({ item, desabilitado, onEditar, onRemover, podeAssociarProduto, onAssociarProduto }: LinhaItemProps) {
   const [nome, setNome] = useState(item.nome);
   const [descricao, setDescricao] = useState(item.descricaoCurta ?? "");
   const [quantidade, setQuantidade] = useState(paraCampo(item.quantidade));
@@ -119,6 +126,7 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
   );
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
+  const [painelAssociar, setPainelAssociar] = useState(false);
 
   // Cada campo volta ao valor do servidor quando o servidor o muda (a resposta e a fonte da verdade).
   useEffect(() => setNome(item.nome), [item.nome]);
@@ -236,6 +244,34 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
     }
   }
 
+  /** Chamado pela busca em modo associar: fecha o painel quando o servidor aceitou; senao mostra o erro na linha. */
+  async function associar(idproduto: number): Promise<string | null> {
+    setErro("");
+    const mensagem = await onAssociarProduto(item.id, idproduto);
+    if (mensagem) {
+      setErro(mensagem);
+      return mensagem;
+    }
+    setPainelAssociar(false);
+    return null;
+  }
+
+  async function desfazerAssociacao() {
+    if (
+      !window.confirm(
+        `Desfazer a associação do item "${item.nome}" com o produto do Athos? O item volta a ser avulso e não poderá ser lançado no Athos até ser associado de novo.`,
+      )
+    ) {
+      return;
+    }
+    setSalvando(true);
+    setErro("");
+    setPainelAssociar(false);
+    const mensagem = await onAssociarProduto(item.id, null);
+    setSalvando(false);
+    if (mensagem) setErro(mensagem);
+  }
+
   const ajusteInalterado =
     tipo === tipoDoSeletor(item.ajuste?.tipo) &&
     valorAjuste.trim() === paraCampo(item.ajuste?.valor, item.ajuste?.tipo === "VALOR" ? 2 : 0);
@@ -271,6 +307,57 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
             onChange={(e) => setDescricao(e.target.value)}
             onBlur={salvarDescricao}
           />
+          {!avulso && item.nomeAthos && item.nomeAthos !== item.nome ? (
+            <div className="ti-ajuda">Produto no Athos: {item.nomeAthos}</div>
+          ) : null}
+          {podeAssociarProduto ? (
+            <div className="ti-assoc-acoes">
+              {avulso ? (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-primary"
+                  disabled={salvando}
+                  aria-expanded={painelAssociar}
+                  onClick={() => setPainelAssociar((aberto) => !aberto)}
+                >
+                  Associar ao Athos
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-primary"
+                    disabled={salvando}
+                    aria-expanded={painelAssociar}
+                    onClick={() => setPainelAssociar((aberto) => !aberto)}
+                  >
+                    Trocar produto
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary"
+                    disabled={salvando}
+                    onClick={() => void desfazerAssociacao()}
+                  >
+                    Desfazer associação
+                  </button>
+                </>
+              )}
+            </div>
+          ) : null}
+          {podeAssociarProduto && painelAssociar ? (
+            <div className="ti-assoc-painel">
+              <BuscaProduto modo="associar" onAssociar={associar} desabilitado={salvando} />
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary mt-2"
+                disabled={salvando}
+                onClick={() => setPainelAssociar(false)}
+              >
+                Cancelar
+              </button>
+            </div>
+          ) : null}
         </td>
         <td className="ti-un" data-label="Unid.">
           <input
@@ -302,7 +389,7 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
             }}
           />
         </td>
-        <td className="text-end ti-base" data-label="Preço base">{avulso ? "—" : formatarDinheiro(item.precoBase)}</td>
+        <td className="text-end ti-base" data-label="Preço base">{avulso || !(Number(item.precoBase) > 0) ? "—" : formatarDinheiro(item.precoBase)}</td>
         <td className="ti-ajuste" data-label="Ajuste">
           {legado ? (
             <div className="ti-legado">
@@ -423,7 +510,16 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
  * destaques (abaixo do custo, sem preco) vem de `linhaEstado`, que le as flags do servidor (D-13). Todo texto vindo
  * da API e renderizado como texto React, nunca como HTML.
  */
-export default function TabelaItens({ itens, total, desabilitado, onEditar, onRemover, onAplicarMargem }: TabelaItensProps) {
+export default function TabelaItens({
+  itens,
+  total,
+  desabilitado,
+  onEditar,
+  onRemover,
+  onAplicarMargem,
+  podeAssociarProduto,
+  onAssociarProduto,
+}: TabelaItensProps) {
   const [margem, setMargem] = useState("");
   const [aplicando, setAplicando] = useState(false);
   const [erroMargem, setErroMargem] = useState("");
@@ -449,6 +545,7 @@ export default function TabelaItens({ itens, total, desabilitado, onEditar, onRe
   }
 
   const semItens = itens.length === 0;
+  const avisoAssociarEnviada = desabilitado && podeAssociarProduto && itens.some((i) => ehItemAvulso(i));
 
   return (
     <div>
@@ -498,6 +595,12 @@ export default function TabelaItens({ itens, total, desabilitado, onEditar, onRe
             {avisoPulados}
           </span>
         ) : null}
+        {avisoAssociarEnviada ? (
+          <span className="ti-ajuda">
+            Itens avulsos podem ser associados a um produto do Athos mesmo com a proposta enviada: só o vínculo é
+            gravado; o PDF emitido, os preços e o total não mudam.
+          </span>
+        ) : null}
       </div>
 
       {semItens ? (
@@ -535,6 +638,8 @@ export default function TabelaItens({ itens, total, desabilitado, onEditar, onRe
                   desabilitado={desabilitado}
                   onEditar={onEditar}
                   onRemover={onRemover}
+                  podeAssociarProduto={podeAssociarProduto}
+                  onAssociarProduto={onAssociarProduto}
                 />
               ))}
             </tbody>
@@ -575,6 +680,8 @@ export default function TabelaItens({ itens, total, desabilitado, onEditar, onRe
         .ti-alerta-aviso { color: #7a5b00; font-size: 0.75rem; font-weight: 600; }
         .ti-salvando { color: #6c757d; font-size: 0.75rem; }
         .ti-linha-erro td { color: #b02a37; font-size: 0.8rem; padding-top: 0; }
+        .ti-assoc-acoes { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
+        .ti-assoc-painel { margin-top: 0.5rem; }
 
         /* Espaco curto (painel do Chatwoot, notebook, celular): cada item vira um cartao com rotulos,
            sem rolagem lateral. Mede a largura do quadro de itens (container query), nao da tela. */
@@ -617,7 +724,7 @@ export default function TabelaItens({ itens, total, desabilitado, onEditar, onRe
           .pa-table.ti-tabela .ti-custo { grid-area: cus; }
           .pa-table.ti-tabela .ti-margem { grid-area: mar; }
           .pa-table.ti-tabela .ti-acoes { grid-area: ac; display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
-          .pa-table.ti-tabela .ti-acoes .btn { min-height: 44px; min-width: 44px; }
+          .pa-table.ti-tabela .ti-acoes .btn, .pa-table.ti-tabela .ti-assoc-acoes .btn { min-height: 44px; min-width: 44px; }
           .pa-table.ti-tabela .ti-final, .pa-table.ti-tabela .ti-base { white-space: nowrap; }
           .pa-table.ti-tabela .ti-ajuste select { flex: 1 1 6rem; min-width: 0; width: auto; }
           .pa-table.ti-tabela .ti-ajuste-valor { flex: 0 1 5.5rem; width: 5.5rem; min-width: 0; }

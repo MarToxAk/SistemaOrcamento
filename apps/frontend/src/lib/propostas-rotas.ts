@@ -17,6 +17,9 @@
  *
  * Quick 261130-fur: `DELETE /propostas/<uuid>` (excluir proposta), aberta com so a chave interna; a regra de
  * quais propostas podem ser excluidas e do backend.
+ *
+ * Quick 261130-gzw: `PATCH /propostas/<uuid>/itens/<uuid>/produto` (associar item a produto do Athos ou desfazer),
+ * somente PATCH, aberta com so a chave interna (exigeAdmin segue falso: ele so marca config e templates/preview).
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -75,6 +78,12 @@ export function rotaPropostaPermitida(metodo: string, segmentos: string[]): bool
     if (ehUuid(a) && b === "itens" && c === "lote") return m === "POST";
     if (ehUuid(a) && b === "itens" && ehUuid(c)) return m === "PATCH" || m === "DELETE";
     return false;
+  }
+
+  if (n === 4) {
+    const [a, b, c, d] = segmentos;
+    // Associar produto do Athos a um item (quick 261130-gzw): so PATCH em [uuid, "itens", uuid, "produto"].
+    return ehUuid(a) && b === "itens" && ehUuid(c) && d === "produto" && m === "PATCH";
   }
 
   return false;

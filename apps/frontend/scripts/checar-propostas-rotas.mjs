@@ -31,6 +31,7 @@ const aceitos = [
   ["POST", [U1, "itens"]],
   ["PATCH", [U1, "itens", U2]],
   ["DELETE", [U1, "itens", U2]],
+  ["PATCH", [U1, "itens", U2, "produto"]],
   ["POST", [U1, "aplicar-margem"]],
   ["POST", [U1, "lancar-no-athos"]],
   ["POST", [U1, "itens", "lote"]],
@@ -108,6 +109,17 @@ const recusados = [
   ["POST ENVIAR-CHATWOOT em maiuscula", "POST", [U1, "ENVIAR-CHATWOOT"]],
   ["gerar sem uuid", "POST", ["abc", "gerar"]],
   ["pdf com uuid em maiuscula", "GET", [U1.toUpperCase(), "pdf"]],
+  ["POST em itens/uuid/produto", "POST", [U1, "itens", U2, "produto"]],
+  ["GET em itens/uuid/produto", "GET", [U1, "itens", U2, "produto"]],
+  ["DELETE em itens/uuid/produto", "DELETE", [U1, "itens", U2, "produto"]],
+  ["PUT em itens/uuid/produto", "PUT", [U1, "itens", U2, "produto"]],
+  ["PATCH itens/uuid/PRODUTO em maiuscula", "PATCH", [U1, "itens", U2, "PRODUTO"]],
+  ["PATCH produto com item que nao e uuid", "PATCH", [U1, "itens", "abc", "produto"]],
+  ["PATCH produto com proposta que nao e uuid", "PATCH", ["abc", "itens", U2, "produto"]],
+  ["PATCH itens/lote/produto", "PATCH", [U1, "itens", "lote", "produto"]],
+  ["PATCH itens/uuid/outro", "PATCH", [U1, "itens", U2, "outro"]],
+  ["PATCH itens/uuid/produto com segmento extra", "PATCH", [U1, "itens", U2, "produto", "x"]],
+  ["PATCH status/uuid/produto", "PATCH", [U1, "status", U2, "produto"]],
   ["4 segmentos desconhecidos", "GET", [U1, "itens", U2, "extra"]],
   ["4 segmentos genericos", "GET", ["a", "b", "c", "d"]],
   ["GET em templates/preview", "GET", ["templates", "preview"]],
@@ -204,6 +216,7 @@ const naoExigemAdmin = [
   ["POST", [U1, "itens"]],
   ["PATCH", [U1, "itens", U2]],
   ["DELETE", [U1, "itens", U2]],
+  ["PATCH", [U1, "itens", U2, "produto"]],
   ["POST", [U1, "gerar"]],
   ["GET", [U1, "pdf"]],
   ["GET", ["CONFIG"]],
@@ -281,6 +294,21 @@ caso("exigeAdmin falso em POST enviar-chatwoot", () => {
 caso("decidirAcessoProxy GET enviar-chatwoot e 404 com e sem sessao", () => {
   for (const temSessao of [false, true]) {
     const d = r.decidirAcessoProxy({ temSessao, metodo: "GET", segmentos: [U1, "enviar-chatwoot"], search: "" });
+    assert.equal(d.ok, false);
+    assert.equal(d.status, 404);
+  }
+});
+
+// Associar produto do Athos a um item (quick 261130-gzw): so PATCH, aberta com a chave interna, com ou sem sessao.
+for (const temSessao of [false, true]) {
+  caso(`decidirAcessoProxy PATCH itens/uuid/produto ${temSessao ? "com" : "sem"} sessao e ok sem admin`, () => {
+    const d = r.decidirAcessoProxy({ temSessao, metodo: "PATCH", segmentos: [U1, "itens", U2, "produto"], search: "" });
+    assert.deepEqual(d, { ok: true, caminho: `/propostas/${U1}/itens/${U2}/produto`, exigeAdmin: false });
+  });
+}
+caso("decidirAcessoProxy GET itens/uuid/produto e 404 com e sem sessao", () => {
+  for (const temSessao of [false, true]) {
+    const d = r.decidirAcessoProxy({ temSessao, metodo: "GET", segmentos: [U1, "itens", U2, "produto"], search: "" });
     assert.equal(d.ok, false);
     assert.equal(d.status, 404);
   }
