@@ -42,6 +42,8 @@ export type BaixaAthosCodigo =
   // Fase 43-04 (estorno): recebimento ausente ou diferente do que o Sistema registrou na baixa.
   | "RECEBIMENTO_NAO_ENCONTRADO"
   | "RECEBIMENTO_DIVERGENTE"
+  // Quick 261130-p5k (troca de vencimento): data nova invalida ou anterior a hoje.
+  | "DATA_VENCIMENTO_INVALIDA"
   | "ERRO_BANCO";
 
 export class BaixaAthosError extends Error {
@@ -128,6 +130,25 @@ export interface EstornarBaixaResultado {
   titulos: EstornarBaixaTituloResultado[];
   /** soma dos valorPago estornados */
   valorTotal: number;
+}
+
+export interface TrocarVencimentoInput {
+  idclienteAthos: number;
+  idcontasReceber: number[];
+  /** YYYY-MM-DD */
+  novoVencimento: string;
+  idFuncionario: number;
+  /** YYYY-MM-DD, injetavel nos testes; padrao hojeSaoPaulo() */
+  hoje?: string;
+}
+
+export interface TrocarVencimentoResultado {
+  novoVencimento: string;
+  alterados: Array<{ idcontareceber: number; vencimentoAnterior: string }>;
+  /** titulos que ja estavam na data pedida (nenhuma escrita) */
+  jaNaData: number[];
+  /** titulos REC: nunca alterados */
+  ignoradosRecebidos: number[];
 }
 
 export interface BaixarTitulosResultado {
@@ -259,6 +280,23 @@ const SQL_UPD_CLIENTE = `UPDATE cliente SET aviso1 = false, aviso2 = false, avis
 const SQL_INS_LOG =
   `INSERT INTO log (idfuncionariousuario, data, hora, mensagem)
    VALUES ($1, current_date, cast(current_time(0) as time), $2)`;
+
+// ---- Troca de vencimento ("Alterar Venc." do Athos), quick 261130-p5k ----------------------------
+const SQL_VENC_LER_TITULOS =
+  `SELECT cr.idcontareceber, cr.idcliente,
+          to_char(cr.datavencimento, 'YYYY-MM-DD') AS datavencimento, TRIM(cr.statusconta) AS statusconta
+     FROM conta_receber cr
+    WHERE cr.idcontareceber = ANY($1::int[])
+    ORDER BY cr.idcontareceber
+      FOR UPDATE`;
+
+const SQL_VENC_UPD_TITULO =
+  `UPDATE conta_receber
+      SET statusconta = 'AVC',
+          datavencimento = $2::date,
+          observacao = COALESCE(observacao, '') || $3::text
+    WHERE idcontareceber = $1
+      AND TRIM(statusconta) <> 'REC'`;
 
 // ---- Estorno (Voltar Contas Recebidas), 43-REFERENCIA-SQL-ATHOS.md secao Estorno ----------------
 const SQL_EST_LER_TITULOS =
@@ -850,6 +888,134 @@ export class AthosContaReceberBaixaService {
       }
       const mapeado = this.mapearErroPg(err);
       this.logger.error(`Estorno Athos falhou: codigo=${mapeado.codigo} titulos=${ids.join(",")}`);
+      throw mapeado;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Troca de vencimento ("Alterar Venc." do Athos) em UMA transacao (quick 261130-p5k).
+   * Por titulo: UPDATE conta_receber (statusconta AVC, datavencimento, observacao com a data ANTIGA) + INSERT em log.
+   * Titulos REC nunca sao alterados; titulos ja na data nao geram escrita. Valor, juros e multa ficam intactos.
+   */
+  async trocarVencimentoTitulos(input: TrocarVencimentoInput): Promise<TrocarVencimentoResultado> {
+    const hoje = input.hoje ?? hojeSaoPaulo();
+
+    // ---- validacao de entrada pura (nenhuma conexao aberta) -----------------
+    if (!inteiroPositivo(input.idFuncionario)) {
+      throw new BaixaAthosError("CONFIG_INVALIDA", "idFuncionario deve ser inteiro positivo.");
+    }
+    if (!dataValida(String(input.novoVencimento ?? "")) || !dataValida(hoje)) {
+      throw new BaixaAthosError("DATA_VENCIMENTO_INVALIDA", "novoVencimento deve estar no formato YYYY-MM-DD valido.");
+    }
+    if (input.novoVencimento < hoje) {
+      throw new BaixaAthosError("DATA_VENCIMENTO_INVALIDA", "novoVencimento nao pode ser anterior a hoje.");
+    }
+    if (
+      !inteiroPositivo(input.idclienteAthos) ||
+      !Array.isArray(input.idcontasReceber) ||
+      input.idcontasReceber.length === 0 ||
+      !input.idcontasReceber.every((id) => inteiroPositivo(id))
+    ) {
+      throw new BaixaAthosError("TITULO_NAO_ENCONTRADO", "Nenhum titulo valido informado para a troca de vencimento.");
+    }
+    const ids = [...new Set(input.idcontasReceber)].sort((a, b) => a - b);
+    const novo = input.novoVencimento;
+
+    this.assertHostPermitido();
+
+    const pool = this.getPool();
+    let client: PoolClient;
+    try {
+      client = await pool.connect();
+    } catch (err) {
+      this.logger.error(`Troca de vencimento Athos: falha ao conectar (${(err as { code?: string })?.code ?? "sem_codigo"}).`);
+      throw new BaixaAthosError("ERRO_BANCO", "Nao foi possivel conectar ao Athos.");
+    }
+
+    try {
+      await client.query("BEGIN");
+
+      const lidos = await client.query<LinhaTitulo>(SQL_VENC_LER_TITULOS, [ids]);
+      const porId = new Map<number, LinhaTitulo>();
+      for (const l of lidos.rows) porId.set(Number(l.idcontareceber), l);
+
+      // ---- validacao de TODOS os titulos antes da primeira escrita ------------
+      const faltando = ids.filter((id) => !porId.has(id));
+      if (faltando.length > 0) {
+        throw new BaixaAthosError(
+          "TITULO_NAO_ENCONTRADO",
+          `Titulo(s) nao encontrado(s) no Athos: ${faltando.join(", ")}.`,
+        );
+      }
+
+      const planejados: Array<{ id: number; anterior: string }> = [];
+      const jaNaData: number[] = [];
+      const ignoradosRecebidos: number[] = [];
+      for (const id of ids) {
+        const linha = porId.get(id) as LinhaTitulo;
+        if (Number(linha.idcliente) !== input.idclienteAthos) {
+          throw new BaixaAthosError("CLIENTE_DIVERGENTE", `Titulo ${id} pertence a outro cliente no Athos.`);
+        }
+        const status = (linha.statusconta ?? "").trim();
+        if (status === "REC") {
+          ignoradosRecebidos.push(id);
+          continue;
+        }
+        if (status !== "AVC" && status !== "VEN") {
+          throw new BaixaAthosError(
+            "STATUS_INVALIDO",
+            `Titulo ${id} com status ${status || "vazio"} nao pode ter o vencimento alterado.`,
+          );
+        }
+        const anterior = (linha.datavencimento ?? "").trim();
+        if (!dataValida(anterior)) {
+          throw new BaixaAthosError("STATUS_INVALIDO", `Titulo ${id} sem vencimento valido no Athos.`);
+        }
+        if (anterior === novo) {
+          jaNaData.push(id);
+          continue;
+        }
+        planejados.push({ id, anterior });
+      }
+
+      // ---- escrita na ordem do Athos: UPDATE + log por titulo -----------------
+      for (const p of planejados) {
+        const upd = await client.query(SQL_VENC_UPD_TITULO, [p.id, novo, `|Alterou Venc. ${dataBr(p.anterior)}`]);
+        if (upd.rowCount !== 1) {
+          throw new BaixaAthosError(
+            "ERRO_BANCO",
+            `Titulo ${p.id} nao foi atualizado no Athos (status mudou durante a operacao).`,
+          );
+        }
+        await client.query(SQL_INS_LOG, [
+          input.idFuncionario,
+          sanitizarTextoAthos(
+            `Alterou Venc. conta: ${p.id} de: ${dataBr(p.anterior)} - Para: ${dataBr(novo)}`,
+            LIMITE_LOG,
+          ),
+        ]);
+      }
+
+      await client.query(planejados.length > 0 ? "COMMIT" : "ROLLBACK");
+
+      return {
+        novoVencimento: novo,
+        alterados: planejados.map((p) => ({ idcontareceber: p.id, vencimentoAnterior: p.anterior })),
+        jaNaData,
+        ignoradosRecebidos,
+      };
+    } catch (err) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rbErr) {
+        this.logger.error(
+          `Troca de vencimento Athos: erro no ROLLBACK (${(rbErr as { code?: string })?.code ?? "sem_codigo"}).`,
+        );
+      }
+      const mapeado = this.mapearErroPg(err);
+      this.logger.error(`Troca de vencimento Athos falhou: codigo=${mapeado.codigo} titulos=${ids.join(",")}`);
       throw mapeado;
     } finally {
       client.release();
