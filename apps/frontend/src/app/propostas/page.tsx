@@ -14,6 +14,7 @@ import {
 import { SeloAssinatura } from "./_componentes/selo-assinatura";
 import { ChatwootGateEstado } from "@/components/chatwoot-gate/chatwoot-gate-estado";
 import { useChatwootGate } from "@/components/chatwoot-gate/use-chatwoot-gate";
+import estilos from "./lista.module.css";
 
 const FILTROS: { valor: PropostaStatus | ""; rotulo: string }[] = [
   { valor: "", rotulo: "Todas" },
@@ -110,7 +111,7 @@ function ListaDePropostas() {
           </div>
           <input
             type="search"
-            className="form-control form-control-sm ms-auto"
+            className={`form-control form-control-sm ms-auto ${estilos.busca}`}
             style={{ maxWidth: 320 }}
             placeholder="Buscar por número (P-0001 ou do Athos) ou cliente"
             aria-label="Buscar por número (P-0001 ou do Athos) ou cliente"
@@ -139,7 +140,7 @@ function ListaDePropostas() {
           </div>
         ) : (
           <div className="table-responsive">
-            <table className="pa-table">
+            <table className={`pa-table ${estilos.cartoes}`}>
               <thead>
                 <tr>
                   <th>Número</th>
@@ -153,23 +154,23 @@ function ListaDePropostas() {
               <tbody>
                 {lista.itens.map((p) => (
                   <tr key={p.id}>
-                    <td>
+                    <td className={estilos.numero}>
                       {p.numeroExibicao ?? "Rascunho"}
                       {p.numeroProposta != null && p.idorcamentoAthos != null && (
                         <div className="small text-muted">Athos nº {p.idorcamentoAthos}</div>
                       )}
                     </td>
-                    <td>{p.clienteNome ?? "Sem cliente"}</td>
-                    <td className="text-end">{p.total}</td>
-                    <td>
+                    <td className={estilos.cliente}>{p.clienteNome ?? "Sem cliente"}</td>
+                    <td className={`text-end ${estilos.total}`}>{p.total}</td>
+                    <td className={estilos.status}>
                       <span className={`pa-pill pa-pill-${STATUS_PILL[p.status] ?? "secondary"}`}>
                         {STATUS_ROTULO[p.status] ?? p.status}
                       </span>
                       {p.pdfAssinado === true ? <SeloAssinatura className="ms-1" /> : null}
                     </td>
-                    <td>{dataCurta(p.atualizadoEm)}</td>
-                    <td className="text-end">
-                      <a href={`/propostas/${p.id}`} className="pa-link-btn">
+                    <td className={estilos.data}>{dataCurta(p.atualizadoEm)}</td>
+                    <td className={`text-end ${estilos.abrir}`}>
+                      <a href={`/propostas/${p.id}`} className="pa-link-btn" aria-label={`Abrir proposta ${p.numeroExibicao ?? "rascunho"}`}>
                         Abrir
                       </a>
                     </td>

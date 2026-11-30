@@ -1,0 +1,17 @@
+/* Acoes da proposta em tela pequena: botoes empilhados, largura total e alvo de toque de 44px. */
+@media (max-width: 576px) {
+  .botoes {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .botoes > :global(.btn),
+  .botoes > div > :global(.btn),
+  .enviar > :global(.btn) {
+    width: 100%;
+    min-height: 44px;
+    white-space: normal;
+  }
+  .enviar {
+    margin-top: 8px !important;
+  }
+}

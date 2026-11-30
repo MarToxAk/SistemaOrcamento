@@ -33,7 +33,7 @@ function formatarCep(cep: string | null | undefined): string | null {
 function Valor({ texto }: { texto: string | null | undefined }): ReactNode {
   const limpo = typeof texto === "string" ? texto.trim() : "";
   if (limpo === "") return <span className="text-muted fst-italic">não informado</span>;
-  return <span>{limpo}</span>;
+  return <span className="text-break">{limpo}</span>;
 }
 
 function Linha({ rotulo, texto, coluna = "col-md-4" }: { rotulo: string; texto: string | null | undefined; coluna?: string }) {
@@ -139,14 +139,14 @@ export default function ClientePainel({ proposta, desabilitado, onSalvar }: Clie
             <div className="small fw-semibold text-muted mb-2">Cliente digitado (sem cadastro no Athos)</div>
             <div className="row g-3">
               <Linha rotulo="Razão social" texto={digitado?.razaoSocial} coluna="col-md-8" />
-              <Linha rotulo="CPF/CNPJ" texto={formatarDocumento(digitado?.documento)} coluna="col-md-4" />
+              <Linha rotulo="CPF/CNPJ" texto={formatarDocumento(digitado?.documento)} />
               <Linha rotulo="Logradouro" texto={digitado?.logradouro} coluna="col-md-6" />
-              <Linha rotulo="Número" texto={digitado?.numero} coluna="col-md-3" />
-              <Linha rotulo="Complemento" texto={digitado?.complemento} coluna="col-md-3" />
-              <Linha rotulo="Bairro" texto={digitado?.bairro} />
-              <Linha rotulo="Cidade" texto={digitado?.cidade} />
-              <Linha rotulo="UF" texto={digitado?.uf} coluna="col-md-2" />
-              <Linha rotulo="CEP" texto={formatarCep(digitado?.cep)} coluna="col-md-2" />
+              <Linha rotulo="Número" texto={digitado?.numero} coluna="col-6 col-md-3" />
+              <Linha rotulo="Complemento" texto={digitado?.complemento} coluna="col-6 col-md-3" />
+              <Linha rotulo="Bairro" texto={digitado?.bairro} coluna="col-6 col-md-4" />
+              <Linha rotulo="Cidade" texto={digitado?.cidade} coluna="col-6 col-md-4" />
+              <Linha rotulo="UF" texto={digitado?.uf} coluna="col-6 col-md-2" />
+              <Linha rotulo="CEP" texto={formatarCep(digitado?.cep)} coluna="col-6 col-md-2" />
             </div>
           </>
         ) : null}
@@ -158,14 +158,14 @@ export default function ClientePainel({ proposta, desabilitado, onSalvar }: Clie
               <Linha rotulo="Nome fantasia" texto={cliente?.nomeFantasia} coluna="col-md-6" />
               <Linha rotulo="CPF/CNPJ" texto={formatarDocumento(cliente?.documento)} />
               <Linha rotulo="E-mail" texto={cliente?.email} />
-              <Linha rotulo="Telefone" texto={cliente?.telefone} />
+              <Linha rotulo="Telefone" texto={cliente?.telefone} coluna="col-6 col-md-4" />
               <Linha rotulo="Logradouro" texto={endereco?.logradouro} coluna="col-md-6" />
-              <Linha rotulo="Número" texto={endereco?.numero} coluna="col-md-3" />
-              <Linha rotulo="Complemento" texto={endereco?.complemento} coluna="col-md-3" />
-              <Linha rotulo="Bairro" texto={endereco?.bairro} />
-              <Linha rotulo="Cidade" texto={endereco?.cidade} />
-              <Linha rotulo="UF" texto={endereco?.uf} coluna="col-md-2" />
-              <Linha rotulo="CEP" texto={formatarCep(endereco?.cep)} coluna="col-md-2" />
+              <Linha rotulo="Número" texto={endereco?.numero} coluna="col-6 col-md-3" />
+              <Linha rotulo="Complemento" texto={endereco?.complemento} coluna="col-6 col-md-3" />
+              <Linha rotulo="Bairro" texto={endereco?.bairro} coluna="col-6 col-md-4" />
+              <Linha rotulo="Cidade" texto={endereco?.cidade} coluna="col-6 col-md-4" />
+              <Linha rotulo="UF" texto={endereco?.uf} coluna="col-6 col-md-2" />
+              <Linha rotulo="CEP" texto={formatarCep(endereco?.cep)} coluna="col-6 col-md-2" />
             </div>
             <div className="small text-muted mt-2">Cliente do Athos nº {proposta.idclienteAthos}</div>
             {!desabilitado && !trocando ? (
