@@ -1,7 +1,7 @@
 /**
  * Prisma em memoria para os testes do modulo de propostas (Fase 55). Reutilizado pelos testes dos
  * planos 55-08 e 55-13. Implementa apenas o subconjunto usado pelo PropostasService:
- *  - proposta: create, findUnique, findMany, count, update, updateMany;
+ *  - proposta: create, findUnique, findMany, count, update, updateMany, deleteMany;
  *  - propostaItem: create, update, delete, findMany;
  *  - $transaction (array de promessas OU funcao, que recebe o proprio fake como `tx`);
  *  - $queryRaw: o UPDATE de emissao com `nextval` (Fase 56) e a busca de cliente da listagem;
@@ -165,6 +165,15 @@ export function criarPrismaPropostaFake() {
       for (const alvo of alvos) {
         aplicarDados(alvo, data);
         alvo.atualizadoEm = new Date();
+      }
+      return { count: alvos.length };
+    },
+    /** Exclusao condicional; os itens saem junto (ON DELETE CASCADE no banco real). */
+    deleteMany: async ({ where }: { where?: Reg } = {}) => {
+      const alvos = propostas.filter((p) => casa(p, where));
+      for (const alvo of alvos) {
+        propostas.splice(propostas.indexOf(alvo), 1);
+        for (let i = itens.length - 1; i >= 0; i--) if (itens[i].propostaId === alvo.id) itens.splice(i, 1);
       }
       return { count: alvos.length };
     },

@@ -14,6 +14,9 @@
  *
  * Plano 58-11 (D-17, D-25): `:id/enviar-chatwoot`, somente POST. Como as demais rotas de ciclo de vida, fica aberta
  * com so a chave interna (sem exigir sessao admin); qualquer outro metodo ou formato continua sendo 404.
+ *
+ * Quick 261130-fur: `DELETE /propostas/<uuid>` (excluir proposta), aberta com so a chave interna; a regra de
+ * quais propostas podem ser excluidas e do backend.
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -39,7 +42,9 @@ export function rotaPropostaPermitida(metodo: string, segmentos: string[]): bool
     if (m === "GET" && (a === "produtos" || a === "assinantes")) return true;
     // Dados bancarios do PDF (Configuracoes > Propostas): leitura e gravacao, sem DELETE nem POST.
     if (a === "config") return m === "GET" || m === "PATCH";
-    if (ehUuid(a)) return m === "GET" || m === "PATCH";
+    // DELETE em um uuid sozinho e a exclusao de proposta (quick 261130-fur): aberta com so a chave interna;
+    // o backend recusa tudo que nao for RASCUNHO ou CANCELADA sem PDF assinado.
+    if (ehUuid(a)) return m === "GET" || m === "PATCH" || m === "DELETE";
     return false;
   }
 
