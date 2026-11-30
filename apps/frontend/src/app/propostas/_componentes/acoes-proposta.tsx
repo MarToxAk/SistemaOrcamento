@@ -13,6 +13,7 @@ import {
 import { estadoEnvioChatwoot, formatarEnviadaChatwoot, mensagemErroEnvioChatwoot } from "../_shared/enviar-chatwoot";
 import ConfirmarLancamento from "./confirmar-lancamento";
 import ConfirmarLancarAthos from "./confirmar-lancar-athos";
+import estilos from "./acoes.module.css";
 
 interface AcoesPropostaProps {
   proposta: PropostaDetalhe;
@@ -449,9 +450,11 @@ export default function AcoesProposta({
         </div>
       ) : null}
 
-      {acoes.length > 0 ? <div className="d-flex flex-wrap gap-2">{acoes.map((id) => botao(id))}</div> : null}
+      {acoes.length > 0 ? (
+        <div className={`d-flex flex-wrap gap-2 ${estilos.botoes}`}>{acoes.map((id) => botao(id))}</div>
+      ) : null}
 
-      <div className="mt-2">
+      <div className={`mt-2 ${estilos.enviar}`}>
         <button
           type="button"
           className="btn btn-sm btn-outline-primary"

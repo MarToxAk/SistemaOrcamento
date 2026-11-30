@@ -243,8 +243,8 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
   return (
     <>
       <tr className={estado.classe}>
-        <td className="ti-codigo">{codigoItem(item)}</td>
-        <td className="ti-texto">
+        <td className="ti-codigo" data-label="Código">{codigoItem(item)}</td>
+        <td className="ti-texto" data-label="Nome e descrição">
           <div className="d-flex align-items-center gap-2">
             <span className={`badge ti-selo ${avulso ? "ti-selo-avulso" : "ti-selo-athos"}`}>
               {avulso ? "Avulso" : "Athos"}
@@ -272,7 +272,7 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
             onBlur={salvarDescricao}
           />
         </td>
-        <td className="ti-un">
+        <td className="ti-un" data-label="Unid.">
           <input
             type="text"
             className="form-control form-control-sm"
@@ -287,7 +287,7 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
             }}
           />
         </td>
-        <td className="ti-qtd">
+        <td className="ti-qtd" data-label="Qtd.">
           <input
             type="text"
             inputMode="decimal"
@@ -302,8 +302,8 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
             }}
           />
         </td>
-        <td className="text-end">{avulso ? "—" : formatarDinheiro(item.precoBase)}</td>
-        <td className="ti-ajuste">
+        <td className="text-end ti-base" data-label="Preço base">{avulso ? "—" : formatarDinheiro(item.precoBase)}</td>
+        <td className="ti-ajuste" data-label="Ajuste">
           {legado ? (
             <div className="ti-legado">
               {rotuloAjuste("PERCENTUAL")}: {paraCampo(item.ajuste?.valor)}%
@@ -365,9 +365,9 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
             <div className="ti-ajuda">Sem custo: informe o custo unitário para usar a margem.</div>
           ) : null}
         </td>
-        <td className="text-end fw-semibold">{formatarDinheiro(item.precoUnitario)}</td>
-        <td className="text-end">{formatarDinheiro(item.totalLinha)}</td>
-        <td className="ti-custo">
+        <td className="text-end fw-semibold ti-final" data-label="Preço final">{formatarDinheiro(item.precoUnitario)}</td>
+        <td className="text-end ti-total" data-label="Total">{formatarDinheiro(item.totalLinha)}</td>
+        <td className="ti-custo" data-label="Custo unit.">
           <input
             type="text"
             inputMode="decimal"
@@ -384,7 +384,7 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
           />
           <div className="ti-ajuda">Alterar o custo recalcula o preço quando o ajuste é margem</div>
         </td>
-        <td className="text-end">
+        <td className="text-end ti-margem" data-label="Margem s/ custo">
           {formatarMargem(item.margemPercentual)}
           {estado.alerta ? (
             <div className={estado.classe === "table-danger" ? "ti-alerta" : "ti-alerta-aviso"} role="alert">
@@ -393,7 +393,7 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover }: LinhaItemProps) 
             </div>
           ) : null}
         </td>
-        <td className="text-end">
+        <td className="text-end ti-acoes">
           {salvando ? <span className="ti-salvando">Salvando...</span> : null}
           <button
             type="button"
@@ -540,11 +540,11 @@ export default function TabelaItens({ itens, total, desabilitado, onEditar, onRe
             </tbody>
             <tfoot>
               <tr>
-                <td colSpan={7} className="text-end fw-semibold">
+                <td colSpan={7} className="text-end fw-semibold ti-rodape-rotulo">
                   Total da proposta ({itens.length} {itens.length === 1 ? "item" : "itens"})
                 </td>
-                <td className="text-end fw-semibold">{formatarDinheiro(total)}</td>
-                <td colSpan={3} />
+                <td className="text-end fw-semibold ti-rodape-valor">{formatarDinheiro(total)}</td>
+                <td colSpan={3} className="ti-rodape-vazio" />
               </tr>
             </tfoot>
           </table>
@@ -575,6 +575,41 @@ export default function TabelaItens({ itens, total, desabilitado, onEditar, onRe
         .ti-alerta-aviso { color: #7a5b00; font-size: 0.75rem; font-weight: 600; }
         .ti-salvando { color: #6c757d; font-size: 0.75rem; }
         .ti-linha-erro td { color: #b02a37; font-size: 0.8rem; padding-top: 0; }
+
+        /* Tela pequena (Chatwoot ~400px, celular): cada item vira um cartao com rotulos, sem rolagem lateral. */
+        @media (max-width: 576px) {
+          .pa-table.ti-tabela { min-width: 0; }
+          .pa-table.ti-tabela thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+          .pa-table.ti-tabela, .pa-table.ti-tabela tbody, .pa-table.ti-tabela tfoot, .pa-table.ti-tabela tr, .pa-table.ti-tabela td { display: block; width: 100%; }
+          .pa-table.ti-tabela tbody tr:not(.ti-linha-erro) {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+            padding: 16px;
+            border-bottom: 1px solid var(--pa-border, #e3e7ee);
+          }
+          .pa-table.ti-tabela tbody td { border: none; padding: 0; text-align: left !important; min-width: 0; width: auto; }
+          .pa-table.ti-tabela td[data-label]::before {
+            content: attr(data-label);
+            display: block;
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: var(--pa-text-muted, #5f6d82);
+            margin-bottom: 4px;
+          }
+          .pa-table.ti-tabela .ti-codigo { grid-column: 1 / -1; font-size: 0.75rem; color: var(--pa-text-muted, #5f6d82); }
+          .pa-table.ti-tabela .ti-codigo::before { display: inline; margin-right: 4px; }
+          .pa-table.ti-tabela .ti-texto, .pa-table.ti-tabela .ti-ajuste, .pa-table.ti-tabela .ti-custo { grid-column: 1 / -1; min-width: 0; width: auto; }
+          .pa-table.ti-tabela .ti-acoes { grid-column: 1 / -1; display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+          .pa-table.ti-tabela .ti-acoes .btn { min-height: 44px; min-width: 44px; }
+          .pa-table.ti-tabela .ti-ajuste-valor { width: 100%; }
+          .pa-table.ti-tabela .ti-linha-erro td { padding: 0 16px 12px; }
+          .pa-table.ti-tabela tfoot tr { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 16px; }
+          .pa-table.ti-tabela tfoot td { width: auto; border: none; padding: 0; }
+          .pa-table.ti-tabela .ti-rodape-rotulo { text-align: left !important; }
+          .pa-table.ti-tabela .ti-rodape-vazio { display: none; }
+          .ti-barra .ti-percentual { flex: 1 1 8rem; }
+        }
       `}</style>
     </div>
   );
