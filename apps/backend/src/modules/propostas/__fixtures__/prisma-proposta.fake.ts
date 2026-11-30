@@ -258,7 +258,9 @@ export function criarPrismaPropostaFake() {
     $transaction: async (operacoes: Array<Promise<unknown>> | ((tx: any) => Promise<unknown>)): Promise<any> =>
       typeof operacoes === "function" ? operacoes(fake) : Promise.all(operacoes),
     /**
-     * Despacha pelo texto do SQL. Com `FOR UPDATE`, emula a trava previa do gerar (devolve o id se a proposta
+     * Despacha pelo texto do SQL. Com `FOR UPDATE` e `lancandoAthosEm`, emula a trava da associacao de produto
+     * (quick 261130-gzw): devolve o id se a proposta e RASCUNHO ou ENVIADA, sem orcamento no Athos e sem lancamento em
+     * curso. Com `FOR UPDATE` simples, emula a trava previa do gerar (devolve o id se a proposta
      * ainda e RASCUNHO, senao lista vazia). Com `nextval`, emula o UPDATE de emissao do gerar: os valores chegam como
      * `[data, data, id]`; procura a proposta pelo id com status RASCUNHO e, se nao achar, devolve lista vazia SEM
      * mexer no contador; se achar, incrementa a sequence, grava ENVIADA, numeroProposta, enviadaEm e atualizadoEm
@@ -269,6 +271,18 @@ export function criarPrismaPropostaFake() {
      */
     $queryRaw: async (sql: { strings?: readonly string[]; values: unknown[] }) => {
       const texto = (sql.strings ?? []).join("");
+      if (texto.includes("FOR UPDATE") && texto.includes('"lancandoAthosEm"')) {
+        // Trava da associacao de produto: RASCUNHO ou ENVIADA, sem orcamento no Athos e sem lancamento em curso.
+        return propostas
+          .filter(
+            (p) =>
+              p.id === sql.values[0] &&
+              (p.status === "RASCUNHO" || p.status === "ENVIADA") &&
+              (p.idorcamentoAthos ?? null) === null &&
+              (p.lancandoAthosEm ?? null) === null,
+          )
+          .map((p) => ({ id: p.id }));
+      }
       if (texto.includes("FOR UPDATE")) {
         // SELECT "id" ... WHERE "id" = ${id} AND "status" = 'RASCUNHO' FOR UPDATE: so confere, nao muta.
         return propostas.filter((p) => p.id === sql.values[0] && p.status === "RASCUNHO").map((p) => ({ id: p.id }));

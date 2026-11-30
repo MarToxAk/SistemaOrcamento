@@ -16,6 +16,7 @@ import {
   Min,
   Matches,
   MinLength,
+  ValidateIf,
   ValidationArguments,
   registerDecorator,
   ValidateNested,
@@ -196,6 +197,18 @@ export class UpdateItemPropostaDto {
   @ValidateNested()
   @Type(() => AjusteItemDto)
   ajuste?: AjusteItemDto;
+}
+
+/**
+ * Associar (ou desfazer) o produto do Athos de um item (quick 261130-gzw). O campo e obrigatorio: `null` desfaz a
+ * associacao (o item volta a ser avulso); ausente e 400. Nenhum campo de preco, quantidade ou nome e aceito.
+ */
+export class AssociarProdutoItemDto {
+  @ValidateIf((o: AssociarProdutoItemDto) => o.idproduto !== null)
+  @IsInt()
+  @Min(1)
+  @Max(INT4_MAX)
+  idproduto!: number | null;
 }
 
 /**

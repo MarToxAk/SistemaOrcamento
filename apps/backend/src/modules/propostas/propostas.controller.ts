@@ -31,6 +31,7 @@ import {
   AddItensLoteDto,
   AnalisarListaDto,
   AplicarMargemDto,
+  AssociarProdutoItemDto,
   AtualizarStatusPropostaDto,
   CreatePropostaDto,
   GerarPropostaDto,
@@ -217,6 +218,19 @@ export class PropostasController {
     @Body() dto: UpdateItemPropostaDto,
   ): Promise<PropostaDetalhe> {
     return this.propostasService.atualizarItem(id, itemId, dto);
+  }
+
+  @Patch(":id/itens/:itemId/produto")
+  @ApiOperation({
+    summary:
+      "Associar o item a um produto do Athos (ou desfazer com idproduto null) em rascunho ou enviada ainda nao lancada; nao altera preco, quantidade nem o PDF emitido",
+  })
+  async associarProdutoAoItem(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Param("itemId", new ParseUUIDPipe()) itemId: string,
+    @Body() dto: AssociarProdutoItemDto,
+  ): Promise<PropostaDetalhe> {
+    return this.propostasService.associarProdutoAoItem(id, itemId, dto);
   }
 
   @Delete(":id/itens/:itemId")
