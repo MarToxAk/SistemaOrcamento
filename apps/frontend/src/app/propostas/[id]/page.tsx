@@ -243,6 +243,21 @@ function DetalheProposta({ id, conversationId }: { id: string; conversationId?: 
   );
 
   /**
+   * Associa o item a um produto do Athos (ou desfaz com null). So o vinculo e gravado: preco, quantidade e PDF emitido
+   * nao mudam; o servidor decide quando isso e permitido (podeAssociarProduto).
+   */
+  const associarProduto = useCallback(
+    (itemId: string, idproduto: number | null) =>
+      enviar(
+        "PATCH",
+        `/itens/${encodeURIComponent(itemId)}/produto`,
+        { idproduto },
+        idproduto === null ? "Não foi possível desfazer a associação." : "Não foi possível associar o produto.",
+      ),
+    [enviar],
+  );
+
+  /**
    * Aplica a mesma margem sobre o custo de todos os itens. A resposta e o detalhe da proposta mais `pulados`
    * (itens sem custo, que ficaram como estavam): le o corpo uma vez, usa o detalhe como novo estado da tela e
    * devolve os pulados ao componente.
@@ -390,6 +405,8 @@ function DetalheProposta({ id, conversationId }: { id: string; conversationId?: 
             onEditar={editarItem}
             onRemover={removerItem}
             onAplicarMargem={aplicarMargem}
+            podeAssociarProduto={proposta.podeAssociarProduto === true}
+            onAssociarProduto={associarProduto}
           />
         </div>
       </div>

@@ -6,10 +6,10 @@ current_phase: 57
 current_phase_name: Padronizacao visual de todas as paginas do frontend
 status: executing
 stopped_at: Phase 58 UI-SPEC approved
-last_updated: "2026-11-30T14:39:24.994Z"
+last_updated: "2026-11-30T15:59:35.360Z"
 last_activity: 2026-11-30
 last_activity_desc: Phase 57 execution started
-state_head: e5f65ac9b65caaa13dbb67c267172eadfbbd4742
+state_head: 7cece2ceefcba28ee08b26213fd5d8058ae22026
 progress:
   total_phases: 20
   completed_phases: 4
@@ -31,7 +31,7 @@ Milestone: v2.5 — API de Produtos Compostos (Kits) no Athos
 Phase: 58 (Padronizacao visual de todas as paginas do frontend) — READY TO EXECUTE
 Plan: 7 of 7
 Status: Ready to execute
-Last activity: 2026-11-30 - Completed quick task 261130-fur: Botao Excluir na lista de propostas (so RASCUNHO/CANCELADA sem PDF assinado)
+Last activity: 2026-11-30 - Completed quick task 261130-gzw: Associar item avulso da proposta a produto do Athos
 
 Progress: [██░░░░░░░░] 20% (2/2 phases complete)
 
@@ -236,6 +236,7 @@ Current focus: v2.5 — API de Produtos Compostos (Kits) no Athos (Fases 39-40)
 | 261128-g1i | Template base com instrucoes para IA para download (orcamento e proposta) | 2026-11-28 | quick/template-base-para-ia | [261128-g1i](./quick/261128-g1i-template-base-com-instrucoes-para-ia-par/) |
 | 261130-dd6 | Itens da proposta legiveis em telas medias (cartao por container query) | 2026-11-30 | 262ed42c | [261130-dd6-itens-da-proposta-legiveis-em-telas-medi](./quick/261130-dd6-itens-da-proposta-legiveis-em-telas-medi/) |
 | 261130-fur | Botao Excluir na lista de propostas (so RASCUNHO/CANCELADA sem PDF assinado) | 2026-11-30 | e5f65ac9 | [261130-fur-botao-excluir-na-lista-de-propostas-so-r](./quick/261130-fur-botao-excluir-na-lista-de-propostas-so-r/) |
+| 261130-gzw | Associar item avulso da proposta a produto do Athos (trocar/desfazer, tambem em Enviada) | 2026-11-30 | 7cece2ce | [261130-gzw-associar-item-avulso-da-proposta-a-produ](./quick/261130-gzw-associar-item-avulso-da-proposta-a-produ/) |
 
 ---
 

@@ -18,6 +18,7 @@ import {
   AddItensLoteDto,
   AnalisarListaDto,
   AplicarMargemDto,
+  AssociarProdutoItemDto,
   CreatePropostaDto,
   GerarPropostaDto,
   LancarNoAthosDto,
@@ -113,6 +114,8 @@ export interface PropostaDetalhe {
   lancamentoAthosEmAndamento: boolean;
   /** Decisao do servidor para o botao "Lancar no Athos": habilitado ou a lista do que falta (o navegador nao decide, D-02). */
   lancarNoAthos: { disponivel: boolean; motivos: string[] };
+  /** Decisao do servidor: o navegador so mostra os controles de associar produto do Athos aos itens (quick 261130-gzw). */
+  podeAssociarProduto: boolean;
   athosData: string | null;
   athosHora: string | null;
   pdfDisponivel: boolean;
@@ -366,6 +369,19 @@ export function calcularDisponibilidadeLancamento(p: {
   return { disponivel: p.status === "ENVIADA" && motivos.length === 0, motivos };
 }
 
+/** Associar produto do Athos a item (quick 261130-gzw): so rascunho ou enviada ainda nao lancada e sem lancamento em curso. */
+export function calcularPodeAssociarProduto(p: {
+  status: string;
+  idorcamentoAthos?: number | null;
+  lancandoAthosEm?: Date | string | null;
+}): boolean {
+  return (
+    (p.status === "RASCUNHO" || p.status === "ENVIADA") &&
+    (p.idorcamentoAthos === null || p.idorcamentoAthos === undefined) &&
+    (p.lancandoAthosEm === null || p.lancandoAthosEm === undefined)
+  );
+}
+
 export const MOTIVO_PDF_AINDA_NAO_GERADO = "O PDF assinado ainda nao foi gerado; ao baixar, o sistema tenta gerar e assinar de novo.";
 export const MOTIVO_EMITIDA_ANTES_DA_ASSINATURA = "Proposta emitida antes da assinatura digital; o arquivo guardado nao e reescrito.";
 
@@ -425,6 +441,7 @@ export function montarDetalhe(p: PropostaComItens, estadoAssinatura: EstadoAssin
     senhaBalcao: p.senhaBalcao ?? null,
     lancamentoAthosEmAndamento: reservaDoLancamentoPresa(p),
     lancarNoAthos: calcularDisponibilidadeLancamento(p),
+    podeAssociarProduto: calcularPodeAssociarProduto(p),
     athosData: p.athosData ?? null,
     athosHora: p.athosHora ?? null,
     pdfDisponivel: !!p.pdfObjectName,
@@ -541,6 +558,23 @@ export class PropostasService {
         Prisma.sql`SELECT "id" FROM "Proposta" WHERE "id" = ${id} AND "status" = 'RASCUNHO' FOR UPDATE`,
       );
       if (travadas.length !== 1) throw this.erroNaoEditavel();
+      for (const operacao of operacoes(tx)) await operacao;
+    });
+  }
+
+  /**
+   * Grava a associacao de produto numa transacao que primeiro trava a linha da proposta so se ela ainda e RASCUNHO ou
+   * ENVIADA, sem orcamento no Athos e sem lancamento em curso. Quem perde a corrida para o lancamento (que reserva
+   * `lancandoAthosEm`) espera o commit, ve o estado novo e recebe 409: nenhuma associacao entra depois da reserva.
+   */
+  private async gravarSemLancamento(id: string, operacoes: (tx: Prisma.TransactionClient) => Array<PromiseLike<unknown>>): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const travadas = await tx.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`SELECT "id" FROM "Proposta" WHERE "id" = ${id} AND "status" IN ('RASCUNHO', 'ENVIADA') AND "idorcamentoAthos" IS NULL AND "lancandoAthosEm" IS NULL FOR UPDATE`,
+      );
+      if (travadas.length !== 1) {
+        throw new PropostaError("TRANSICAO_INVALIDA", "A proposta mudou durante a operacao. Atualize a pagina e tente novamente.", 409);
+      }
       for (const operacao of operacoes(tx)) await operacao;
     });
   }
@@ -1093,6 +1127,59 @@ export class PropostasService {
   }
 
   /**
+   * Associa o item a um produto do Athos, troca a associacao ou a desfaz (`idproduto` null) em proposta RASCUNHO ou
+   * ENVIADA ainda nao lancada no Athos (quick 261130-gzw). Grava SO `idproduto`, `nomeAthos` e `permiteFracionar` do
+   * item: nome, quantidade, precos, totais e todas as colunas do documento emitido (numero, PDF, snapshot, datas)
+   * ficam como estao. Os erros de estado saem da primeira leitura, antes de consultar o Athos; a gravacao revalida
+   * sob trava (`gravarSemLancamento`).
+   */
+  async associarProdutoAoItem(id: string, itemId: string, dto: AssociarProdutoItemDto): Promise<PropostaDetalhe> {
+    const proposta = await this.carregar(id);
+    const item = proposta.itens.find((i) => i.id === itemId);
+    if (!item) throw new PropostaError("PROPOSTA_NAO_ENCONTRADA", "Item nao encontrado nesta proposta.", 404);
+    if (proposta.status !== "RASCUNHO" && proposta.status !== "ENVIADA") {
+      throw new PropostaError(
+        "TRANSICAO_INVALIDA",
+        "So propostas em rascunho ou enviadas permitem associar produto do Athos aos itens.",
+        409,
+      );
+    }
+    if (proposta.idorcamentoAthos !== null && proposta.idorcamentoAthos !== undefined) {
+      throw new PropostaError(
+        "JA_LANCADA_NO_ATHOS",
+        `Esta proposta ja foi lancada no Athos (orcamento ${proposta.idorcamentoAthos}): o produto dos itens nao pode mais ser alterado.`,
+        409,
+      );
+    }
+    if (proposta.lancandoAthosEm !== null && proposta.lancandoAthosEm !== undefined) {
+      throw new PropostaError(
+        "LANCAMENTO_EM_ANDAMENTO",
+        "Esta proposta esta sendo lancada no Athos neste momento: aguarde antes de alterar o produto dos itens.",
+        409,
+      );
+    }
+
+    let dados: { idproduto: number | null; nomeAthos: string | null; permiteFracionar: boolean };
+    if (dto.idproduto === null) {
+      dados = { idproduto: null, nomeAthos: null, permiteFracionar: true };
+    } else {
+      const produto = await this.athosOrcamento.obterProdutoProposta(dto.idproduto);
+      if (!produto) throw new PropostaError("PRODUTO_INEXISTENTE", "Produto nao encontrado ou inativo no Athos.", 422);
+      if (!produto.permiteFracionar && milliDe(item.quantidade) % 1000n !== 0n) {
+        throw new PropostaError(
+          "QUANTIDADE_FRACIONADA",
+          "Este produto so permite quantidade inteira e o item tem quantidade fracionada. Escolha outro produto.",
+          422,
+        );
+      }
+      dados = { idproduto: produto.idproduto, nomeAthos: produto.descricao, permiteFracionar: produto.permiteFracionar };
+    }
+
+    await this.gravarSemLancamento(id, (tx) => [tx.propostaItem.update({ where: { id: item.id }, data: dados })]);
+    return this.obter(id);
+  }
+
+  /**
    * Aplica a mesma margem sobre o CUSTO de cada item com custo (Fase 56, substitui o aplicar percentual da D-11).
    * Substitui QUALQUER ajuste anterior (VALOR, MARGEM ou PERCENTUAL legado) dos itens com custo; margem 0 nunca
    * limpa o ajuste (preco = custo com teto no centavo). Item sem custo (zero ou nulo) NAO e tocado e volta em
@@ -1310,6 +1397,10 @@ export class PropostasService {
    *
    * Seguranca (T-56-26): a rota e aberta (sem senha) por decisao do usuario; as guardas sao a flag, o `confirmar`
    * do DTO, so ENVIADA e uma vez so.
+   *
+   * Associacao de produto (quick 261130-gzw): as gravacoes de associacao travam a linha e recusam depois que
+   * `lancandoAthosEm` esta preenchido; a releitura logo apos a reserva (passo e) pega a associacao confirmada entre a
+   * primeira leitura e a reserva, entao o Athos sempre recebe os produtos efetivamente gravados.
    */
   async lancarNoAthos(id: string, _dto: LancarNoAthosDto): Promise<PropostaLancadaNoAthos> {
     // (a) Estado.
@@ -1356,6 +1447,22 @@ export class PropostasService {
       throw new PropostaError("LANCAMENTO_EM_ANDAMENTO", "Esta proposta esta sendo lancada no Athos neste momento.", 409);
     }
 
+    // (e2) Releitura apos a reserva: uma associacao de produto confirmada entre a primeira leitura e a reserva
+    // aparece aqui; depois da reserva nenhuma associacao entra (trava de `gravarSemLancamento`).
+    let atual: PropostaComItens;
+    try {
+      atual = await this.carregar(id);
+    } catch (err) {
+      await this.liberarReservaAthos(id);
+      throw err;
+    }
+    const motivosAtuais = motivosRequisitosLancamento(atual);
+    if (motivosAtuais.length > 0) {
+      await this.liberarReservaAthos(id);
+      throw new PropostaError("LANCAR_INDISPONIVEL", motivosAtuais.join(" "), 422);
+    }
+    const itensAtuais = [...atual.itens].sort((a, b) => a.sequencia - b.sequencia);
+
     // (f) Entrada do Athos: SOMENTE idproduto, quantidade, preco final e custo (D-04). Falha aqui libera a reserva.
     let entrada: {
       idcliente: number;
@@ -1364,9 +1471,9 @@ export class PropostasService {
     };
     try {
       entrada = {
-        idcliente: proposta.idclienteAthos as number,
+        idcliente: atual.idclienteAthos as number,
         ref: refDoOrcamento(id),
-        itens: ordenados.map((i) => {
+        itens: itensAtuais.map((i) => {
           if (i.idproduto === null || i.idproduto === undefined) throw new Error(`Item ${i.sequencia} sem produto do Athos.`);
           return {
             idproduto: i.idproduto,
