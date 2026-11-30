@@ -231,7 +231,7 @@ for (const [nome, fonte] of [
   ["propostas/[id]/page.tsx", paginaProposta],
 ]) {
   caso(`estatico: ${nome} usa o gate estrito e o bloco do gate`, () => {
-    assert.ok(fonte.includes("useChatwootGate({ exigirOrigemPai: true })"), "useChatwootGate({ exigirOrigemPai: true }) ausente");
+    assert.ok(fonte.includes("useChatwootGate({ exigirOrigemPai: true, permitirAbaPropria: true })"), "useChatwootGate({ exigirOrigemPai: true, permitirAbaPropria: true }) ausente");
     assert.ok(fonte.includes("<ChatwootGateEstado"), "<ChatwootGateEstado ausente");
   });
   caso(`estatico: ${nome} nao tem handshake proprio`, () => {
@@ -259,4 +259,41 @@ caso("estatico: sugestao-cliente-chatwoot.tsx identico ao commit base 788cf9a", 
   }
   const atual = readFileSync(new URL("app/propostas/_componentes/sugestao-cliente-chatwoot.tsx", raiz), "utf8");
   assert.equal(atual, base);
+});
+
+// aba propria (propostas abertas numa aba nova do navegador)
+const PROPRIA = "https://orcamento.exemplo.com.br";
+const eu = { janela: "eu" };
+const abridor = { janela: "abridor" };
+caso("aba: pedido da mesma origem vindo de outra janela e aceito", () => {
+  assert.equal(g.ehPedidoDeAba({ data: { tipo: g.TIPO_PEDIDO_ABA }, origem: PROPRIA, origemPropria: PROPRIA, source: outra, janelaPropria: eu }), true);
+});
+caso("aba: pedido de outra origem, da propria janela, sem fonte ou com tipo errado e recusado", () => {
+  assert.equal(g.ehPedidoDeAba({ data: { tipo: g.TIPO_PEDIDO_ABA }, origem: ORIGEM, origemPropria: PROPRIA, source: outra, janelaPropria: eu }), false);
+  assert.equal(g.ehPedidoDeAba({ data: { tipo: g.TIPO_PEDIDO_ABA }, origem: PROPRIA, origemPropria: PROPRIA, source: eu, janelaPropria: eu }), false);
+  assert.equal(g.ehPedidoDeAba({ data: { tipo: g.TIPO_PEDIDO_ABA }, origem: PROPRIA, origemPropria: PROPRIA, source: null, janelaPropria: eu }), false);
+  assert.equal(g.ehPedidoDeAba({ data: { tipo: "outro" }, origem: PROPRIA, origemPropria: PROPRIA, source: outra, janelaPropria: eu }), false);
+  assert.equal(g.ehPedidoDeAba({ data: "bomcusto-gate:pedir", origem: PROPRIA, origemPropria: PROPRIA, source: outra, janelaPropria: eu }), false);
+});
+caso("aba: resposta do abridor na mesma origem libera com os ids", () => {
+  const r = g.lerRespostaDeAba({ data: { tipo: g.TIPO_RESPOSTA_ABA, conversationId: 1050, chatwootContactId: 7 }, origem: PROPRIA, origemPropria: PROPRIA, source: abridor, opener: abridor });
+  assert.deepEqual(r, { conversationId: 1050, chatwootContactId: 7 });
+});
+caso("aba: resposta sem ids validos ainda libera, ids ficam undefined", () => {
+  const r = g.lerRespostaDeAba({ data: { tipo: g.TIPO_RESPOSTA_ABA, conversationId: -1, chatwootContactId: "7" }, origem: PROPRIA, origemPropria: PROPRIA, source: abridor, opener: abridor });
+  assert.deepEqual(r, { conversationId: undefined, chatwootContactId: undefined });
+});
+caso("aba: resposta de outra janela, outra origem, sem abridor ou tipo errado e recusada", () => {
+  const data = { tipo: g.TIPO_RESPOSTA_ABA, conversationId: 1 };
+  assert.equal(g.lerRespostaDeAba({ data, origem: PROPRIA, origemPropria: PROPRIA, source: outra, opener: abridor }), null);
+  assert.equal(g.lerRespostaDeAba({ data, origem: ORIGEM, origemPropria: PROPRIA, source: abridor, opener: abridor }), null);
+  assert.equal(g.lerRespostaDeAba({ data, origem: PROPRIA, origemPropria: PROPRIA, source: null, opener: null }), null);
+  assert.equal(g.lerRespostaDeAba({ data: { tipo: g.TIPO_PEDIDO_ABA }, origem: PROPRIA, origemPropria: PROPRIA, source: abridor, opener: abridor }), null);
+});
+caso("aba: contexto salvo ida e volta; lixo e versao errada dao null", () => {
+  const s = g.serializarContextoAba({ conversationId: 1050, chatwootContactId: undefined });
+  assert.deepEqual(g.lerContextoAbaSalvo(s), { conversationId: 1050, chatwootContactId: undefined });
+  assert.equal(g.lerContextoAbaSalvo(null), null);
+  assert.equal(g.lerContextoAbaSalvo("{x"), null);
+  assert.equal(g.lerContextoAbaSalvo('{"v":2}'), null);
 });

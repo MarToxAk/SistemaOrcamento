@@ -195,3 +195,64 @@ export function resolverOrigemEsperada(entrada: {
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Aba propria (propostas): a pagina aberta no Chatwoot abre a proposta numa aba nova do
+// navegador. A aba nova nao tem o Chatwoot como pai; ela pede a liberacao a quem a abriu
+// (window.opener), que precisa ser uma pagina do proprio sistema (mesma origem) ja liberada.
+// Depois de liberada, a aba guarda o contexto no sessionStorage (vale so para essa aba,
+// sobrevive a recarregar e a navegar entre lista e detalhe).
+
+export const TIPO_PEDIDO_ABA = "bomcusto-gate:pedir";
+export const TIPO_RESPOSTA_ABA = "bomcusto-gate:liberado";
+export const CHAVE_SESSAO_ABA = "bomcusto-gate-aba";
+
+export type ContextoAba = { conversationId: number | undefined; chatwootContactId: number | undefined };
+
+function idPositivo(valor: unknown): number | undefined {
+  return typeof valor === "number" && Number.isInteger(valor) && valor > 0 ? valor : undefined;
+}
+
+// Lado de quem abriu: so responde a pedido de janela da mesma origem e que nao seja ela mesma.
+export function ehPedidoDeAba(entrada: {
+  data: unknown;
+  origem?: string | null;
+  origemPropria: string;
+  source: unknown;
+  janelaPropria: unknown;
+}): boolean {
+  if (!entrada.source || entrada.source === entrada.janelaPropria) return false;
+  if (entrada.origem !== entrada.origemPropria) return false;
+  const d = entrada.data as { tipo?: unknown } | null;
+  return !!d && typeof d === "object" && d.tipo === TIPO_PEDIDO_ABA;
+}
+
+// Lado da aba nova: so aceita a resposta da janela que a abriu, na mesma origem.
+export function lerRespostaDeAba(entrada: {
+  data: unknown;
+  origem?: string | null;
+  origemPropria: string;
+  source: unknown;
+  opener: unknown;
+}): ContextoAba | null {
+  if (!entrada.opener || entrada.source !== entrada.opener) return null;
+  if (entrada.origem !== entrada.origemPropria) return null;
+  const d = entrada.data as { tipo?: unknown; conversationId?: unknown; chatwootContactId?: unknown } | null;
+  if (!d || typeof d !== "object" || d.tipo !== TIPO_RESPOSTA_ABA) return null;
+  return { conversationId: idPositivo(d.conversationId), chatwootContactId: idPositivo(d.chatwootContactId) };
+}
+
+export function serializarContextoAba(ctx: ContextoAba): string {
+  return JSON.stringify({ v: 1, conversationId: ctx.conversationId ?? null, chatwootContactId: ctx.chatwootContactId ?? null });
+}
+
+export function lerContextoAbaSalvo(valor: string | null | undefined): ContextoAba | null {
+  if (!valor) return null;
+  try {
+    const d = JSON.parse(valor) as { v?: unknown; conversationId?: unknown; chatwootContactId?: unknown } | null;
+    if (!d || typeof d !== "object" || d.v !== 1) return null;
+    return { conversationId: idPositivo(d.conversationId), chatwootContactId: idPositivo(d.chatwootContactId) };
+  } catch {
+    return null;
+  }
+}
