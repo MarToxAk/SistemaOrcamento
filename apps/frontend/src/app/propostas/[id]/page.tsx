@@ -6,6 +6,7 @@ import AdminShell from "../../contas-receber/admin-shell";
 import RecursosBootstrap from "../../contas-receber/_shared/recursos-bootstrap";
 import { ChatwootGateEstado } from "@/components/chatwoot-gate/chatwoot-gate-estado";
 import { useChatwootGate } from "@/components/chatwoot-gate/use-chatwoot-gate";
+import { BotaoNovaAba } from "../_componentes/nova-aba";
 import type {
   AnaliseLista,
   Assinante,
@@ -400,7 +401,7 @@ function DetalheProposta({ id, conversationId }: { id: string; conversationId?: 
 export default function PropostaPage() {
   const params = useParams<{ id: string }>();
   const id = params?.id ?? "";
-  const gate = useChatwootGate({ exigirOrigemPai: true });
+  const gate = useChatwootGate({ exigirOrigemPai: true, permitirAbaPropria: true });
 
   if (gate.validationState !== "valid") {
     return (
@@ -423,10 +424,13 @@ export default function PropostaPage() {
         title="Proposta"
         subtitle="Itens e total calculados pelo servidor"
         actions={
-          <a href="/propostas" className="pa-link-btn">
-            <i className="bi bi-arrow-left me-1" />
-            Voltar para a lista
-          </a>
+          <div className="d-flex flex-wrap gap-2">
+            {id ? <BotaoNovaAba href={`/propostas/${id}`} /> : null}
+            <a href="/propostas" className="pa-link-btn">
+              <i className="bi bi-arrow-left me-1" />
+              Voltar para a lista
+            </a>
+          </div>
         }
       >
         {id ? <DetalheProposta key={id} id={id} conversationId={gate.conversationId} /> : null}

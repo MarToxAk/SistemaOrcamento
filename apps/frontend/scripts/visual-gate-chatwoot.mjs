@@ -11,6 +11,7 @@
 //   node apps/frontend/scripts/visual-gate-chatwoot.mjs --iniciar --porta=3195
 //   node apps/frontend/scripts/visual-gate-chatwoot.mjs --base=http://app.test:3195   (servidor ja rodando)
 
+import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 import { caminhoChromium, iniciarServidor, prepararCdn, resolverPlaywright } from "./visual/_lib.mjs";
@@ -100,9 +101,31 @@ async function main() {
     });
 
     const propostasVazia = { itens: [], total: 0, pagina: 1, tamanho: 20 };
+    // Detalhe da proposta: reaproveita a fixture do visual-verificar (dados falsos).
+    const fixtureDetalhe = JSON.parse(readFileSync(new URL("./visual/propostas-detalhe.json", import.meta.url), "utf8"));
+    const PROPOSTA_ID = "0b7e2a52-3c1d-4f6a-9d0e-5a1b2c3d4e5f";
+    const corpoDetalhe = fixtureDetalhe.api.find((r) => r.padrao === `/api/propostas/${PROPOSTA_ID}`).corpo;
+    const propostasUma = {
+      itens: [
+        {
+          id: PROPOSTA_ID,
+          numeroExibicao: "P-0001",
+          numeroProposta: 1,
+          idorcamentoAthos: null,
+          clienteNome: "Cliente de teste",
+          total: "10,00",
+          status: "RASCUNHO",
+          atualizadoEm: "2026-11-30T12:00:00.000Z",
+          pdfAssinado: false,
+        },
+      ],
+      total: 1,
+      pagina: 1,
+      tamanho: 20,
+    };
 
     // Cria um contexto isolado, com as rotas: pai falso, outro falso, /api/** de fixtures e CDN do cache.
-    async function novoContexto({ responde, comOutro }) {
+    async function novoContexto({ responde, comOutro, comItem }) {
       const contexto = await browser.newContext({ viewport: { width: 1280, height: 800 } });
       const chamadasApi = [];
       await contexto.route("**/*", async (route) => {
@@ -132,7 +155,8 @@ async function main() {
             return;
           }
           let corpo = {};
-          if (url.pathname === "/api/propostas") corpo = propostasVazia;
+          if (url.pathname === "/api/propostas") corpo = comItem ? propostasUma : propostasVazia;
+          else if (url.pathname === `/api/propostas/${PROPOSTA_ID}`) corpo = corpoDetalhe;
           else if (url.pathname === "/api/quotes") corpo = [];
           else if (url.pathname === "/api/admin/login") corpo = { configured: false, authenticated: true };
           else if (url.pathname === "/api/efi/status") corpo = { enabled: false };
@@ -229,6 +253,62 @@ async function main() {
       const app = page.frameLocator("#app");
       await textoVisivel(app, "Lista de Orçamentos");
       await semTexto(app, TXT_SEM_CONTEXTO);
+    });
+
+    // (6) Aba propria: no painel do Chatwoot o "Abrir" da lista abre a proposta numa aba nova,
+    // que pede a liberacao a quem a abriu (mesma origem) e continua liberada ao recarregar.
+    await cenario("nova-aba-liberada", { responde: true, comOutro: false, comItem: true }, async ({ page }) => {
+      await page.goto(`${HOST_PAI}/pai?rota=/propostas`, { waitUntil: "load", timeout: 60_000 });
+      const app = page.frameLocator("#app");
+      const abrir = app.getByRole("link", { name: /Abrir proposta P-0001 em nova aba/ });
+      await abrir.waitFor({ state: "visible", timeout: LIMITE_MS }).catch(async (e) => {
+        throw new Error(`link Abrir nao apareceu: ${(await app.locator("body").innerText()).slice(0, 300)}`);
+      });
+      const [aba] = await Promise.all([page.waitForEvent("popup", { timeout: LIMITE_MS }), abrir.click()]);
+      await aba.waitForLoadState("load");
+      if (!aba.url().endsWith(`/propostas/${PROPOSTA_ID}`)) throw new Error(`aba abriu ${aba.url()}`);
+      await aba.locator(".pa-topbar-title", { hasText: "Proposta" }).first().waitFor({ state: "visible", timeout: LIMITE_MS }).catch(async () => {
+        throw new Error(`aba nova nao liberou: ${(await aba.locator("body").innerText()).slice(0, 300)}`);
+      });
+      await semTexto(aba, TXT_FORA);
+      // A aba propria nao mostra o botao "Abrir em nova aba" (ja esta fora do iframe).
+      await semTexto(aba, "Abrir em nova aba");
+      await aba.reload({ waitUntil: "load" });
+      await aba.locator(".pa-topbar-title", { hasText: "Proposta" }).first().waitFor({ state: "visible", timeout: LIMITE_MS });
+      await aba.waitForTimeout(4000);
+      await semTexto(aba, TXT_FORA);
+      // Voltar para a lista na mesma aba tambem fica liberado.
+      await aba.goto(`${HOST_APP}/propostas`, { waitUntil: "load" });
+      await aba.locator(".pa-topbar-title", { hasText: "Propostas" }).first().waitFor({ state: "visible", timeout: LIMITE_MS });
+      await aba.waitForTimeout(4000);
+      await semTexto(aba, TXT_FORA);
+    });
+
+    // (8) Detalhe no painel do Chatwoot: botao "Abrir em nova aba" abre a mesma proposta liberada.
+    await cenario("detalhe-botao-nova-aba", { responde: true, comOutro: false, comItem: true }, async ({ page }) => {
+      await page.goto(`${HOST_PAI}/pai?rota=/propostas/${PROPOSTA_ID}`, { waitUntil: "load", timeout: 60_000 });
+      const app = page.frameLocator("#app");
+      const botao = app.getByRole("link", { name: "Abrir em nova aba" });
+      await botao.waitFor({ state: "visible", timeout: LIMITE_MS });
+      const [aba] = await Promise.all([page.waitForEvent("popup", { timeout: LIMITE_MS }), botao.click()]);
+      await aba.waitForLoadState("load");
+      if (!aba.url().endsWith(`/propostas/${PROPOSTA_ID}`)) throw new Error(`aba abriu ${aba.url()}`);
+      await aba.locator(".pa-topbar-title", { hasText: "Proposta" }).first().waitFor({ state: "visible", timeout: LIMITE_MS });
+      await aba.waitForTimeout(4000);
+      await semTexto(aba, TXT_FORA);
+    });
+
+    // (7) Aba aberta por uma pagina de outra origem: o pedido nao chega e a aba fica bloqueada.
+    await cenario("nova-aba-de-origem-estranha", { responde: false, comOutro: false, comItem: true }, async ({ page, chamadasApi }) => {
+      await page.goto(`${HOST_PAI}/pai?rota=/x`, { waitUntil: "load", timeout: 60_000 });
+      const [aba] = await Promise.all([
+        page.waitForEvent("popup", { timeout: LIMITE_MS }),
+        page.evaluate((url) => void window.open(url, "_blank"), `${HOST_APP}/propostas/${PROPOSTA_ID}`),
+      ]);
+      await aba.waitForLoadState("load");
+      await textoVisivel(aba, TXT_FORA);
+      await semTexto(aba, "Voltar para a lista");
+      semChamadaDeDados(chamadasApi.filter((c) => !c.endsWith("/api/propostas")));
     });
   } finally {
     if (browser) await browser.close().catch(() => {});

@@ -15,6 +15,7 @@ import { SeloAssinatura } from "./_componentes/selo-assinatura";
 import { ChatwootGateEstado } from "@/components/chatwoot-gate/chatwoot-gate-estado";
 import { useChatwootGate } from "@/components/chatwoot-gate/use-chatwoot-gate";
 import estilos from "./lista.module.css";
+import { abrirEmNovaAba, useEmbutido } from "./_componentes/nova-aba";
 
 const FILTROS: { valor: PropostaStatus | ""; rotulo: string }[] = [
   { valor: "", rotulo: "Todas" },
@@ -46,6 +47,7 @@ function ListaDePropostas() {
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const requisicao = useRef(0);
+  const embutido = useEmbutido();
 
   // Envio da busca com atraso; trocar a busca volta para a primeira pagina.
   useEffect(() => {
@@ -170,8 +172,17 @@ function ListaDePropostas() {
                     </td>
                     <td className={estilos.data}>{dataCurta(p.atualizadoEm)}</td>
                     <td className={`text-end ${estilos.abrir}`}>
-                      <a href={`/propostas/${p.id}`} className="pa-link-btn" aria-label={`Abrir proposta ${p.numeroExibicao ?? "rascunho"}`}>
+                      <a
+                        href={`/propostas/${p.id}`}
+                        className="pa-link-btn"
+                        aria-label={`Abrir proposta ${p.numeroExibicao ?? "rascunho"}${embutido ? " em nova aba" : ""}`}
+                        onClick={(e) => {
+                          // No Chatwoot a proposta abre numa aba propria, com a tela inteira.
+                          if (embutido && abrirEmNovaAba(`/propostas/${p.id}`)) e.preventDefault();
+                        }}
+                      >
                         Abrir
+                        {embutido ? <i className="bi bi-box-arrow-up-right ms-1" aria-hidden="true" /> : null}
                       </a>
                     </td>
                   </tr>
@@ -210,7 +221,8 @@ function ListaDePropostas() {
 
 export default function PropostasPage() {
   const router = useRouter();
-  const gate = useChatwootGate({ exigirOrigemPai: true });
+  const gate = useChatwootGate({ exigirOrigemPai: true, permitirAbaPropria: true });
+  const embutido = useEmbutido();
   const [criando, setCriando] = useState(false);
   const [erroCriar, setErroCriar] = useState<string | null>(null);
 
@@ -218,6 +230,9 @@ export default function PropostasPage() {
     if (criando) return;
     setCriando(true);
     setErroCriar(null);
+    // No Chatwoot a proposta nova abre numa aba propria. A aba e aberta ja no clique para o
+    // navegador nao bloquear; se bloquear, segue no proprio painel.
+    const janela = embutido ? window.open("", "_blank") : null;
     try {
       const res = await fetch("/api/propostas", {
         method: "POST",
@@ -226,12 +241,20 @@ export default function PropostasPage() {
       });
       const dados: unknown = await res.json().catch(() => null);
       if (!res.ok || !dados || typeof (dados as { id?: unknown }).id !== "string") {
+        janela?.close();
         setErroCriar(mensagemDoErro(dados, "Não foi possível criar a proposta."));
         setCriando(false);
         return;
       }
-      router.push(`/propostas/${(dados as { id: string }).id}`);
+      const destino = `/propostas/${(dados as { id: string }).id}`;
+      if (janela) {
+        janela.location.href = destino;
+        setCriando(false);
+        return;
+      }
+      router.push(destino);
     } catch {
+      janela?.close();
       setErroCriar("Não foi possível criar a proposta.");
       setCriando(false);
     }
