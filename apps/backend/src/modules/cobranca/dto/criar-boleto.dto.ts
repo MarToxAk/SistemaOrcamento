@@ -1,4 +1,4 @@
-import { ArrayMinSize, IsArray, IsDateString, IsInt, IsOptional, IsPositive, IsString, MaxLength } from "class-validator";
+import { ArrayMinSize, IsArray, IsBoolean, IsDateString, IsInt, IsOptional, IsPositive, IsString, MaxLength } from "class-validator";
 
 export class CriarBoletoDto {
   @IsInt()
@@ -18,4 +18,12 @@ export class CriarBoletoDto {
   @IsString()
   @MaxLength(255)
   observacao?: string;
+
+  /**
+   * Opt-in (padrao false), somente na primeira emissao: depois de emitir o boleto, troca o vencimento
+   * dos titulos no Athos para expireAt (como "Alterar Venc." do Athos). Quick 261130-p5k.
+   */
+  @IsOptional()
+  @IsBoolean({ message: "trocarVencimentoAthos deve ser verdadeiro ou falso." })
+  trocarVencimentoAthos?: boolean;
 }
