@@ -121,14 +121,20 @@ export function buildAndSignDps(
       `<xBairro>${escapeXml(end.bairro || "Centro")}</xBairro></end>`
     : "";
 
+  // dCompet precisa sair do mesmo instante e fuso de dhEmi: o Sistema Nacional
+  // rejeita data de competencia posterior a data de dhEmi, o que uma data UTC
+  // viola apos 21:00 BRT e nos 5 minutos de margem depois da meia-noite.
+  const dhEmi = dataHoraEmissao();
+  const dCompet = dhEmi.slice(0, 10);
+
   const infDPS =
     `<infDPS Id="${idDps}">` +
     `<tpAmb>${tpAmb}</tpAmb>` +
-    `<dhEmi>${dataHoraEmissao()}</dhEmi>` +
+    `<dhEmi>${dhEmi}</dhEmi>` +
     `<verAplic>1.0.0-orcamento</verAplic>` +
     `<serie>${serie}</serie>` +
     `<nDPS>${nDPS}</nDPS>` +
-    `<dCompet>${new Date().toISOString().slice(0, 10)}</dCompet>` +
+    `<dCompet>${dCompet}</dCompet>` +
     `<tpEmit>1</tpEmit>` +
     `<cLocEmi>${params.codigoMunicipio}</cLocEmi>` +
     `<prest>` +
