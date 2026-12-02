@@ -56,6 +56,51 @@ export interface RespostaNotas {
   avisoNfe: string | null;
 }
 
+/** Frases de limite de 500 notas por tipo (D-15); o aviso e dado separadamente para NFS-e e NF-e. */
+export const FRASE_LIMITE_NFSE = "Mostrando as 500 NFS-e mais recentes. Use o período para ver outras.";
+export const FRASE_LIMITE_NFE =
+  "Mostrando as 500 NF-e mais recentes. Use o período, o cliente ou o número da nota para ver outras.";
+
+/** Numero de nota para o filtro exato (D-06): 1 a 15 digitos, senao vazio. */
+export function lerNumeroNota(valor: string | null | undefined): string {
+  const texto = (valor ?? "").trim();
+  return /^\d{1,15}$/.test(texto) ? texto : "";
+}
+
+/** Normaliza o corpo de GET /api/cobranca/notas: listas sempre array e flags de limite por tipo (D-15). */
+export function normalizarRespostaNotas(corpo: unknown): RespostaNotas {
+  const o = corpo && typeof corpo === "object" ? (corpo as Record<string, unknown>) : {};
+  const truncadoNfse = typeof o.truncadoNfse === "boolean" ? o.truncadoNfse : Boolean(o.truncado);
+  const truncadoNfe = Boolean(o.truncadoNfe);
+  return {
+    nfse: Array.isArray(o.nfse) ? (o.nfse as NotaNfseLista[]) : [],
+    nfe: Array.isArray(o.nfe) ? (o.nfe as NotaNfeLista[]) : [],
+    truncado: truncadoNfse || truncadoNfe,
+    truncadoNfse,
+    truncadoNfe,
+    avisoNfe: typeof o.avisoNfe === "string" ? o.avisoNfe : null,
+  };
+}
+
+/** Frases de limite a exibir, NFS-e primeiro, respeitando o filtro de tipo (D-15). */
+export function textosTruncado(
+  r: { truncadoNfse: boolean; truncadoNfe: boolean },
+  tipo: "" | "nfse" | "nfe",
+): string[] {
+  const textos: string[] = [];
+  if (r.truncadoNfse && tipo !== "nfe") textos.push(FRASE_LIMITE_NFSE);
+  if (r.truncadoNfe && tipo !== "nfse") textos.push(FRASE_LIMITE_NFE);
+  return textos;
+}
+
+/** Estado visual de uma NF-e: cancelada e sem XML (do Athos ou de um 404 nesta sessao) (D-16, D-17). */
+export function situacaoVisualNfe(
+  nota: { idnota: number; cancelada: boolean; temXml: boolean },
+  semArquivo: ReadonlySet<number>,
+): { cancelada: boolean; semXml: boolean } {
+  return { cancelada: nota.cancelada, semXml: !nota.temXml || semArquivo.has(nota.idnota) };
+}
+
 export type NotaSelecionavel = { tipo: "NFS-e"; id: number } | { tipo: "NF-e"; idnota: number };
 
 /** Chave estavel de uma nota: "nfse:74" ou "nfe:701" (idnota do Athos). */
