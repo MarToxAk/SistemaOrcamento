@@ -8,19 +8,33 @@ import {
   Matches,
   Max,
   Min,
+  ValidateIf,
   ValidateNested,
 } from "class-validator";
 
-/** Uma NF-e (produto) por tras de um boleto: o XML vem do Athos pelos titulos do boleto. */
+/**
+ * Uma NF-e do ZIP, em um de dois formatos:
+ * - `{ idnota }` (Fase 59, D-16): nota lida direto da tabela nota do Athos;
+ * - legado `{ cobrancaBoletoId, numero }` (Fase 47): o XML vem do Athos pelos titulos do boleto.
+ * O par legado so e validado (e exigido) quando `idnota` nao e enviado.
+ */
 export class NotaNfeZipDto {
+  @ValidateIf((o: NotaNfeZipDto) => o.idnota !== undefined)
   @IsInt()
   @Min(1)
   @Max(2147483647)
-  cobrancaBoletoId!: number;
+  idnota?: number;
 
+  @ValidateIf((o: NotaNfeZipDto) => o.idnota === undefined)
+  @IsInt()
+  @Min(1)
+  @Max(2147483647)
+  cobrancaBoletoId?: number;
+
+  @ValidateIf((o: NotaNfeZipDto) => o.idnota === undefined)
   @IsString()
   @Matches(/^\d{1,15}$/, { message: "numero deve conter apenas digitos (ate 15)." })
-  numero!: string;
+  numero?: string;
 }
 
 /**

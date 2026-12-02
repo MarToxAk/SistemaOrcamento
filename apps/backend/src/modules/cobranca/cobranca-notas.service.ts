@@ -287,6 +287,46 @@ export class CobrancaNotasService {
   }
 
   /**
+   * Le a nota (numero, chave, XML salvo, cancelada) por idnota na tabela nota do Athos. Id fora de
+   * 1..2147483647 vira 404 antes de tocar o Athos; ausente vira 404 "NF-e <id> nao encontrada."
+   * (Fase 59, D-16). Sem filtro por modelo: NF-e e NFC-e com chave sao baixaveis.
+   */
+  private async carregarNfePorIdnota(idnota: number) {
+    if (!Number.isInteger(idnota) || idnota < 1 || idnota > 2147483647) {
+      throw new NotFoundException(`NF-e ${idnota} não encontrada.`);
+    }
+    const linhas = await this.athosService.buscarNfesParaDownload([idnota]);
+    const nota = linhas.find((l) => l.idnota === idnota);
+    if (!nota) throw new NotFoundException(`NF-e ${idnota} não encontrada.`);
+    const numero = nota.numero ?? String(idnota);
+    if (nota.xml === null || nota.xml.trim() === "") {
+      throw new NotFoundException(`XML indisponível para a NF-e ${numero}: nenhum XML salvo.`);
+    }
+    return { nota, xml: nota.xml, numero };
+  }
+
+  /** DANFE (PDF) da NF-e por idnota, gerado do XML salvo no Athos (Fase 59, D-07/D-16). SOMENTE LEITURA. */
+  async baixarNfeDanfe(idnota: number): Promise<{ pdf: Buffer; nomeArquivo: string }> {
+    const { nota, xml, numero } = await this.carregarNfePorIdnota(idnota);
+    try {
+      const pdf = await this.danfePdfService.gerarDanfe({ xml, cancelada: nota.cancelada });
+      return { pdf, nomeArquivo: `NF-e-${sanearNomeArquivo(numero)}.pdf` };
+    } catch (err) {
+      // Log so com id e mensagem do erro; nunca o XML nem a chave.
+      this.logger.warn(
+        `DANFE da NF-e idnota ${idnota} falhou: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      throw new BadGatewayException("Não foi possível gerar o DANFE agora. Tente novamente.");
+    }
+  }
+
+  /** XML da NF-e por idnota, exatamente os bytes salvos em nota.xml (nunca reserializado). SOMENTE LEITURA. */
+  async baixarNfeXml(idnota: number): Promise<{ xml: Buffer; nomeArquivo: string }> {
+    const { xml, numero } = await this.carregarNfePorIdnota(idnota);
+    return { xml: Buffer.from(xml, "utf8"), nomeArquivo: `NF-e-${sanearNomeArquivo(numero)}.xml` };
+  }
+
+  /**
    * ZIP com PDF + XML de cada nota selecionada (D-12). Sequencial (um await por vez) para nao
    * sobrecarregar o renderizador de PDF. O que nao puder ser incluido vai para o LEIA-ME.txt;
    * XML nunca e inventado (D-11): so o que a origem guardou.
@@ -294,14 +334,21 @@ export class CobrancaNotasService {
   async gerarZipNotas(dto: BaixarNotasZipDto): Promise<{ zip: Buffer; nomeArquivo: string }> {
     const nfseIds = [...new Set(dto.nfseIds ?? [])];
     const vistosNfe = new Set<string>();
-    const nfe = (dto.nfe ?? []).filter((n) => {
+    const idnotas: number[] = [];
+    const nfe: Array<{ cobrancaBoletoId: number; numero: string }> = [];
+    for (const n of dto.nfe ?? []) {
+      if (n.idnota !== undefined) {
+        if (!idnotas.includes(n.idnota)) idnotas.push(n.idnota);
+        continue;
+      }
+      if (n.cobrancaBoletoId === undefined || n.numero === undefined) continue;
       const chave = `${n.cobrancaBoletoId}:${n.numero}`;
-      if (vistosNfe.has(chave)) return false;
+      if (vistosNfe.has(chave)) continue;
       vistosNfe.add(chave);
-      return true;
-    });
+      nfe.push({ cobrancaBoletoId: n.cobrancaBoletoId, numero: n.numero });
+    }
 
-    const total = nfseIds.length + nfe.length;
+    const total = nfseIds.length + nfe.length + idnotas.length;
     if (total === 0) throw new BadRequestException("Selecione ao menos uma nota.");
     if (total > LIMITE_NOTAS_ZIP) {
       throw new BadRequestException(`Selecione no máximo ${LIMITE_NOTAS_ZIP} notas por arquivo ZIP.`);
@@ -393,6 +440,47 @@ export class CobrancaNotasService {
       }
     }
 
+    // NF-e por idnota (Fase 59, D-16): uma unica leitura em lote no Athos para todas as notas pedidas.
+    if (idnotas.length > 0) {
+      let lidas: Awaited<ReturnType<AthosService["buscarNfesParaDownload"]>> | null = null;
+      try {
+        lidas = await this.athosService.buscarNfesParaDownload(idnotas);
+      } catch (err) {
+        const mensagem = err instanceof Error ? err.message : String(err);
+        this.logger.warn(`ZIP de notas: leitura das NF-e por idnota falhou: ${mensagem}`);
+        for (const idnota of idnotas) pendencias.push(`NF-e idnota ${idnota}: ${mensagem}`);
+      }
+      if (lidas) {
+        const porId = new Map(lidas.map((l) => [l.idnota, l]));
+        for (const idnota of idnotas) {
+          const nota = porId.get(idnota);
+          if (!nota) {
+            pendencias.push(`NF-e idnota ${idnota}: não encontrada.`);
+            continue;
+          }
+          const numero = nota.numero ?? String(idnota);
+          if (nota.xml === null || nota.xml.trim() === "") {
+            pendencias.push(`NF-e ${numero}: XML indisponível (nenhum XML salvo).`);
+            continue;
+          }
+          const base = reservarBase(`NF-e-${sanearNomeArquivo(numero)}`);
+          baseUnica = base;
+          let pdf: Buffer | null = null;
+          try {
+            pdf = await this.danfePdfService.gerarDanfe({ xml: nota.xml, cancelada: nota.cancelada });
+          } catch (err) {
+            this.logger.warn(
+              `ZIP de notas: DANFE da NF-e idnota ${idnota} falhou: ${err instanceof Error ? err.message : String(err)}`,
+            );
+            pendencias.push(`NF-e ${numero}: PDF não pôde ser gerado; o XML foi incluído.`);
+          }
+          if (pdf) entradas.push({ nome: `${base}.pdf`, conteudo: pdf });
+          // XML exatamente como veio do Athos.
+          entradas.push({ nome: `${base}.xml`, conteudo: Buffer.from(nota.xml, "utf8") });
+        }
+      }
+    }
+
     if (entradas.length === 0) {
       throw new NotFoundException("Nenhum arquivo disponível para as notas selecionadas.");
     }
@@ -403,7 +491,7 @@ export class CobrancaNotasService {
     }
 
     this.logger.log(
-      `ZIP de notas gerado: ${nfseIds.length} NFS-e e ${nfe.length} NF-e pedidas, ${entradas.length} arquivos, ${pendencias.length} pendências.`,
+      `ZIP de notas gerado: ${nfseIds.length} NFS-e e ${nfe.length + idnotas.length} NF-e pedidas, ${entradas.length} arquivos, ${pendencias.length} pendências.`,
     );
 
     const zip = criarZipStore(entradas);

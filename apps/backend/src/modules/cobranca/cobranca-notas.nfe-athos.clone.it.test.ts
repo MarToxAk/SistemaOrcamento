@@ -13,9 +13,11 @@
  *   ATHOS_PG_USER=postgres ATHOS_PG_PASS=<senha-do-clone> \
  *   npm --prefix apps/backend run test -- cobranca-notas.nfe-athos.clone --no-coverage
  */
+import { ConfigService } from "@nestjs/config";
 import { Client } from "pg";
 
 import { AthosService } from "../integrations/athos/athos.service";
+import { DanfePdfService } from "../integrations/nfse/danfe-pdf.service";
 import { CobrancaNotasService, LIMITE_LISTA_NFE } from "./cobranca-notas.service";
 
 const rodar = process.env.ATHOS_IT_CLONE === "1" ? describe : describe.skip;
@@ -61,7 +63,9 @@ rodar("IT clone athos-teste: NF-e nota-primeiro (lista e downloads por idnota)",
     totalComChave = Number(total.rows[0].total);
 
     athos = new AthosService({} as never);
-    notas = new CobrancaNotasService(prismaStub as never, {} as never, athos, {} as never);
+    // ConfigService que devolve undefined: o DANFE renderiza sem logo e sem rede.
+    const danfe = new DanfePdfService({ get: () => undefined } as unknown as ConfigService);
+    notas = new CobrancaNotasService(prismaStub as never, {} as never, athos, danfe);
     (notas as unknown as { logger: unknown }).logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
   });
 
@@ -151,4 +155,42 @@ rodar("IT clone athos-teste: NF-e nota-primeiro (lista e downloads por idnota)",
     expect(r[0].xml).not.toBeNull();
     expect(r[0].xml as string).toMatch(/^\s*(<\?xml|<nfeProc)/);
   });
+
+  /** Nota nao cancelada, com chave e XML, a mais recente (escolhida dinamicamente, nunca id fixo). */
+  async function notaComXml(): Promise<{ idnota: number; xml: string }> {
+    const r = await pg.query<{ idnota: number; xml: string }>(
+      `SELECT n.idnota, n.xml FROM nota n
+        WHERE n.nfechaveacesso IS NOT NULL AND n.xml IS NOT NULL AND COALESCE(n.cancelada, false) = false
+        ORDER BY n.dataemissao DESC NULLS LAST, n.idnota DESC LIMIT 1`,
+    );
+    expect(r.rows.length).toBe(1);
+    return { idnota: Number(r.rows[0].idnota), xml: r.rows[0].xml };
+  }
+
+  it("I4. baixarNfeDanfe renderiza um PDF real (comeca com %PDF) a partir de um nota.xml real", async () => {
+    const { idnota } = await notaComXml();
+
+    const r = await notas.baixarNfeDanfe(idnota);
+
+    expect(Buffer.isBuffer(r.pdf)).toBe(true);
+    expect(r.pdf.subarray(0, 4).toString("latin1")).toBe("%PDF");
+    expect(r.nomeArquivo).toMatch(/^NF-e-[A-Za-z0-9_-]+\.pdf$/);
+  }, 60_000);
+
+  it("I5. baixarNfeXml devolve exatamente o xml guardado (byte a byte) na tabela nota", async () => {
+    const { idnota, xml } = await notaComXml();
+
+    const r = await notas.baixarNfeXml(idnota);
+
+    expect(r.xml.equals(Buffer.from(xml, "utf8"))).toBe(true);
+  });
+
+  it("I6. gerarZipNotas({ nfe: [{ idnota }] }) devolve um ZIP (comeca com PK)", async () => {
+    const { idnota } = await notaComXml();
+
+    const r = await notas.gerarZipNotas({ nfe: [{ idnota }] });
+
+    expect(r.zip.subarray(0, 2).toString("latin1")).toBe("PK");
+    expect(r.nomeArquivo).toMatch(/\.zip$/);
+  }, 60_000);
 });
