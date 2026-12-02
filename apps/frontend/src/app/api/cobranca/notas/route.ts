@@ -4,7 +4,8 @@ import { backendFetch } from "@/lib/backend-client";
 import { requireAdminSession } from "@/lib/admin-session";
 
 // Lista geral de notas fiscais (NFS-e + NF-e dos boletos), somente leitura (Fase 47, D-09).
-// Lista branca: so idclienteAthos (digitos), de e ate (AAAA-MM-DD) seguem para o backend.
+// Lista branca: so idclienteAthos (digitos), numero (1-15 digitos, filtro exato, Fase 59 D-06),
+// de e ate (AAAA-MM-DD) seguem para o backend.
 export async function GET(req: NextRequest) {
   if (!requireAdminSession(req)) {
     return NextResponse.json({ error: "Sessão de administrador necessária." }, { status: 401 });
@@ -15,6 +16,8 @@ export async function GET(req: NextRequest) {
 
   const idcliente = origem.get("idclienteAthos");
   if (idcliente && /^\d{1,10}$/.test(idcliente)) destino.set("idclienteAthos", idcliente);
+  const numero = origem.get("numero");
+  if (numero && /^\d{1,15}$/.test(numero)) destino.set("numero", numero);
   for (const chave of ["de", "ate"] as const) {
     const valor = origem.get(chave);
     if (valor && /^\d{4}-\d{2}-\d{2}$/.test(valor)) destino.set(chave, valor);
