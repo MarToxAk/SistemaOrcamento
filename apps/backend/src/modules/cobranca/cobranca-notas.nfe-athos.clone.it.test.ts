@@ -193,4 +193,105 @@ rodar("IT clone athos-teste: NF-e nota-primeiro (lista e downloads por idnota)",
     expect(r.zip.subarray(0, 2).toString("latin1")).toBe("PK");
     expect(r.nomeArquivo).toMatch(/\.zip$/);
   }, 60_000);
+
+  /**
+   * Exemplo da uniao (D-09), escolhido dinamicamente: nota com chave cuja nota.idcliente difere do
+   * idcliente de um titulo ligado via venda_nota -> conta_receber. Somente leitura.
+   */
+  async function exemploUniao(): Promise<{ idnota: number; idclienteNota: number; idclienteTitulo: number }> {
+    const r = await pg.query(
+      `SELECT n.idnota, n.idcliente AS cliente_nota, cr.idcliente AS cliente_titulo
+         FROM nota n
+         JOIN venda_nota vn ON vn.idnota = n.idnota
+         JOIN conta_receber cr ON cr.idvenda = vn.idvenda
+        WHERE n.nfechaveacesso IS NOT NULL
+          AND n.idcliente IS NOT NULL AND cr.idcliente IS NOT NULL
+          AND n.idcliente <> cr.idcliente
+        ORDER BY n.dataemissao DESC NULLS LAST, n.idnota DESC
+        LIMIT 1`,
+    );
+    expect(r.rows.length).toBe(1);
+    return {
+      idnota: Number(r.rows[0].idnota),
+      idclienteNota: Number(r.rows[0].cliente_nota),
+      idclienteTitulo: Number(r.rows[0].cliente_titulo),
+    };
+  }
+
+  it("I7. uniao por cliente: nota aparece uma vez com vinculadaPorTitulo true no cliente do titulo e false no cliente da nota; lista global sem duplicata", async () => {
+    const ex = await exemploUniao();
+    // eslint-disable-next-line no-console
+    console.log(`I7: exemplo idnota=${ex.idnota} cliente da nota=${ex.idclienteNota} cliente do titulo=${ex.idclienteTitulo}`);
+
+    const doTitulo = await athos.listarNfesEmitidas({ limite: 500, idcliente: ex.idclienteTitulo });
+    const achadas = doTitulo.filter((n) => n.idnota === ex.idnota);
+    expect(achadas).toHaveLength(1);
+    expect(achadas[0].vinculadaPorTitulo).toBe(true);
+    expect(new Set(doTitulo.map((n) => n.idnota)).size).toBe(doTitulo.length);
+
+    const daNota = await athos.listarNfesEmitidas({ limite: 500, idcliente: ex.idclienteNota });
+    const propria = daNota.filter((n) => n.idnota === ex.idnota);
+    expect(propria).toHaveLength(1);
+    expect(propria[0].vinculadaPorTitulo).toBe(false);
+
+    const global = await athos.listarNfesEmitidas({ limite: 500 });
+    expect(new Set(global.map((n) => n.idnota)).size).toBe(global.length);
+    expect(global.every((n) => n.vinculadaPorTitulo === false)).toBe(true);
+  });
+
+  it("I8. filtro exato por numero: so linhas com o numero e inclui a nota; numero inexistente devolve []", async () => {
+    const alvo = await pg.query<{ idnota: number; numero: string }>(
+      `SELECT n.idnota, btrim(n.numero::text) AS numero FROM nota n
+        WHERE n.nfechaveacesso IS NOT NULL AND n.numero IS NOT NULL AND btrim(n.numero::text) <> ''
+        ORDER BY n.dataemissao DESC NULLS LAST, n.idnota DESC LIMIT 1`,
+    );
+    expect(alvo.rows.length).toBe(1);
+    const { idnota, numero } = alvo.rows[0];
+
+    const r = await athos.listarNfesEmitidas({ limite: 500, numero });
+    expect(r.map((n) => n.idnota)).toContain(Number(idnota));
+    expect(r.every((n) => n.numero === numero)).toBe(true);
+
+    await expect(athos.listarNfesEmitidas({ limite: 500, numero: "999999999999999" })).resolves.toEqual([]);
+  });
+
+  it("I9. buscarTitulosDasNotas das 20 notas mais recentes equivale (como conjunto) ao SELECT direto, com idcliente nao nulo", async () => {
+    const ids = (await diretoNovas(20)).map((d) => d.idnota);
+    const direto = await pg.query(
+      `SELECT DISTINCT vn.idnota, cr.idcontareceber
+         FROM venda_nota vn JOIN conta_receber cr ON cr.idvenda = vn.idvenda
+        WHERE vn.idnota = ANY($1)`,
+      [ids],
+    );
+    const esperado = new Set(direto.rows.map((x) => `${Number(x.idnota)}:${Number(x.idcontareceber)}`));
+
+    const r = await athos.buscarTitulosDasNotas(ids);
+
+    expect(new Set(r.map((x) => `${x.idnota}:${x.idcontareceber}`))).toEqual(esperado);
+    expect(r).toHaveLength(esperado.size);
+    expect(r.every((x) => x.idcliente !== null)).toBe(true);
+    // eslint-disable-next-line no-console
+    console.log(`I9: ${ids.length} notas -> ${r.length} pares nota/titulo`);
+  });
+
+  it("I10. numero derivado da chave: toda nota com chave de 44 digitos e numero nulo volta com o nNF das posicoes 26-34", async () => {
+    const sem = await pg.query<{ idnota: number; nnf: string }>(
+      `SELECT n.idnota, substr(btrim(n.nfechaveacesso), 26, 9) AS nnf FROM nota n
+        WHERE n.nfechaveacesso IS NOT NULL
+          AND (n.numero IS NULL OR btrim(n.numero::text) = '')
+          AND btrim(n.nfechaveacesso) ~ '^[0-9]{44}$'`,
+    );
+    // eslint-disable-next-line no-console
+    console.log(`I10: notas com chave valida e numero nulo no clone = ${sem.rows.length}`);
+    expect(sem.rows.length).toBeGreaterThan(0);
+
+    const todas = await athos.listarNfesEmitidas({ limite: 100000 });
+    const porId = new Map(todas.map((n) => [n.idnota, n]));
+    for (const linha of sem.rows) {
+      const n = porId.get(Number(linha.idnota));
+      expect(n).toBeDefined();
+      const esperado = linha.nnf.replace(/^0+/, "");
+      expect(n?.numero).toBe(esperado === "" ? null : esperado);
+    }
+  });
 });

@@ -14,6 +14,7 @@ import {
   mapContaPagarRow,
   resolveContaPagarIdColumn,
 } from "./athos-conta-pagar.util";
+import { numeroDaChave } from "./athos-nfe-chave.util";
 import { cooCandidatos, ehVerdadeiroAthos, parseValorMonetario } from "./athos-cupom-sorteio.util";
 import { buildContaPagarAnexoPaths, hasSmbMountPath } from "./athos-anexo.util";
 import { getSmbDebugInfo, isSmbEnabled, smbUnlinkContaPagarFile, smbWriteContaPagarFile } from "./athos-smb.util";
@@ -2916,14 +2917,27 @@ export class AthosService {
   async listarNfesEmitidas(opts: {
     limite: number;
     idcliente?: number;
+    numero?: string;
     de?: string;
     ate?: string;
   }): Promise<NfeEmitidaAthos[]> {
     const condicoes: string[] = ["n.nfechaveacesso IS NOT NULL"];
     const params: unknown[] = [];
+    // D-09: com cliente, a lista e a UNIAO das notas do cliente (nota.idcliente) com as notas ligadas, via
+    // venda_nota -> conta_receber, a um titulo dele; o mesmo placeholder e reutilizado e o SELECT sobre
+    // nota ja rende uma linha por idnota (sem duplicar). Sem cliente, a coluna e a constante false.
+    let colunaVinculada = "false AS vinculada_por_titulo";
     if (opts.idcliente !== undefined) {
       params.push(opts.idcliente);
-      condicoes.push(`n.idcliente = $${params.length}`);
+      const k = `$${params.length}`;
+      condicoes.push(
+        `(n.idcliente = ${k} OR EXISTS (SELECT 1 FROM venda_nota vn JOIN conta_receber cr ON cr.idvenda = vn.idvenda WHERE vn.idnota = n.idnota AND cr.idcliente = ${k}))`,
+      );
+      colunaVinculada = `(n.idcliente IS DISTINCT FROM ${k}) AS vinculada_por_titulo`;
+    }
+    if (opts.numero) {
+      params.push(opts.numero);
+      condicoes.push(`n.numero = $${params.length}`);
     }
     if (opts.de) {
       params.push(opts.de);
@@ -2946,7 +2960,8 @@ export class AthosService {
                 n.totalvalornota AS valor,
                 COALESCE(n.cancelada, false) AS cancelada,
                 (n.xml IS NOT NULL) AS tem_xml,
-                n.nfechaveacesso AS chave
+                n.nfechaveacesso AS chave,
+                ${colunaVinculada}
          FROM nota n
          WHERE ${condicoes.join(" AND ")}
          ORDER BY n.dataemissao DESC NULLS LAST, n.idnota DESC
@@ -2965,10 +2980,12 @@ export class AthosService {
       };
       return (result.rows as Array<Record<string, unknown>>).map((row) => {
         const dataemis = row["dataemissao"];
+        const chave = textoOuNulo(row["chave"]);
         return {
           idnota: Number(row["idnota"]),
           modelo: numeroOuNulo(row["modelo"]),
-          numero: textoOuNulo(row["numero"]),
+          // Notas canceladas podem ficar sem nota.numero: o numero sai da chave (posicoes 26-34).
+          numero: textoOuNulo(row["numero"]) ?? numeroDaChave(chave),
           serie: numeroOuNulo(row["serie"]),
           idcliente: numeroOuNulo(row["idcliente"]),
           dataemissao:
@@ -2976,12 +2993,51 @@ export class AthosService {
           valor: numeroOuNulo(row["valor"]),
           cancelada: row["cancelada"] === true || row["cancelada"] === "t",
           temXml: row["tem_xml"] === true || row["tem_xml"] === "t",
-          chave: textoOuNulo(row["chave"]),
-          vinculadaPorTitulo: false,
+          chave,
+          vinculadaPorTitulo: row["vinculada_por_titulo"] === true || row["vinculada_por_titulo"] === "t",
         };
       });
     } catch (err) {
       this.logger.warn(`listarNfesEmitidas: ${err instanceof Error ? err.message : String(err)}`);
+      throw new ServiceUnavailableException("Athos indisponível para consultar as NF-e.");
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Titulos (conta_receber) das vendas ligadas a cada nota via venda_nota (Fase 59, D-04). SOMENTE
+   * LEITURA, SELECT parametrizado compativel com PostgreSQL 9.0.5, sem condicao sobre o tipo da nota.
+   * Pares unicos ordenados por nota e titulo. Ids saneados para inteiros unicos entre 1 e 2147483647;
+   * vazio -> [] sem conectar. Em erro LANCA ServiceUnavailableException.
+   */
+  async buscarTitulosDasNotas(
+    idnotas: number[],
+  ): Promise<Array<{ idnota: number; idcontareceber: number; idcliente: number | null }>> {
+    const ids = [...new Set(idnotas.filter((id) => Number.isInteger(id) && id >= 1 && id <= 2147483647))];
+    if (ids.length === 0) return [];
+    const pool = this.getPool();
+    const client: PoolClient = await pool.connect();
+    try {
+      const result = await client.query(
+        `SELECT DISTINCT vn.idnota, cr.idcontareceber, cr.idcliente
+         FROM venda_nota vn
+         JOIN conta_receber cr ON cr.idvenda = vn.idvenda
+         WHERE vn.idnota = ANY($1)
+         ORDER BY vn.idnota, cr.idcontareceber`,
+        [ids],
+      );
+      return (result.rows as Array<Record<string, unknown>>).map((row) => {
+        const cliente = row["idcliente"];
+        const idcliente = cliente === null || cliente === undefined ? null : Number(cliente);
+        return {
+          idnota: Number(row["idnota"]),
+          idcontareceber: Number(row["idcontareceber"]),
+          idcliente: idcliente !== null && Number.isFinite(idcliente) ? idcliente : null,
+        };
+      });
+    } catch (err) {
+      this.logger.warn(`buscarTitulosDasNotas: ${err instanceof Error ? err.message : String(err)}`);
       throw new ServiceUnavailableException("Athos indisponível para consultar as NF-e.");
     } finally {
       client.release();
