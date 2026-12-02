@@ -139,9 +139,11 @@ export class CobrancaNotasService {
   async listarNotas(filtros: ListarNotasQueryDto): Promise<ListaNotasFiscais> {
     const where: {
       idclienteAthos?: number;
+      numeroNfse?: string;
       dataEmissao?: { gte?: Date; lt?: Date };
     } = {};
     if (filtros.idclienteAthos !== undefined) where.idclienteAthos = filtros.idclienteAthos;
+    if (filtros.numero) where.numeroNfse = filtros.numero;
     if (filtros.de || filtros.ate) {
       where.dataEmissao = {};
       if (filtros.de) where.dataEmissao.gte = meiaNoiteSaoPaulo(filtros.de);
@@ -213,29 +215,36 @@ export class CobrancaNotasService {
       const notas = await this.athosService.listarNfesEmitidas({
         limite: LIMITE_LISTA_NFE + 1,
         ...(filtros.idclienteAthos !== undefined ? { idcliente: filtros.idclienteAthos } : {}),
+        ...(filtros.numero ? { numero: filtros.numero } : {}),
         ...(filtros.de ? { de: filtros.de } : {}),
         ...(filtros.ate ? { ate: filtros.ate } : {}),
       });
       const truncadoNfe = notas.length > LIMITE_LISTA_NFE;
       const recorte = truncadoNfe ? notas.slice(0, LIMITE_LISTA_NFE) : notas;
-      const nfeBase: Array<Omit<NotaNfeLista, "nomeCliente">> = recorte.map((n) => ({
-        tipo: "NF-e",
-        idnota: n.idnota,
-        modelo: n.modelo,
-        cobrancaBoletoId: null,
-        boletoStatus: null,
-        origem: "athos",
-        numero: n.numero,
-        serie: n.serie,
-        chave: n.chave,
-        cancelada: n.cancelada,
-        temXml: n.temXml,
-        idclienteAthos: n.idcliente ?? 0,
-        valor: n.valor,
-        dataEmissao: n.dataemissao,
-        titulos: [],
-        vinculadaPorTitulo: n.vinculadaPorTitulo,
-      }));
+      const { titulosPorNota, clientePorNota, boletoPorNota } = await this.titulosEBoletosDasNotas(
+        recorte.map((n) => n.idnota),
+      );
+      const nfeBase: Array<Omit<NotaNfeLista, "nomeCliente">> = recorte.map((n) => {
+        const boleto = boletoPorNota.get(n.idnota);
+        return {
+          tipo: "NF-e",
+          idnota: n.idnota,
+          modelo: n.modelo,
+          cobrancaBoletoId: boleto ? boleto.id : null,
+          boletoStatus: boleto ? boleto.status : null,
+          origem: boleto ? "boleto" : "athos",
+          numero: n.numero,
+          serie: n.serie,
+          chave: n.chave,
+          cancelada: n.cancelada,
+          temXml: n.temXml,
+          idclienteAthos: n.idcliente ?? clientePorNota.get(n.idnota) ?? 0,
+          valor: n.valor,
+          dataEmissao: n.dataemissao,
+          titulos: titulosPorNota.get(n.idnota) ?? [],
+          vinculadaPorTitulo: n.vinculadaPorTitulo,
+        };
+      });
       return { nfeBase, avisoNfe: null, truncadoNfe };
     } catch (err) {
       this.logger.warn(
@@ -243,6 +252,62 @@ export class CobrancaNotasService {
       );
       return { nfeBase: [], avisoNfe: "Não foi possível consultar as NF-e no Athos agora.", truncadoNfe: false };
     }
+  }
+
+  /**
+   * Titulos de cada nota (venda_nota -> conta_receber, em lote, D-04) e o boleto local que cobre algum
+   * deles (D-02/D-13): vale o boleto de maior id que nao esta cancelado (regra da Fase 47 mantida).
+   * Uma consulta ao Athos e, havendo titulos, uma ao banco local. Erros propagam para o chamador, que
+   * os trata como falha das NF-e (avisoNfe) sem perder as NFS-e.
+   */
+  private async titulosEBoletosDasNotas(idnotas: number[]): Promise<{
+    titulosPorNota: Map<number, number[]>;
+    clientePorNota: Map<number, number>;
+    boletoPorNota: Map<number, { id: number; status: string }>;
+  }> {
+    const titulosPorNota = new Map<number, number[]>();
+    const clientePorNota = new Map<number, number>();
+    const boletoPorNota = new Map<number, { id: number; status: string }>();
+    if (idnotas.length === 0) return { titulosPorNota, clientePorNota, boletoPorNota };
+
+    const pares = await this.athosService.buscarTitulosDasNotas(idnotas);
+    const clienteDoTitulo = new Map<number, number | null>();
+    for (const p of pares) {
+      const lista = titulosPorNota.get(p.idnota) ?? [];
+      if (!lista.includes(p.idcontareceber)) lista.push(p.idcontareceber);
+      titulosPorNota.set(p.idnota, lista);
+      clienteDoTitulo.set(p.idcontareceber, p.idcliente);
+    }
+    for (const [idnota, lista] of titulosPorNota) {
+      lista.sort((a, b) => a - b);
+      // Cliente de reserva da nota sem cliente: o do primeiro titulo (menor id) que tem cliente.
+      const comCliente = lista.find((t) => (clienteDoTitulo.get(t) ?? 0) > 0);
+      if (comCliente !== undefined) clientePorNota.set(idnota, clienteDoTitulo.get(comCliente) as number);
+    }
+
+    const todosTitulos = [...new Set([...titulosPorNota.values()].flat())];
+    if (todosTitulos.length === 0) return { titulosPorNota, clientePorNota, boletoPorNota };
+
+    const vinculos = await this.prisma.cobrancaBoletoTitulo.findMany({
+      where: { idcontareceber: { in: todosTitulos }, cobrancaBoleto: { status: { not: "cancelado" } } },
+      select: { idcontareceber: true, cobrancaBoleto: { select: { id: true, status: true } } },
+    });
+    const boletoDoTitulo = new Map<number, { id: number; status: string }>();
+    for (const v of vinculos) {
+      const atual = boletoDoTitulo.get(v.idcontareceber);
+      if (!atual || v.cobrancaBoleto.id > atual.id) {
+        boletoDoTitulo.set(v.idcontareceber, { id: v.cobrancaBoleto.id, status: v.cobrancaBoleto.status });
+      }
+    }
+    for (const [idnota, lista] of titulosPorNota) {
+      let melhor: { id: number; status: string } | undefined;
+      for (const titulo of lista) {
+        const b = boletoDoTitulo.get(titulo);
+        if (b && (!melhor || b.id > melhor.id)) melhor = b;
+      }
+      if (melhor) boletoPorNota.set(idnota, melhor);
+    }
+    return { titulosPorNota, clientePorNota, boletoPorNota };
   }
 
   /** Nomes dos clientes no Athos; falha ou ausencia nao derrubam a lista ("Cliente #id" no chamador). */

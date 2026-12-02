@@ -36,6 +36,7 @@ rodar("IT clone athos-teste: NF-e nota-primeiro (lista e downloads por idnota)",
 
   const prismaStub = {
     nfseEmitida: { findMany: jest.fn().mockResolvedValue([]) },
+    cobrancaBoletoTitulo: { findMany: jest.fn().mockResolvedValue([]) },
   };
 
   beforeAll(async () => {
@@ -293,5 +294,57 @@ rodar("IT clone athos-teste: NF-e nota-primeiro (lista e downloads por idnota)",
       const esperado = linha.nnf.replace(/^0+/, "");
       expect(n?.numero).toBe(esperado === "" ? null : esperado);
     }
+  });
+
+  it("I11. listarNotas por cliente do titulo devolve a nota da uniao com vinculadaPorTitulo true, titulos da venda e origem boleto quando ha vinculo", async () => {
+    const ex = await exemploUniao();
+    const diretos = await pg.query(
+      `SELECT DISTINCT cr.idcontareceber
+         FROM venda_nota vn JOIN conta_receber cr ON cr.idvenda = vn.idvenda
+        WHERE vn.idnota = $1`,
+      [ex.idnota],
+    );
+    const titulosDiretos = diretos.rows.map((x) => Number(x.idcontareceber)).sort((a, b) => a - b);
+    expect(titulosDiretos.length).toBeGreaterThan(0);
+
+    // Sem vinculo local: origem athos.
+    prismaStub.cobrancaBoletoTitulo.findMany.mockResolvedValueOnce([]);
+    const semBoleto = await notas.listarNotas({ idclienteAthos: ex.idclienteTitulo });
+    const itemSem = semBoleto.nfe.find((n) => n.idnota === ex.idnota);
+    expect(itemSem).toBeDefined();
+    expect(itemSem?.vinculadaPorTitulo).toBe(true);
+    expect(itemSem?.titulos).toEqual(expect.arrayContaining(titulosDiretos));
+    expect(itemSem?.origem).toBe("athos");
+
+    // Com vinculo local simulado para um dos titulos: origem boleto.
+    prismaStub.cobrancaBoletoTitulo.findMany.mockResolvedValueOnce([
+      { idcontareceber: titulosDiretos[0], cobrancaBoleto: { id: 9001, status: "pendente" } },
+    ]);
+    const comBoleto = await notas.listarNotas({ idclienteAthos: ex.idclienteTitulo });
+    const itemCom = comBoleto.nfe.find((n) => n.idnota === ex.idnota);
+    expect(itemCom?.origem).toBe("boleto");
+    expect(itemCom?.cobrancaBoletoId).toBe(9001);
+    expect(itemCom?.boletoStatus).toBe("pendente");
+    expect(new Set(comBoleto.nfe.map((n) => n.idnota)).size).toBe(comBoleto.nfe.length);
+  });
+
+  it("I12. listarNotas por numero existente devolve a nota e repassa numeroNfse ao where da NFS-e; numero inexistente da nfe []", async () => {
+    const alvo = await pg.query<{ idnota: number; numero: string }>(
+      `SELECT n.idnota, btrim(n.numero::text) AS numero FROM nota n
+        WHERE n.nfechaveacesso IS NOT NULL AND n.numero IS NOT NULL AND btrim(n.numero::text) ~ '^[0-9]{1,15}$'
+        ORDER BY n.dataemissao DESC NULLS LAST, n.idnota DESC LIMIT 1`,
+    );
+    expect(alvo.rows.length).toBe(1);
+    const { idnota, numero } = alvo.rows[0];
+
+    prismaStub.nfseEmitida.findMany.mockClear();
+    const r = await notas.listarNotas({ numero });
+    expect(r.nfe.map((n) => n.idnota)).toContain(Number(idnota));
+    expect(r.nfe.every((n) => n.numero === numero)).toBe(true);
+    expect(prismaStub.nfseEmitida.findMany.mock.calls[0][0].where.numeroNfse).toBe(numero);
+
+    const vazio = await notas.listarNotas({ numero: "999999999999999" });
+    expect(vazio.nfe).toEqual([]);
+    expect(vazio.avisoNfe).toBeNull();
   });
 });
