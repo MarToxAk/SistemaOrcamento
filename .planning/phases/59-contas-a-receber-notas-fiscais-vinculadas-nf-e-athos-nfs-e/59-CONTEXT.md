@@ -30,6 +30,15 @@ Ampliar o que a Fase 47 entregou em /contas-receber/notas: hoje so aparecem NF-e
 - [Download] Q: "PDF/XML de NF-e sem boleto" → Selected: "Reusar DanfePdfService e o XML de nota.xml do Athos, mesmo caminho do ZIP da Fase 47" — reuso
 - [Sem nota] Q: "Como saber se o titulo tem nota" → Selected: "Titulo tem nota se houver NF-e via venda_nota ou NfseEmitidaTitulo" — regra interna
 
+- [Cliente] Q: "Cliente da NF-e quando nota.idcliente difere do cliente da venda (34 casos)" → Selected: "nota.idcliente e o cliente principal; a nota tambem aparece no cliente do titulo vinculado com tag 'vinculada por titulo' (uniao, dedupe por idnota)" — regra de consulta, troca local
+- [Sem nota] Q: "Titulo so com NF-e cancelada" → Selected: "Mostra 'NF-e cancelada' e conta como Sem nota no filtro (mesma regra do gate de boleto em cobranca.service.ts verificarNFTitulos)" — regra interna reutilizada
+- [Sem nota] Q: "Escopo do filtro" → Selected: "Excluir titulos CAN e de valor negativo do filtro Sem nota" — filtro de UI
+- [Sem nota] Q: "Onde fica o filtro" → Selected: "Aba de titulos do cliente (aba-contas-em-aberto) + contagem por cliente no resumo; a pagina /contas-receber/notas filtra notas" — UI
+- [Boleto] Q: "NF-e na linha do boleto" → Selected: "Lista extra na linha expandida, sem mudar a regra nfseStatus do boleto" — aditivo
+- [Bug] Q: "buscarNotasFiscaisCliente usa n.valornota inexistente (lista Athos do cliente sempre vazia)" → Selected: "Corrigir para totalvalornota / substituir pela lista unificada na aba-notas.tsx" — correcao local
+- [Volume] Q: "674 NF-e excedem o limite de 500" → Selected: "truncado cobre NF-e tambem; filtros de periodo/cliente/numero; dedupe por idnota" — padrao existente
+- [Download] Q: "NF-e sem boleto" → Selected: "Rotas somente leitura nfe/:idnota/danfe e nfe/:idnota/xml + ZIP aceita idnota" — aditivo
+
 ### Claude's Discretion
 - Layout dos selos e filtros segue o padrao visual da Fase 58 (bom-custo-design).
 
