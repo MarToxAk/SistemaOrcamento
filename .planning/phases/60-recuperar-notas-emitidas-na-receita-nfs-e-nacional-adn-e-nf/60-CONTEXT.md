@@ -37,6 +37,13 @@ Fato importante do codigo: NfseNacionalDistribuicaoService.sincronizar() hoje so
 - [Dedupe] Q: "Duplicidade" → Selected: "Chave de acesso unica; match com NfseEmitida existente por chave ou numeroNfse antes de inserir" — regra interna
 - [Job] Q: "Agendamento" → Selected: "Reusar o mecanismo de agendamento ja usado no backend (ex.: @nestjs/schedule se existir), 1x ao dia fora do horario comercial" — troca local
 
+- [Cert] Q: "Certificado A1 e do CNPJ certo?" → Selected: "Confirmado: CN=BOM CUSTO PAPELARIA E GRAFICA RAPIDA LTDA:62391927000157, valido ate 31/07/2027" — verificado (so subject)
+- [Athos] Q: "Codigo de titulo em aberto" → Selected: "AVC (aberto) e VEN (vencido); REC=recebido, CAN=cancelado, PER=perdido (clone)" — verificado no clone
+- [ADN] Q: "Retencao do ADN" → Selected: "Primeiro documento NSU 1 e de 21/11/2025: ADN devolve o historico completo do CNPJ no padrao nacional" — medido
+- [DANFSe] Q: "Correcao do horario UTC" → Selected: "Corrigir no nosso wrapper (lerNfse + ajustar dataHoraEmissaoNfse/Dps -3h + desenharDanfse), sem patch em node_modules; nao mexer na competencia" — troca local
+- [Cancelamento] Q: "Como marcar NFS-e cancelada" → Selected: "Coluna nova canceladaEm (DateTime?) em NfseEmitida via evento e101101; nada de delete" — migration aditiva
+- [Cursor] Q: "Cursor do ADN" → Selected: "Cursor novo (BIGINT) separado do NfseDfeSync id=1, comecando em NSU 0; documento gravado antes do cursor avancar" — estado interno
+
 ### Claude's Discretion
 - Estrutura exata da tabela de notas de entrada e da tela de sugestoes de vinculo.
 
