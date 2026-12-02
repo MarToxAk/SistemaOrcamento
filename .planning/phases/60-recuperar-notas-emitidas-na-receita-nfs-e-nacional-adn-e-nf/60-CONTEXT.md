@@ -63,6 +63,13 @@ Fato importante do codigo: NfseNacionalDistribuicaoService.sincronizar() hoje so
 <specifics>
 ## Specific Ideas
 
+Fatos medidos em producao em 2026-12-02 (leitura do ADN via nfse-node/cliente baixarDfe a partir do NSU 0, cnpjConsulta=62391927000157, sem escrita no banco):
+- 7 lotes, 314 documentos (302 NFSE + 12 EVENTO); termina com 404 E2220. 225 NFS-e onde somos PRESTADOR; as demais somos tomador.
+- Novembro/2026: 9 NFS-e prestador (n. 42,44,45,46,47,48,49,50,51; total R$ 4.107,26). O sistema (NfseEmitida) so tinha 46,49,50,51 — as 42,44,45,47,48 e a 52 (01/12) foram emitidas fora do sistema (portal Emissor Nacional). O n. 43 nao existe no ADN.
+- EVENTO = cancelamentos etc.; ler a chave do evento e marcar a NfseEmitida correspondente (status cancelada) quando aplicavel.
+- gerarDanfse (nfse-node/danfse) renderiza o PDF das notas importadas a partir do XML, mas mostra a hora da emissao em UTC (19:49 em vez de 16:49): corrigir/ajustar se viavel (bug compartilhado com o DANFSe atual).
+- O servico atual NfseNacionalDistribuicaoService grava o cursor NfseDfeSync.ultimoNsu mesmo ignorando documentos: a importacao precisa reprocessar desde NSU 0 (ou cursor separado).
+
 Usuario: "se tiver como buscar no sistema da receita as notas lancadas la e recupera tambem seria bom".
 
 </specifics>
