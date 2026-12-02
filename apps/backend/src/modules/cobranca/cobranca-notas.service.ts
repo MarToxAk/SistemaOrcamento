@@ -27,6 +27,9 @@ const TIMEOUT_DOWNLOAD_XML_MS = 15_000;
 /** Maximo de NFS-e devolvidas na lista geral (D-09). Acima disso a resposta vem com truncado: true. */
 export const LIMITE_LISTA_NFSE = 500;
 
+/** Maximo de NF-e devolvidas na lista geral (Fase 59, D-15). Acima disso a resposta vem com truncadoNfe: true. */
+export const LIMITE_LISTA_NFE = 500;
+
 export type SituacaoXmlNfse = "salvo" | "link" | "indisponivel";
 
 export interface NotaNfseLista {
@@ -44,21 +47,33 @@ export interface NotaNfseLista {
 
 export interface NotaNfeLista {
   tipo: "NF-e";
-  cobrancaBoletoId: number;
-  boletoStatus: string;
-  numero: string;
+  idnota: number;
+  /** Inteiro gravado em nota.modelo (55 NF-e, 65 NFC-e, outro valor mantido); a lista nunca filtra por ele (D-18). */
+  modelo: number | null;
+  cobrancaBoletoId: number | null;
+  boletoStatus: string | null;
+  origem: "athos" | "boleto";
+  numero: string | null;
+  serie: number | null;
+  chave: string | null;
+  cancelada: boolean;
+  temXml: boolean;
   idclienteAthos: number;
   nomeCliente: string;
   valor: number | null;
   /** AAAA-MM-DD. */
   dataEmissao: string | null;
   titulos: number[];
+  vinculadaPorTitulo: boolean;
 }
 
 export interface ListaNotasFiscais {
   nfse: NotaNfseLista[];
   nfe: NotaNfeLista[];
+  /** truncadoNfse || truncadoNfe. */
   truncado: boolean;
+  truncadoNfse: boolean;
+  truncadoNfe: boolean;
   avisoNfe: string | null;
 }
 
@@ -119,6 +134,7 @@ export class CobrancaNotasService {
    * Lista geral de notas fiscais para /contas-receber/notas e para a aba Notas do cliente (D-01, D-09).
    * SOMENTE LEITURA. NFS-e: ate LIMITE_LISTA_NFSE, mais recentes primeiro, sem carregar o texto do XML
    * (a situacao do XML vem de uma segunda consulta so por ids, "select: { id }").
+   * NF-e: nota-primeiro, direto da tabela nota do Athos (Fase 59, D-01/D-04), ate LIMITE_LISTA_NFE.
    */
   async listarNotas(filtros: ListarNotasQueryDto): Promise<ListaNotasFiscais> {
     const where: {
@@ -146,8 +162,8 @@ export class CobrancaNotasService {
         titulos: { select: { idcontareceber: true } },
       },
     });
-    const truncado = linhas.length > LIMITE_LISTA_NFSE;
-    const nfseLinhas = truncado ? linhas.slice(0, LIMITE_LISTA_NFSE) : linhas;
+    const truncadoNfse = linhas.length > LIMITE_LISTA_NFSE;
+    const nfseLinhas = truncadoNfse ? linhas.slice(0, LIMITE_LISTA_NFSE) : linhas;
 
     const idsComXml = new Set<number>();
     if (nfseLinhas.length > 0) {
@@ -158,13 +174,13 @@ export class CobrancaNotasService {
       for (const n of comXml) idsComXml.add(n.id);
     }
 
-    const { nfeBase, avisoNfe } = await this.listarNfeDosBoletos(filtros);
+    const { nfeBase, avisoNfe, truncadoNfe } = await this.listarNfeEmitidas(filtros);
 
     const nomes = await this.nomesDosClientes([
       ...nfseLinhas.map((n) => n.idclienteAthos),
       ...nfeBase.map((n) => n.idclienteAthos),
     ]);
-    const nomeDe = (id: number) => nomes.get(id) ?? `Cliente #${id}`;
+    const nomeDe = (id: number) => (id === 0 ? "Sem cliente" : (nomes.get(id) ?? `Cliente #${id}`));
 
     const nfse: NotaNfseLista[] = nfseLinhas.map((n) => ({
       tipo: "NFS-e",
@@ -179,93 +195,59 @@ export class CobrancaNotasService {
     }));
     const nfe: NotaNfeLista[] = nfeBase.map((n) => ({ ...n, nomeCliente: nomeDe(n.idclienteAthos) }));
 
-    return { nfse, nfe, truncado, avisoNfe };
+    return { nfse, nfe, truncado: truncadoNfse || truncadoNfe, truncadoNfse, truncadoNfe, avisoNfe };
   }
 
   /**
-   * NF-e (produto) dos boletos nao cancelados, resolvidas pelos titulos no Athos com os mesmos filtros
-   * do download (D-09). Falha do Athos (ou do banco) nao derruba a lista: nfe vazia + avisoNfe.
-   * Sem nome do cliente: o chamador junta tudo numa unica consulta de nomes.
+   * NF-e/NFC-e emitidas lidas da tabela nota do Athos (Fase 59, D-01/D-04/D-18): com ou sem boleto,
+   * canceladas incluidas, sem filtrar por modelo. A ordem do SQL e o contrato (nao reordena aqui).
+   * Falha do Athos nao derruba a lista: nfe vazia + avisoNfe. Sem nome do cliente: o chamador junta
+   * tudo numa unica consulta de nomes.
    */
-  private async listarNfeDosBoletos(
-    filtros: ListarNotasQueryDto,
-  ): Promise<{ nfeBase: Array<Omit<NotaNfeLista, "nomeCliente">>; avisoNfe: string | null }> {
+  private async listarNfeEmitidas(filtros: ListarNotasQueryDto): Promise<{
+    nfeBase: Array<Omit<NotaNfeLista, "nomeCliente">>;
+    avisoNfe: string | null;
+    truncadoNfe: boolean;
+  }> {
     try {
-      const boletos = await this.prisma.cobrancaBoleto.findMany({
-        where: {
-          status: { not: "cancelado" },
-          ...(filtros.idclienteAthos !== undefined ? { idclienteAthos: filtros.idclienteAthos } : {}),
-        },
-        select: {
-          id: true,
-          idclienteAthos: true,
-          status: true,
-          titulos: { select: { idcontareceber: true } },
-        },
+      const notas = await this.athosService.listarNfesEmitidas({
+        limite: LIMITE_LISTA_NFE + 1,
+        ...(filtros.idclienteAthos !== undefined ? { idcliente: filtros.idclienteAthos } : {}),
+        ...(filtros.de ? { de: filtros.de } : {}),
+        ...(filtros.ate ? { ate: filtros.ate } : {}),
       });
-      const todosTitulos = [...new Set(boletos.flatMap((b) => b.titulos.map((t) => t.idcontareceber)))];
-      if (todosTitulos.length === 0) return { nfeBase: [], avisoNfe: null };
-
-      const resumo = await this.athosService.buscarNfeResumoPorTitulos(todosTitulos);
-      const porTitulo = new Map<number, typeof resumo>();
-      for (const r of resumo) {
-        const lista = porTitulo.get(r.idcontareceber) ?? [];
-        lista.push(r);
-        porTitulo.set(r.idcontareceber, lista);
-      }
-
-      const nfeBase: Array<Omit<NotaNfeLista, "nomeCliente">> = [];
-      for (const boleto of boletos) {
-        // Uma entrada por (boleto, numero da nota); varios titulos do boleto podem apontar para a mesma nota.
-        const porNumero = new Map<string, Omit<NotaNfeLista, "nomeCliente">>();
-        for (const titulo of boleto.titulos) {
-          for (const r of porTitulo.get(titulo.idcontareceber) ?? []) {
-            const existente = porNumero.get(r.numero);
-            if (existente) {
-              if (!existente.titulos.includes(titulo.idcontareceber)) existente.titulos.push(titulo.idcontareceber);
-            } else {
-              porNumero.set(r.numero, {
-                tipo: "NF-e",
-                cobrancaBoletoId: boleto.id,
-                boletoStatus: boleto.status,
-                numero: r.numero,
-                idclienteAthos: boleto.idclienteAthos,
-                valor: r.valor,
-                dataEmissao: r.dataemissao,
-                titulos: [titulo.idcontareceber],
-              });
-            }
-          }
-        }
-        nfeBase.push(...porNumero.values());
-      }
-
-      // Periodo (AAAA-MM-DD, comparacao de texto); data nula sai quando ha filtro.
-      const filtradas = nfeBase.filter((n) => {
-        if (!filtros.de && !filtros.ate) return true;
-        if (!n.dataEmissao) return false;
-        if (filtros.de && n.dataEmissao < filtros.de) return false;
-        if (filtros.ate && n.dataEmissao > filtros.ate) return false;
-        return true;
-      });
-      filtradas.sort((a, b) => {
-        if (a.dataEmissao === b.dataEmissao) return b.numero.localeCompare(a.numero, "pt-BR", { numeric: true });
-        if (a.dataEmissao === null) return 1;
-        if (b.dataEmissao === null) return -1;
-        return a.dataEmissao < b.dataEmissao ? 1 : -1;
-      });
-      return { nfeBase: filtradas, avisoNfe: null };
+      const truncadoNfe = notas.length > LIMITE_LISTA_NFE;
+      const recorte = truncadoNfe ? notas.slice(0, LIMITE_LISTA_NFE) : notas;
+      const nfeBase: Array<Omit<NotaNfeLista, "nomeCliente">> = recorte.map((n) => ({
+        tipo: "NF-e",
+        idnota: n.idnota,
+        modelo: n.modelo,
+        cobrancaBoletoId: null,
+        boletoStatus: null,
+        origem: "athos",
+        numero: n.numero,
+        serie: n.serie,
+        chave: n.chave,
+        cancelada: n.cancelada,
+        temXml: n.temXml,
+        idclienteAthos: n.idcliente ?? 0,
+        valor: n.valor,
+        dataEmissao: n.dataemissao,
+        titulos: [],
+        vinculadaPorTitulo: n.vinculadaPorTitulo,
+      }));
+      return { nfeBase, avisoNfe: null, truncadoNfe };
     } catch (err) {
       this.logger.warn(
         `Lista de notas: NF-e indisponíveis: ${err instanceof Error ? err.message : String(err)}`,
       );
-      return { nfeBase: [], avisoNfe: "Não foi possível consultar as NF-e no Athos agora." };
+      return { nfeBase: [], avisoNfe: "Não foi possível consultar as NF-e no Athos agora.", truncadoNfe: false };
     }
   }
 
   /** Nomes dos clientes no Athos; falha ou ausencia nao derrubam a lista ("Cliente #id" no chamador). */
   private async nomesDosClientes(ids: number[]): Promise<Map<number, string>> {
-    const unicos = [...new Set(ids)];
+    const unicos = [...new Set(ids.filter((id) => id > 0))];
     if (unicos.length === 0) return new Map();
     try {
       const nomes = await this.athosService.buscarNomesClientes(unicos);

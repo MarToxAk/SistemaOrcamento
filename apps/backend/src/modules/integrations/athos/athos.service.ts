@@ -146,6 +146,22 @@ export interface ClientePropostaDetalhe {
   telefone: string | null;
 }
 
+/** NF-e/NFC-e emitida lida da tabela nota do Athos (Fase 59). `modelo` e o inteiro gravado (55, 65, ...). */
+export interface NfeEmitidaAthos {
+  idnota: number;
+  modelo: number | null;
+  numero: string | null;
+  serie: number | null;
+  idcliente: number | null;
+  /** AAAA-MM-DD. */
+  dataemissao: string | null;
+  valor: number | null;
+  cancelada: boolean;
+  temXml: boolean;
+  chave: string | null;
+  vinculadaPorTitulo: boolean;
+}
+
 export type ItemCorrecao = { valorItem: number; valorDesconto: number; valorFinalItem: number };
 
 export type ItemPricingBruto = {
@@ -2882,6 +2898,130 @@ export class AthosService {
       return resumo;
     } catch (err) {
       this.logger.warn(`buscarNfeResumoPorTitulos: ${err instanceof Error ? err.message : String(err)}`);
+      throw new ServiceUnavailableException("Athos indisponível para consultar as NF-e.");
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Lista de NF-e emitidas (nota-primeiro, Fase 59, D-01/D-04/D-18). SOMENTE LEITURA: um SELECT
+   * parametrizado sobre "nota", com construcoes compativeis com PostgreSQL 9.0.5 (sem FILTER, LATERAL,
+   * jsonb, DISTINCT ON). A unica condicao fixa e a chave de acesso presente; nao ha condicao sobre a
+   * coluna de tipo da nota (o tipo e so devolvido), entao todo documento com chave entra na lista e
+   * e baixavel. O texto do XML NUNCA e selecionado aqui (so a flag tem_xml).
+   * Mais recentes primeiro. Em erro LANCA ServiceUnavailableException: a lista precisa distinguir
+   * "sem NF-e" de "Athos fora do ar".
+   */
+  async listarNfesEmitidas(opts: {
+    limite: number;
+    idcliente?: number;
+    de?: string;
+    ate?: string;
+  }): Promise<NfeEmitidaAthos[]> {
+    const condicoes: string[] = ["n.nfechaveacesso IS NOT NULL"];
+    const params: unknown[] = [];
+    if (opts.idcliente !== undefined) {
+      params.push(opts.idcliente);
+      condicoes.push(`n.idcliente = $${params.length}`);
+    }
+    if (opts.de) {
+      params.push(opts.de);
+      condicoes.push(`n.dataemissao >= $${params.length}::date`);
+    }
+    if (opts.ate) {
+      params.push(opts.ate);
+      condicoes.push(`n.dataemissao <= $${params.length}::date`);
+    }
+    params.push(opts.limite);
+
+    const pool = this.getPool();
+    const client: PoolClient = await pool.connect();
+    try {
+      // Colunas conferidas no clone athos-teste: valor = nota.totalvalornota (nao existe nota.valornota);
+      // dataemissao e "date" (to_char evita o deslocamento de fuso do Date do pg); cancelada e anulavel.
+      const result = await client.query(
+        `SELECT n.idnota, n.modelo, n.numero, n.serie, n.idcliente,
+                to_char(n.dataemissao, 'YYYY-MM-DD') AS dataemissao,
+                n.totalvalornota AS valor,
+                COALESCE(n.cancelada, false) AS cancelada,
+                (n.xml IS NOT NULL) AS tem_xml,
+                n.nfechaveacesso AS chave
+         FROM nota n
+         WHERE ${condicoes.join(" AND ")}
+         ORDER BY n.dataemissao DESC NULLS LAST, n.idnota DESC
+         LIMIT $${params.length}`,
+        params,
+      );
+      const textoOuNulo = (v: unknown): string | null => {
+        if (v === null || v === undefined) return null;
+        const t = String(v).trim();
+        return t === "" ? null : t;
+      };
+      const numeroOuNulo = (v: unknown): number | null => {
+        if (v === null || v === undefined || (typeof v === "string" && v.trim() === "")) return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+      };
+      return (result.rows as Array<Record<string, unknown>>).map((row) => {
+        const dataemis = row["dataemissao"];
+        return {
+          idnota: Number(row["idnota"]),
+          modelo: numeroOuNulo(row["modelo"]),
+          numero: textoOuNulo(row["numero"]),
+          serie: numeroOuNulo(row["serie"]),
+          idcliente: numeroOuNulo(row["idcliente"]),
+          dataemissao:
+            dataemis instanceof Date ? dataemis.toISOString().slice(0, 10) : textoOuNulo(dataemis),
+          valor: numeroOuNulo(row["valor"]),
+          cancelada: row["cancelada"] === true || row["cancelada"] === "t",
+          temXml: row["tem_xml"] === true || row["tem_xml"] === "t",
+          chave: textoOuNulo(row["chave"]),
+          vinculadaPorTitulo: false,
+        };
+      });
+    } catch (err) {
+      this.logger.warn(`listarNfesEmitidas: ${err instanceof Error ? err.message : String(err)}`);
+      throw new ServiceUnavailableException("Athos indisponível para consultar as NF-e.");
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Leitura em lote do que o download precisa (numero, chave, XML salvo, cancelada) por idnota
+   * (Fase 59, D-07/D-16). SOMENTE LEITURA, SELECT parametrizado compativel com PostgreSQL 9.0.5, sem
+   * condicao sobre o tipo da nota (NF-e e NFC-e com chave sao baixaveis). O XML e lido SO aqui, para as
+   * notas pedidas. Ids saneados para inteiros unicos entre 1 e 2147483647; vazio -> [] sem conectar.
+   */
+  async buscarNfesParaDownload(
+    idnotas: number[],
+  ): Promise<Array<{ idnota: number; numero: string | null; chave: string; xml: string | null; cancelada: boolean }>> {
+    const ids = [...new Set(idnotas.filter((id) => Number.isInteger(id) && id >= 1 && id <= 2147483647))];
+    if (ids.length === 0) return [];
+    const pool = this.getPool();
+    const client: PoolClient = await pool.connect();
+    try {
+      const result = await client.query(
+        `SELECT n.idnota, n.numero, n.nfechaveacesso AS chave, n.xml,
+                COALESCE(n.cancelada, false) AS cancelada
+         FROM nota n
+         WHERE n.idnota = ANY($1)
+           AND n.nfechaveacesso IS NOT NULL`,
+        [ids],
+      );
+      return (result.rows as Array<Record<string, unknown>>).map((row) => {
+        const numero = row["numero"] === null || row["numero"] === undefined ? "" : String(row["numero"]).trim();
+        return {
+          idnota: Number(row["idnota"]),
+          numero: numero === "" ? null : numero,
+          chave: String(row["chave"] ?? "").trim(),
+          xml: typeof row["xml"] === "string" ? row["xml"] : null,
+          cancelada: row["cancelada"] === true || row["cancelada"] === "t",
+        };
+      });
+    } catch (err) {
+      this.logger.warn(`buscarNfesParaDownload: ${err instanceof Error ? err.message : String(err)}`);
       throw new ServiceUnavailableException("Athos indisponível para consultar as NF-e.");
     } finally {
       client.release();
