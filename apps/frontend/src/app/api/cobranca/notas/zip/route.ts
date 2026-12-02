@@ -20,7 +20,8 @@ export async function POST(req: NextRequest) {
   }
 
   // Aceita so nfseIds e nfe; qualquer outra chave e descartada.
-  const repassar: { nfseIds?: number[]; nfe?: Array<{ cobrancaBoletoId: number; numero: string }> } = {};
+  type ItemNfe = { idnota: number } | { cobrancaBoletoId: number; numero: string };
+  const repassar: { nfseIds?: number[]; nfe?: ItemNfe[] } = {};
 
   if (corpo.nfseIds !== undefined) {
     if (!Array.isArray(corpo.nfseIds) || !corpo.nfseIds.every(inteiroPositivo)) {
@@ -33,18 +34,27 @@ export async function POST(req: NextRequest) {
     if (!Array.isArray(corpo.nfe)) {
       return NextResponse.json({ error: "nfe deve ser uma lista." }, { status: 400 });
     }
-    const nfe: Array<{ cobrancaBoletoId: number; numero: string }> = [];
+    const nfe: ItemNfe[] = [];
     for (const item of corpo.nfe as unknown[]) {
       const o = item as Record<string, unknown> | null;
+      if (o && typeof o === "object" && inteiroPositivo(o.idnota)) {
+        // Formato novo (Fase 59, D-16): NF-e lida da tabela nota do Athos.
+        nfe.push({ idnota: o.idnota });
+        continue;
+      }
       if (
         !o ||
         typeof o !== "object" ||
+        o.idnota !== undefined ||
         !inteiroPositivo(o.cobrancaBoletoId) ||
         typeof o.numero !== "string" ||
         !/^\d{1,15}$/.test(o.numero)
       ) {
         return NextResponse.json(
-          { error: "Cada NF-e precisa de cobrancaBoletoId (inteiro positivo) e numero (somente dígitos)." },
+          {
+            error:
+              "Cada NF-e precisa de idnota (inteiro positivo) ou de cobrancaBoletoId (inteiro positivo) e numero (somente dígitos).",
+          },
           { status: 400 },
         );
       }

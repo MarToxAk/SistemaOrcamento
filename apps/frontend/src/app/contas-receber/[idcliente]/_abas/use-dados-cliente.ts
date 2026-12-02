@@ -1,12 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  dividirEmLotes,
+  indexarPorTitulo,
+  LIMITE_TITULOS_POR_CONSULTA,
+  normalizarRespostaPorTitulos,
+  type NotasDoTitulo,
+} from "../../_shared/notas-titulo-util";
 import type { DadosCliente, HistoricoCliente, TituloReceber } from "./compartilhado";
 
 /** Carrega dados cadastrais, titulos enriquecidos (NF, boleto, NFS-e em uso) e historico do cliente. */
 export function useDadosCliente(idcliente: string) {
   const [dadosCliente, setDadosCliente] = useState<DadosCliente | null>(null);
-  const [titulos, setTitulos] = useState<TituloReceber[]>([]);
+  const [titulosBase, setTitulosBase] = useState<TituloReceber[]>([]);
+  // Fase 59: notas por titulo (POST por-titulos em lotes de 200); falha de um lote deixa a exibicao anterior.
+  const [notasPorTitulo, setNotasPorTitulo] = useState<Record<number, NotasDoTitulo>>({});
   const [loadingCliente, setLoadingCliente] = useState(true);
   const [loadingTitulos, setLoadingTitulos] = useState(true);
   const [erroCliente, setErroCliente] = useState("");
@@ -101,7 +110,7 @@ export function useDadosCliente(idcliente: string) {
                   }
                 } catch { /* silently ignore */ }
 
-                setTitulos(data.map((t) => {
+                setTitulosBase(data.map((t) => {
                   const nf = nfMap.get(t.idcontareceber);
                   const nfseAtivo = nfseMap.get(t.idcontareceber) ?? null;
                   // Se houver NFS-e no nosso banco E NF-e/Athos, mostrar ambos combinados
@@ -132,7 +141,7 @@ export function useDadosCliente(idcliente: string) {
             }
           } catch { /* silently ignore NF check errors */ }
         }
-        setTitulos(data);
+        setTitulosBase(data);
       })
       .catch(() => setErroTitulos("Erro ao carregar títulos."))
       .finally(() => setLoadingTitulos(false));
@@ -150,6 +159,43 @@ export function useDadosCliente(idcliente: string) {
       .finally(() => setLoadingHistorico(false));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idcliente, refetchKey]);
+
+  // Notas fiscais por titulo, em efeito proprio: nao atrasa a lista e uma falha nao produz "Sem Nota" falso.
+  useEffect(() => {
+    const ids = titulosBase.map((t) => t.idcontareceber);
+    if (ids.length === 0) {
+      setNotasPorTitulo({});
+      return;
+    }
+    let ignorar = false;
+    (async () => {
+      let indice: Record<number, NotasDoTitulo> = {};
+      for (const lote of dividirEmLotes(ids, LIMITE_TITULOS_POR_CONSULTA)) {
+        try {
+          const res = await fetch("/api/cobranca/notas/por-titulos", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ idcontasReceber: lote }),
+            cache: "no-store",
+          });
+          if (!res.ok) continue;
+          const { titulos: notas } = normalizarRespostaPorTitulos(await res.json());
+          indice = { ...indice, ...indexarPorTitulo(notas) };
+        } catch {
+          /* silently ignore: o lote mantem a exibicao anterior */
+        }
+      }
+      if (!ignorar) setNotasPorTitulo(indice);
+    })();
+    return () => {
+      ignorar = true;
+    };
+  }, [titulosBase]);
+
+  const titulos = useMemo<TituloReceber[]>(
+    () => titulosBase.map((t) => ({ ...t, notasTitulo: notasPorTitulo[t.idcontareceber] ?? null })),
+    [titulosBase, notasPorTitulo],
+  );
 
   /** Dispara nova carga; com `mostrarCarregando` volta a exibir o spinner de titulos. */
   function recarregar(mostrarCarregando: boolean = false) {

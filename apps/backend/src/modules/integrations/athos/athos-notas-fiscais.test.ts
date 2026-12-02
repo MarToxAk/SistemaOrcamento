@@ -129,6 +129,20 @@ describe("AthosService - buscarNotasFiscaisCliente", () => {
     expect(result).toEqual([]);
   });
 
+  it("R1 (Fase 59, D-14) le o valor de totalvalornota e nao da coluna inexistente do Athos", async () => {
+    const client = makeClient();
+    client.query.mockResolvedValueOnce({
+      rows: [{ numero: "77", dataemissao: "2026-01-02", valornota: "12.34" }],
+    });
+
+    const result = await service.buscarNotasFiscaisCliente(42);
+
+    const sql = (client.query.mock.calls[0] as [string, unknown[]])[0];
+    expect(sql).toContain("n.totalvalornota AS valornota");
+    expect(sql).not.toMatch(/n\.valornota\b/);
+    expect(result[0].valor).toBe(12.34);
+  });
+
   it("(d) LIMIT 50 presente no SQL da query", async () => {
     const client = makeClient();
     client.query.mockResolvedValueOnce({ rows: [] });

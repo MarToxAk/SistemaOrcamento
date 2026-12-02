@@ -15,7 +15,7 @@ type ExpressResponse = any;
 export class CobrancaNotasController {
   constructor(private readonly notasService: CobrancaNotasService) {}
 
-  /** Lista geral de NFS-e e NF-e dos boletos, com filtros opcionais de cliente e periodo. Somente leitura (Fase 47, D-09). */
+  /** Lista geral de NFS-e e NF-e emitidas (tabela nota do Athos), com filtros opcionais de cliente e periodo. Somente leitura (Fase 47, D-09). */
   @Get("notas")
   async listar(@Query() query: ListarNotasQueryDto) {
     return this.notasService.listarNotas(query);
@@ -25,6 +25,27 @@ export class CobrancaNotasController {
   @Get("nfse/:id/xml")
   async baixarXml(@Param("id", ParseIntPipe) id: number, @Res() res: ExpressResponse) {
     const { xml, nomeArquivo } = await this.notasService.baixarNfseXml(id);
+    res.setHeader("Content-Type", "application/xml; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${nomeArquivo}"`);
+    res.send(xml);
+  }
+
+  /**
+   * DANFE (PDF) da NF-e por idnota, gerado do XML salvo no Athos. Rota SOMENTE LEITURA (Fase 59, D-16).
+   * Diferente de GET cobranca/nfe/danfe (query string do boleto), que fica em CobrancaController.
+   */
+  @Get("nfe/:idnota/danfe")
+  async baixarNfeDanfe(@Param("idnota", ParseIntPipe) idnota: number, @Res() res: ExpressResponse) {
+    const { pdf, nomeArquivo } = await this.notasService.baixarNfeDanfe(idnota);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${nomeArquivo}"`);
+    res.send(pdf);
+  }
+
+  /** XML salvo da NF-e por idnota, bytes de nota.xml sem alteracao. Rota SOMENTE LEITURA (Fase 59, D-16). */
+  @Get("nfe/:idnota/xml")
+  async baixarNfeXml(@Param("idnota", ParseIntPipe) idnota: number, @Res() res: ExpressResponse) {
+    const { xml, nomeArquivo } = await this.notasService.baixarNfeXml(idnota);
     res.setHeader("Content-Type", "application/xml; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="${nomeArquivo}"`);
     res.send(xml);

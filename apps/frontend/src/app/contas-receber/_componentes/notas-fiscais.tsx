@@ -17,7 +17,11 @@ import {
   filtrarNotasExibicao,
   formatarDataEmissao,
   montarPayloadZip,
+  normalizarRespostaNotas,
   paginar,
+  rotuloModeloNota,
+  situacaoVisualNfe,
+  textosTruncado,
   xmlIndisponivel,
   type NotaNfeLista,
   type NotaNfseLista,
@@ -32,6 +36,8 @@ interface NotasFiscaisProps {
   ate?: string;
   tipo?: "" | "nfse" | "nfe";
   busca?: string;
+  /** Numero exato da nota (1-15 digitos), filtrado no servidor (D-06). */
+  numero?: string;
   pagina?: number;
   onMudarPagina?: (pagina: number) => void;
   /** Ordem das notas (Fase 48). Sem a prop, usa o padrao (emissao mais recente primeiro) e guarda a escolha aqui dentro. */
@@ -47,11 +53,8 @@ interface MensagemStatus {
   texto: string;
 }
 
-const TEXTO_TRUNCADO = "Mostrando as 500 NFS-e mais recentes. Use o período para ver outras.";
-
 const chaveNfse = (n: NotaNfseLista) => chaveNota({ tipo: "NFS-e", id: n.id });
-const chaveNfe = (n: NotaNfeLista) =>
-  chaveNota({ tipo: "NF-e", cobrancaBoletoId: n.cobrancaBoletoId, numero: n.numero });
+const chaveNfe = (n: NotaNfeLista) => chaveNota({ tipo: "NF-e", idnota: n.idnota });
 
 const ehNfse = (n: NotaNfseLista | NotaNfeLista): n is NotaNfseLista => n.tipo === "NFS-e";
 const ehNfe = (n: NotaNfseLista | NotaNfeLista): n is NotaNfeLista => n.tipo === "NF-e";
@@ -62,13 +65,14 @@ const REQUISICAO_ZIP = (corpo: unknown): RequestInit => ({
   body: JSON.stringify(corpo),
 });
 
-/** Notas fiscais (NFS-e e NF-e dos boletos) com PDF, XML, PDF e XML (ZIP) e ZIP em lote das selecionadas. */
+/** Notas fiscais (NFS-e e NF-e emitidas no Athos) com PDF, XML, PDF e XML (ZIP) e ZIP em lote das selecionadas. */
 export default function NotasFiscais({
   idclienteAthos,
   de,
   ate,
   tipo = "",
   busca = "",
+  numero,
   pagina = 1,
   onMudarPagina,
   ordenacao,
@@ -83,6 +87,8 @@ export default function NotasFiscais({
   const [baixando, setBaixando] = useState<string | null>(null);
   // NFS-e cujo XML respondeu 404 "XML indisponivel" nesta sessao (a lista ainda dizia "salvo" ou "link").
   const [xmlSemArquivo, setXmlSemArquivo] = useState<Set<number>>(new Set());
+  // NF-e (idnota) cujo XML respondeu 404 "XML indisponivel" nesta sessao.
+  const [xmlNfeSemArquivo, setXmlNfeSemArquivo] = useState<Set<number>>(new Set());
   const [selecionadas, setSelecionadas] = useState<Set<string>>(new Set());
   // Sem onMudarPagina (aba do cliente) a pagina e controlada aqui dentro.
   const [paginaInterna, setPaginaInterna] = useState(1);
@@ -105,18 +111,15 @@ export default function NotasFiscais({
         if (idclienteAthos !== undefined) params.set("idclienteAthos", String(idclienteAthos));
         if (de) params.set("de", de);
         if (ate) params.set("ate", ate);
+        if (numero) params.set("numero", numero);
         const query = params.toString();
         const res = await fetch(`/api/cobranca/notas${query ? `?${query}` : ""}`, { cache: "no-store" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const corpo = (await res.json()) as RespostaNotas;
+        const corpo: unknown = await res.json();
         if (minha !== requisicao.current) return;
-        setDados({
-          nfse: Array.isArray(corpo.nfse) ? corpo.nfse : [],
-          nfe: Array.isArray(corpo.nfe) ? corpo.nfe : [],
-          truncado: Boolean(corpo.truncado),
-          avisoNfe: corpo.avisoNfe ?? null,
-        });
+        setDados(normalizarRespostaNotas(corpo));
         setXmlSemArquivo(new Set());
+        setXmlNfeSemArquivo(new Set());
       } catch {
         if (minha !== requisicao.current) return;
         setErro("Não foi possível carregar as notas fiscais.");
@@ -124,7 +127,7 @@ export default function NotasFiscais({
         if (minha === requisicao.current) setCarregando(false);
       }
     },
-    [idclienteAthos, de, ate],
+    [idclienteAthos, de, ate, numero],
   );
 
   useEffect(() => {
@@ -135,9 +138,7 @@ export default function NotasFiscais({
   const porChave = useMemo(() => {
     const mapa = new Map<string, NotaSelecionavel>();
     for (const n of dados?.nfse ?? []) mapa.set(chaveNfse(n), { tipo: "NFS-e", id: n.id });
-    for (const n of dados?.nfe ?? []) {
-      mapa.set(chaveNfe(n), { tipo: "NF-e", cobrancaBoletoId: n.cobrancaBoletoId, numero: n.numero });
-    }
+    for (const n of dados?.nfe ?? []) mapa.set(chaveNfe(n), { tipo: "NF-e", idnota: n.idnota });
     return mapa;
   }, [dados]);
 
@@ -263,20 +264,35 @@ export default function NotasFiscais({
 
   function baixarPdfNfe(nota: NotaNfeLista) {
     void executar(
-      `pdf:nfe:${nota.cobrancaBoletoId}:${nota.numero}`,
-      `/api/cobranca/nfe/danfe?cobrancaBoletoId=${nota.cobrancaBoletoId}&numero=${encodeURIComponent(nota.numero)}`,
+      `pdf:nfe:${nota.idnota}`,
+      `/api/cobranca/nfe/${nota.idnota}/danfe`,
       undefined,
-      `NF-e-${nota.numero}.pdf`,
+      `NF-e-${nota.numero ?? nota.idnota}.pdf`,
       "PDF",
+    );
+  }
+
+  function baixarXmlNfe(nota: NotaNfeLista) {
+    void executar(
+      `xml:nfe:${nota.idnota}`,
+      `/api/cobranca/nfe/${nota.idnota}/xml`,
+      undefined,
+      `NF-e-${nota.numero ?? nota.idnota}.xml`,
+      "XML",
+      (statusHttp, mensagem) => {
+        if (xmlIndisponivel(statusHttp, mensagem)) {
+          setXmlNfeSemArquivo((prev) => new Set(prev).add(nota.idnota));
+        }
+      },
     );
   }
 
   function baixarZipNfe(nota: NotaNfeLista) {
     void executar(
-      `zip:nfe:${nota.cobrancaBoletoId}:${nota.numero}`,
+      `zip:nfe:${nota.idnota}`,
       "/api/cobranca/notas/zip",
-      REQUISICAO_ZIP({ nfe: [{ cobrancaBoletoId: nota.cobrancaBoletoId, numero: nota.numero }] }),
-      `NF-e-${nota.numero}.zip`,
+      REQUISICAO_ZIP({ nfe: [{ idnota: nota.idnota }] }),
+      `NF-e-${nota.numero ?? nota.idnota}.zip`,
       "ZIP",
     );
   }
@@ -342,7 +358,12 @@ export default function NotasFiscais({
           {status.texto}
         </div>
       )}
-      {dados?.truncado && mostrarNfse && <div className="alert alert-info small py-2">{TEXTO_TRUNCADO}</div>}
+      {dados &&
+        textosTruncado(dados, tipo).map((texto) => (
+          <div key={texto} className="alert alert-info small py-2">
+            {texto}
+          </div>
+        ))}
 
       {carregando ? (
         <div className="pa-card">
@@ -493,7 +514,7 @@ export default function NotasFiscais({
             <div className="pa-card mb-3">
               <div className="pa-card-header">
                 <div>
-                  <strong>NF-e dos Boletos</strong>
+                  <strong>NF-e Emitidas</strong>
                   <span className="pa-card-header-count">({totalNfe})</span>
                 </div>
               </div>
@@ -501,7 +522,7 @@ export default function NotasFiscais({
               <div className="pa-card-body pa-card-body-flush" style={{ overflowX: "auto" }}>
                 {itensNfe.length === 0 ? (
                   <div className="pa-empty">
-                    <span>{totalNfe === 0 ? "Nenhuma NF-e de boleto encontrada." : "Nenhuma NF-e nesta página."}</span>
+                    <span>{totalNfe === 0 ? "Nenhuma NF-e encontrada." : "Nenhuma NF-e nesta página."}</span>
                   </div>
                 ) : (
                   <table className="pa-table">
@@ -522,63 +543,123 @@ export default function NotasFiscais({
                         )}
                         <ThOrdenavel ordem="data" rotulo="Emissão" config={config} ordenacao={ordenacaoAtual} onMudar={mudarOrdenacao} />
                         <th>Valor</th>
+                        <th>Títulos</th>
                         <th>Boleto</th>
+                        <th>XML</th>
                         <th>Ações</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {itensNfe.map((nota) => (
-                        <tr key={chaveNfe(nota)}>
-                          <td>
-                            {seletor(chaveNfe(nota), `Selecionar NF-e ${nota.numero}`)}
-                          </td>
-                          <td className="small text-nowrap">{nota.numero}</td>
-                          {mostrarCliente && (
-                            <td className="pa-td-cliente">
-                              <span className="pa-id-badge">#{nota.idclienteAthos}</span>
-                              <span className="text-truncate" title={nota.nomeCliente}>
-                                {nota.nomeCliente}
-                              </span>
+                      {itensNfe.map((nota) => {
+                        const { cancelada, semXml } = situacaoVisualNfe(nota, xmlNfeSemArquivo);
+                        return (
+                          <tr key={chaveNfe(nota)}>
+                            <td>{seletor(chaveNfe(nota), `Selecionar NF-e ${nota.numero ?? nota.idnota}`)}</td>
+                            <td className="small text-nowrap">
+                              <div>
+                                {nota.numero ?? "—"}
+                                {nota.serie !== null && <span className="text-muted small ms-1">série {nota.serie}</span>}
+                                {cancelada && <span className="pa-pill pa-pill-danger ms-1">Cancelada</span>}
+                                {nota.vinculadaPorTitulo && (
+                                  <span
+                                    className="pa-pill pa-pill-info ms-1"
+                                    title="Nota emitida para outro cliente e vinculada a um título deste cliente"
+                                  >
+                                    Vinculada por Título
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-muted small">{rotuloModeloNota(nota.modelo)}</div>
                             </td>
-                          )}
-                          <td className="small text-nowrap">{formatarDataEmissao(nota.dataEmissao)}</td>
-                          <td className="small fw-semibold text-nowrap">
-                            {nota.valor === null ? "—" : formatBRL(nota.valor)}
-                          </td>
-                          <td className="small text-nowrap">
-                            #{nota.cobrancaBoletoId}
-                            <span
-                              className={`pa-pill ms-1 ${nota.boletoStatus === "pago" ? "pa-pill-success" : nota.boletoStatus === "pendente" ? "pa-pill-warning" : "pa-pill-secondary"}`}
-                            >
-                              {nota.boletoStatus}
-                            </span>
-                          </td>
-                          <td>
-                            <div className="d-flex flex-wrap gap-1">
-                              <button
-                                type="button"
-                                className="pa-link-btn bg-transparent text-nowrap"
-                                disabled={ocupado}
-                                title="Baixar o PDF (DANFE) da NF-e"
-                                onClick={() => baixarPdfNfe(nota)}
-                              >
-                                <i className="bi bi-file-earmark-pdf me-1" />
-                                {baixando === `pdf:nfe:${nota.cobrancaBoletoId}:${nota.numero}` ? "Baixando..." : "PDF"}
-                              </button>
-                              <button
-                                type="button"
-                                className="pa-link-btn bg-transparent text-nowrap"
-                                disabled={ocupado}
-                                title="ZIP com o PDF e o XML da NF-e"
-                                onClick={() => baixarZipNfe(nota)}
-                              >
-                                <i className="bi bi-file-earmark-zip me-1" />
-                                {baixando === `zip:nfe:${nota.cobrancaBoletoId}:${nota.numero}` ? "Baixando..." : "PDF e XML"}
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                            {mostrarCliente && (
+                              <td className="pa-td-cliente">
+                                <span className="pa-id-badge">#{nota.idclienteAthos}</span>
+                                <span className="text-truncate" title={nota.nomeCliente}>
+                                  {nota.nomeCliente}
+                                </span>
+                              </td>
+                            )}
+                            <td className="small text-nowrap">{formatarDataEmissao(nota.dataEmissao)}</td>
+                            <td className="small fw-semibold text-nowrap">
+                              {nota.valor === null ? "—" : formatBRL(nota.valor)}
+                            </td>
+                            <td className="small">
+                              {nota.titulos.length > 0 ? (
+                                nota.titulos.map((tid) => (
+                                  <span key={tid} className="badge bg-secondary me-1">
+                                    {tid}
+                                  </span>
+                                ))
+                              ) : (
+                                <span className="text-muted">—</span>
+                              )}
+                            </td>
+                            <td className="small text-nowrap">
+                              {nota.origem === "boleto" && nota.cobrancaBoletoId !== null ? (
+                                <>
+                                  #{nota.cobrancaBoletoId}
+                                  <span
+                                    className={`pa-pill ms-1 ${nota.boletoStatus === "pago" ? "pa-pill-success" : nota.boletoStatus === "pendente" ? "pa-pill-warning" : "pa-pill-secondary"}`}
+                                  >
+                                    {nota.boletoStatus}
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="text-muted">Sem boleto</span>
+                              )}
+                            </td>
+                            <td>
+                              {semXml ? (
+                                <span className="pa-pill pa-pill-danger">XML Indisponível</span>
+                              ) : (
+                                <span className="pa-pill pa-pill-success">Salvo</span>
+                              )}
+                            </td>
+                            <td>
+                              <div className="d-flex flex-wrap gap-1">
+                                <button
+                                  type="button"
+                                  className="pa-link-btn bg-transparent text-nowrap"
+                                  disabled={ocupado || semXml}
+                                  title={
+                                    semXml
+                                      ? "XML indisponível: não é possível gerar o DANFE"
+                                      : "Baixar o PDF (DANFE) da NF-e"
+                                  }
+                                  onClick={() => baixarPdfNfe(nota)}
+                                >
+                                  <i className="bi bi-file-earmark-pdf me-1" />
+                                  {baixando === `pdf:nfe:${nota.idnota}` ? "Baixando..." : "PDF"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="pa-link-btn bg-transparent text-nowrap"
+                                  disabled={ocupado || semXml}
+                                  title={semXml ? "XML indisponível" : "Baixar o XML da NF-e"}
+                                  onClick={() => baixarXmlNfe(nota)}
+                                >
+                                  <i className="bi bi-filetype-xml me-1" />
+                                  {baixando === `xml:nfe:${nota.idnota}` ? "Baixando..." : "XML"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="pa-link-btn bg-transparent text-nowrap"
+                                  disabled={ocupado}
+                                  title={
+                                    semXml
+                                      ? "ZIP com o que existir; o que faltar (XML) vai listado no LEIA-ME"
+                                      : "ZIP com o PDF e o XML da NF-e"
+                                  }
+                                  onClick={() => baixarZipNfe(nota)}
+                                >
+                                  <i className="bi bi-file-earmark-zip me-1" />
+                                  {baixando === `zip:nfe:${nota.idnota}` ? "Baixando..." : "PDF e XML"}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 )}

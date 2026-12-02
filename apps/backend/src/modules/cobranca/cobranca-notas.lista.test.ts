@@ -11,12 +11,13 @@ import { ListarNotasQueryDto } from "./dto/listar-notas.query.dto";
 function montar() {
   const prisma = {
     nfseEmitida: { findMany: jest.fn() },
-    cobrancaBoleto: { findMany: jest.fn().mockResolvedValue([]) },
+    cobrancaBoletoTitulo: { findMany: jest.fn().mockResolvedValue([]) },
   };
   const cobrancaService = {};
   const athos = {
     buscarNomesClientes: jest.fn().mockResolvedValue([]),
-    buscarNfeResumoPorTitulos: jest.fn().mockResolvedValue([]),
+    listarNfesEmitidas: jest.fn().mockResolvedValue([]),
+    buscarTitulosDasNotas: jest.fn().mockResolvedValue([]),
   };
   const danfe = {};
   const service = new CobrancaNotasService(prisma as any, cobrancaService as any, athos as any, danfe as any);
@@ -151,27 +152,44 @@ describe("CobrancaNotasService.listarNotas - NFS-e (D-01, D-09, D-04)", () => {
 
     const r = await service.listarNotas({});
 
-    expect(r).toEqual({ nfse: [], nfe: [], truncado: false, avisoNfe: null });
+    expect(r).toEqual({
+      nfse: [],
+      nfe: [],
+      truncado: false,
+      truncadoNfse: false,
+      truncadoNfe: false,
+      avisoNfe: null,
+    });
     expect(prisma.nfseEmitida.findMany).toHaveBeenCalledTimes(1);
   });
 });
 
-describe("CobrancaNotasService.listarNotas - NF-e dos boletos (D-09, D-10)", () => {
-  const boletos = [
-    { id: 45, idclienteAthos: 12, status: "pago", titulos: [{ idcontareceber: 1363 }, { idcontareceber: 1364 }] },
-    { id: 46, idclienteAthos: 13, status: "pendente", titulos: [{ idcontareceber: 1400 }] },
-  ];
-  const resumo = [
-    { idcontareceber: 1363, numero: "4521", dataemissao: "2026-11-05", valor: 150 },
-    { idcontareceber: 1364, numero: "4521", dataemissao: "2026-11-05", valor: 150 },
-    { idcontareceber: 1400, numero: "4600", dataemissao: "2026-11-03", valor: 80.5 },
-  ];
+function notaAthos(idnota: number, extra: Record<string, unknown> = {}) {
+  return {
+    idnota,
+    modelo: 55,
+    numero: String(45000 + idnota),
+    serie: 1,
+    idcliente: 12,
+    dataemissao: "2026-11-05",
+    valor: 853.28,
+    cancelada: false,
+    temXml: true,
+    chave: `3526${idnota}`,
+    vinculadaPorTitulo: false,
+    ...extra,
+  };
+}
 
-  it("L6. agrupa por boleto e numero, traz nomes numa unica consulta e filtra boletos nao cancelados", async () => {
+describe("CobrancaNotasService.listarNotas - NF-e da tabela nota do Athos (D-01, D-04, D-05, D-06, D-15, D-18)", () => {
+  it("L6. lista NF-e e NFC-e na ordem do Athos com o contrato aditivo; uma unica consulta de nomes", async () => {
     const { service, prisma, athos } = montar();
     prisma.nfseEmitida.findMany.mockResolvedValueOnce([linhaNfse(74)]).mockResolvedValueOnce([]);
-    prisma.cobrancaBoleto.findMany.mockResolvedValue(boletos);
-    athos.buscarNfeResumoPorTitulos.mockResolvedValue(resumo);
+    athos.listarNfesEmitidas.mockResolvedValue([
+      notaAthos(701, { chave: "3526701" }),
+      notaAthos(702, { modelo: 65, idcliente: 13, cancelada: true, temXml: false, serie: 2, valor: null }),
+      notaAthos(703, { idcliente: null, numero: null, dataemissao: null }),
+    ]);
     athos.buscarNomesClientes.mockResolvedValue([
       { idcliente: 12, nome_cliente: "Cliente Doze" },
       { idcliente: 13, nome_cliente: "Cliente Treze" },
@@ -182,112 +200,284 @@ describe("CobrancaNotasService.listarNotas - NF-e dos boletos (D-09, D-10)", () 
     expect(r.nfe).toEqual([
       {
         tipo: "NF-e",
-        cobrancaBoletoId: 45,
-        boletoStatus: "pago",
-        numero: "4521",
+        idnota: 701,
+        modelo: 55,
+        cobrancaBoletoId: null,
+        boletoStatus: null,
+        origem: "athos",
+        numero: "45701",
+        serie: 1,
+        chave: "3526701",
+        cancelada: false,
+        temXml: true,
         idclienteAthos: 12,
         nomeCliente: "Cliente Doze",
-        valor: 150,
+        valor: 853.28,
         dataEmissao: "2026-11-05",
-        titulos: [1363, 1364],
+        titulos: [],
+        vinculadaPorTitulo: false,
       },
-      {
-        tipo: "NF-e",
-        cobrancaBoletoId: 46,
-        boletoStatus: "pendente",
-        numero: "4600",
+      expect.objectContaining({
+        idnota: 702,
+        modelo: 65,
+        cancelada: true,
+        temXml: false,
+        serie: 2,
+        valor: null,
         idclienteAthos: 13,
         nomeCliente: "Cliente Treze",
-        valor: 80.5,
-        dataEmissao: "2026-11-03",
-        titulos: [1400],
-      },
+        origem: "athos",
+      }),
+      expect.objectContaining({
+        idnota: 703,
+        numero: null,
+        dataEmissao: null,
+        idclienteAthos: 0,
+        nomeCliente: "Sem cliente",
+      }),
     ]);
-    expect(r.avisoNfe).toBeNull();
     expect(r.nfse).toHaveLength(1);
-
-    const consultaBoletos = prisma.cobrancaBoleto.findMany.mock.calls[0][0];
-    expect(consultaBoletos.where).toEqual({ status: { not: "cancelado" } });
-    expect(athos.buscarNfeResumoPorTitulos).toHaveBeenCalledWith([1363, 1364, 1400]);
-    // Uma unica consulta de nomes, com NFS-e e boletos juntos.
+    expect(r.avisoNfe).toBeNull();
+    // Uma unica consulta de nomes, com NFS-e e NF-e juntos; id 0 nao e consultado.
     expect(athos.buscarNomesClientes).toHaveBeenCalledTimes(1);
     expect([...athos.buscarNomesClientes.mock.calls[0][0]].sort()).toEqual([12, 13]);
   });
 
-  it("L6b. filtro de cliente vai para a consulta de boletos", async () => {
-    const { service, prisma } = montar();
-    prisma.nfseEmitida.findMany.mockResolvedValueOnce([]);
-
-    await service.listarNotas({ idclienteAthos: 12 });
-
-    expect(prisma.cobrancaBoleto.findMany.mock.calls[0][0].where).toEqual({
-      status: { not: "cancelado" },
-      idclienteAthos: 12,
-    });
-  });
-
-  it("L6c. notas diferentes no mesmo boleto viram entradas separadas; sem nome, 'Cliente #id'", async () => {
+  it("L6a. sem nome no Athos: 'Cliente #id'", async () => {
     const { service, prisma, athos } = montar();
     prisma.nfseEmitida.findMany.mockResolvedValueOnce([]);
-    prisma.cobrancaBoleto.findMany.mockResolvedValue([boletos[0]]);
-    athos.buscarNfeResumoPorTitulos.mockResolvedValue([
-      { idcontareceber: 1363, numero: "4521", dataemissao: "2026-11-05", valor: 100 },
-      { idcontareceber: 1364, numero: "4522", dataemissao: "2026-11-06", valor: 50 },
-    ]);
+    athos.listarNfesEmitidas.mockResolvedValue([notaAthos(701)]);
 
     const r = await service.listarNotas({});
 
-    expect(r.nfe.map((n) => [n.numero, n.titulos])).toEqual([
-      ["4522", [1364]],
-      ["4521", [1363]],
-    ]);
     expect(r.nfe[0].nomeCliente).toBe("Cliente #12");
   });
 
-  it("L7. periodo: NF-e fora do intervalo ou sem data ficam de fora; ordenado por data desc", async () => {
+  it("L6b. filtros de cliente e periodo vao para o leitor do Athos; sem filtros so o limite 501", async () => {
     const { service, prisma, athos } = montar();
-    prisma.nfseEmitida.findMany.mockResolvedValueOnce([]);
-    prisma.cobrancaBoleto.findMany.mockResolvedValue(boletos);
-    athos.buscarNfeResumoPorTitulos.mockResolvedValue([
-      { idcontareceber: 1363, numero: "4521", dataemissao: "2026-11-05", valor: 150 },
-      { idcontareceber: 1364, numero: "4522", dataemissao: "2026-10-31", valor: 10 },
-      { idcontareceber: 1400, numero: "4600", dataemissao: null, valor: 80 },
-    ]);
+    prisma.nfseEmitida.findMany.mockResolvedValue([]);
 
-    const filtrado = await service.listarNotas({ de: "2026-11-01", ate: "2026-11-13" });
-    expect(filtrado.nfe.map((n) => n.numero)).toEqual(["4521"]);
+    await service.listarNotas({ idclienteAthos: 12, de: "2026-11-01", ate: "2026-11-13" });
+    await service.listarNotas({});
 
-    // Sem filtro: ordem por data desc, nula no fim.
-    prisma.nfseEmitida.findMany.mockResolvedValueOnce([]);
-    const todos = await service.listarNotas({});
-    expect(todos.nfe.map((n) => n.numero)).toEqual(["4521", "4522", "4600"]);
+    expect(athos.listarNfesEmitidas).toHaveBeenNthCalledWith(1, {
+      limite: 501,
+      idcliente: 12,
+      de: "2026-11-01",
+      ate: "2026-11-13",
+    });
+    expect(athos.listarNfesEmitidas).toHaveBeenNthCalledWith(2, { limite: 501 });
+  });
+
+  it("L7. 501 notas: devolve 500, truncadoNfe e truncado true; exatamente 500: truncadoNfe false", async () => {
+    const { service, prisma, athos } = montar();
+    prisma.nfseEmitida.findMany.mockResolvedValue([]);
+    athos.listarNfesEmitidas.mockResolvedValueOnce(Array.from({ length: 501 }, (_, i) => notaAthos(i + 1)));
+
+    const r = await service.listarNotas({});
+
+    expect(r.nfe).toHaveLength(500);
+    expect(r.truncadoNfe).toBe(true);
+    expect(r.truncado).toBe(true);
+    expect(r.truncadoNfse).toBe(false);
+    // Sem reordenar em JavaScript: a ordem do SQL e o contrato.
+    expect(r.nfe.map((n) => n.idnota)).toEqual(Array.from({ length: 500 }, (_, i) => i + 1));
+
+    athos.listarNfesEmitidas.mockResolvedValueOnce(Array.from({ length: 500 }, (_, i) => notaAthos(i + 1)));
+    const r2 = await service.listarNotas({});
+    expect(r2.nfe).toHaveLength(500);
+    expect(r2.truncadoNfe).toBe(false);
+    expect(r2.truncado).toBe(false);
+  });
+
+  it("L7b. NFS-e truncada marca truncadoNfse e truncado, sem marcar truncadoNfe", async () => {
+    const { service, prisma } = montar();
+    prisma.nfseEmitida.findMany
+      .mockResolvedValueOnce(Array.from({ length: 501 }, (_, i) => linhaNfse(i + 1)))
+      .mockResolvedValueOnce([]);
+
+    const r = await service.listarNotas({});
+
+    expect(r.truncadoNfse).toBe(true);
+    expect(r.truncadoNfe).toBe(false);
+    expect(r.truncado).toBe(true);
   });
 
   it("L8. Athos lanca: nfe [], avisoNfe e as NFS-e continuam na resposta", async () => {
     const { service, prisma, athos } = montar();
     prisma.nfseEmitida.findMany.mockResolvedValueOnce([linhaNfse(74)]).mockResolvedValueOnce([]);
-    prisma.cobrancaBoleto.findMany.mockResolvedValue(boletos);
-    athos.buscarNfeResumoPorTitulos.mockRejectedValue(new Error("Athos fora"));
+    athos.listarNfesEmitidas.mockRejectedValue(new Error("Athos fora"));
 
     const r = await service.listarNotas({});
 
     expect(r.nfe).toEqual([]);
     expect(r.avisoNfe).toBe("Não foi possível consultar as NF-e no Athos agora.");
     expect(r.nfse).toHaveLength(1);
+    expect(r.truncadoNfe).toBe(false);
+  });
+});
+
+describe("CobrancaNotasService.listarNotas - titulos, boleto e numero (D-02, D-04, D-06, D-09, D-13)", () => {
+  it("L10. titulos unicos e ascendentes por nota; origem boleto com o maior boleto nao cancelado; sem vinculo origem athos", async () => {
+    const { service, prisma, athos } = montar();
+    prisma.nfseEmitida.findMany.mockResolvedValueOnce([]);
+    athos.listarNfesEmitidas.mockResolvedValue([
+      notaAthos(701, { idcliente: 12 }),
+      notaAthos(702, { idcliente: 12 }),
+      notaAthos(703, { idcliente: 12 }),
+    ]);
+    athos.buscarTitulosDasNotas.mockResolvedValue([
+      { idnota: 701, idcontareceber: 1364, idcliente: 12 },
+      { idnota: 701, idcontareceber: 1363, idcliente: 12 },
+      { idnota: 701, idcontareceber: 1363, idcliente: 12 },
+      { idnota: 702, idcontareceber: 1400, idcliente: 12 },
+    ]);
+    prisma.cobrancaBoletoTitulo.findMany.mockResolvedValue([
+      { idcontareceber: 1363, cobrancaBoleto: { id: 45, status: "pago" } },
+      { idcontareceber: 1364, cobrancaBoleto: { id: 46, status: "pendente" } },
+    ]);
+
+    const r = await service.listarNotas({});
+
+    const por = new Map(r.nfe.map((n) => [n.idnota, n]));
+    expect(por.get(701)).toEqual(
+      expect.objectContaining({
+        titulos: [1363, 1364],
+        origem: "boleto",
+        cobrancaBoletoId: 46,
+        boletoStatus: "pendente",
+      }),
+    );
+    expect(por.get(702)).toEqual(
+      expect.objectContaining({ titulos: [1400], origem: "athos", cobrancaBoletoId: null, boletoStatus: null }),
+    );
+    expect(por.get(703)).toEqual(
+      expect.objectContaining({ titulos: [], origem: "athos", cobrancaBoletoId: null, boletoStatus: null }),
+    );
+    expect(athos.buscarTitulosDasNotas).toHaveBeenCalledTimes(1);
+    expect(athos.buscarTitulosDasNotas).toHaveBeenCalledWith([701, 702, 703]);
+    expect(prisma.cobrancaBoletoTitulo.findMany).toHaveBeenCalledTimes(1);
+    const consulta = prisma.cobrancaBoletoTitulo.findMany.mock.calls[0][0];
+    expect(consulta.where).toEqual({
+      idcontareceber: { in: [1363, 1364, 1400] },
+      cobrancaBoleto: { status: { not: "cancelado" } },
+    });
+    expect(consulta.select).toEqual({
+      idcontareceber: true,
+      cobrancaBoleto: { select: { id: true, status: true } },
+    });
   });
 
-  it("L9. sem boletos (ou boletos sem titulos): Athos nao e consultado para NF-e", async () => {
+  it("L10b. sem nenhum titulo: nao consulta boletos; sem notas: nao consulta titulos", async () => {
+    const { service, prisma, athos } = montar();
+    prisma.nfseEmitida.findMany.mockResolvedValue([]);
+    athos.listarNfesEmitidas.mockResolvedValueOnce([notaAthos(701)]);
+
+    const r = await service.listarNotas({});
+
+    expect(r.nfe[0].titulos).toEqual([]);
+    expect(athos.buscarTitulosDasNotas).toHaveBeenCalledTimes(1);
+    expect(prisma.cobrancaBoletoTitulo.findMany).not.toHaveBeenCalled();
+
+    athos.buscarTitulosDasNotas.mockClear();
+    athos.listarNfesEmitidas.mockResolvedValueOnce([]);
+    await service.listarNotas({});
+    expect(athos.buscarTitulosDasNotas).not.toHaveBeenCalled();
+    expect(prisma.cobrancaBoletoTitulo.findMany).not.toHaveBeenCalled();
+  });
+
+  it("L11. cliente da nota nulo: usa o cliente do primeiro titulo; sem titulo fica 0 e 'Sem cliente'", async () => {
+    const { service, prisma, athos } = montar();
+    prisma.nfseEmitida.findMany.mockResolvedValueOnce([]);
+    athos.listarNfesEmitidas.mockResolvedValue([
+      notaAthos(701, { idcliente: null }),
+      notaAthos(702, { idcliente: null }),
+    ]);
+    athos.buscarTitulosDasNotas.mockResolvedValue([{ idnota: 701, idcontareceber: 1363, idcliente: 55 }]);
+    athos.buscarNomesClientes.mockResolvedValue([{ idcliente: 55, nome_cliente: "Cliente Cinquenta" }]);
+
+    const r = await service.listarNotas({});
+
+    expect(r.nfe[0]).toEqual(
+      expect.objectContaining({ idclienteAthos: 55, nomeCliente: "Cliente Cinquenta" }),
+    );
+    expect(r.nfe[1]).toEqual(expect.objectContaining({ idclienteAthos: 0, nomeCliente: "Sem cliente" }));
+  });
+
+  it("L12. numero vai para o leitor de NF-e e para a NFS-e (exato) junto dos demais filtros; sem numero nada e enviado", async () => {
     const { service, prisma, athos } = montar();
     prisma.nfseEmitida.findMany.mockResolvedValue([]);
 
-    prisma.cobrancaBoleto.findMany.mockResolvedValue([]);
+    await service.listarNotas({ numero: "45533", idclienteAthos: 12, de: "2026-11-01", ate: "2026-11-13" });
     await service.listarNotas({});
-    prisma.cobrancaBoleto.findMany.mockResolvedValue([{ id: 9, idclienteAthos: 1, status: "pendente", titulos: [] }]);
+
+    const where1 = prisma.nfseEmitida.findMany.mock.calls[0][0].where;
+    expect(where1.numeroNfse).toBe("45533");
+    expect(where1.idclienteAthos).toBe(12);
+    expect(where1.dataEmissao.gte).toEqual(new Date("2026-11-01T03:00:00.000Z"));
+    expect(athos.listarNfesEmitidas).toHaveBeenNthCalledWith(1, {
+      limite: 501,
+      idcliente: 12,
+      numero: "45533",
+      de: "2026-11-01",
+      ate: "2026-11-13",
+    });
+    const where2 = prisma.nfseEmitida.findMany.mock.calls[1][0].where;
+    expect(where2).toEqual({});
+    expect(athos.listarNfesEmitidas).toHaveBeenNthCalledWith(2, { limite: 501 });
+  });
+
+  it("L13. vinculadaPorTitulo do Athos chega ao item sem alteracao", async () => {
+    const { service, prisma, athos } = montar();
+    prisma.nfseEmitida.findMany.mockResolvedValueOnce([]);
+    athos.listarNfesEmitidas.mockResolvedValue([
+      notaAthos(701, { vinculadaPorTitulo: true }),
+      notaAthos(702, { vinculadaPorTitulo: false }),
+    ]);
+
+    const r = await service.listarNotas({ idclienteAthos: 12 });
+
+    expect(r.nfe.map((n) => n.vinculadaPorTitulo)).toEqual([true, false]);
+  });
+
+  it("L14. falha em buscarTitulosDasNotas ou na consulta de boletos: nfe [], avisoNfe e NFS-e mantida", async () => {
+    const { service, prisma, athos } = montar();
+    prisma.nfseEmitida.findMany.mockResolvedValue([linhaNfse(74)]);
+    athos.listarNfesEmitidas.mockResolvedValue([notaAthos(701)]);
+    athos.buscarTitulosDasNotas.mockRejectedValueOnce(new Error("titulos fora"));
+
+    const r1 = await service.listarNotas({});
+
+    expect(r1.nfe).toEqual([]);
+    expect(r1.truncadoNfe).toBe(false);
+    expect(r1.avisoNfe).toBe("Não foi possível consultar as NF-e no Athos agora.");
+    expect(r1.nfse).toHaveLength(1);
+
+    athos.buscarTitulosDasNotas.mockResolvedValueOnce([{ idnota: 701, idcontareceber: 1363, idcliente: 12 }]);
+    prisma.cobrancaBoletoTitulo.findMany.mockRejectedValueOnce(new Error("banco fora"));
+
+    const r2 = await service.listarNotas({});
+
+    expect(r2.nfe).toEqual([]);
+    expect(r2.truncadoNfe).toBe(false);
+    expect(r2.avisoNfe).toBe("Não foi possível consultar as NF-e no Athos agora.");
+    expect(r2.nfse).toHaveLength(1);
+  });
+
+  it("L15. ordem do Athos preservada; 501 notas dao 500 itens e a consulta de titulos recebe so os 500 ids mantidos", async () => {
+    const { service, prisma, athos } = montar();
+    prisma.nfseEmitida.findMany.mockResolvedValue([]);
+    athos.listarNfesEmitidas.mockResolvedValueOnce(
+      Array.from({ length: 501 }, (_, i) => notaAthos(1000 - i)),
+    );
+
     const r = await service.listarNotas({});
 
-    expect(athos.buscarNfeResumoPorTitulos).not.toHaveBeenCalled();
-    expect(r.nfe).toEqual([]);
-    expect(r.avisoNfe).toBeNull();
+    const esperados = Array.from({ length: 500 }, (_, i) => 1000 - i);
+    expect(r.nfe.map((n) => n.idnota)).toEqual(esperados);
+    expect(r.truncadoNfe).toBe(true);
+    expect(athos.buscarTitulosDasNotas).toHaveBeenCalledTimes(1);
+    expect(athos.buscarTitulosDasNotas).toHaveBeenCalledWith(esperados);
   });
 });
 
@@ -332,6 +522,15 @@ describe("CobrancaNotasController.listar (C3)", () => {
 
     it("rejeita data no formato DD/MM/AAAA", async () => {
       await expect(pipe.transform({ de: "13/11/2026" }, meta)).rejects.toThrow();
+    });
+
+    it("D1. numero: aceita digitos (ate 15); rejeita letras, vazio e 16 digitos", async () => {
+      const r = (await pipe.transform({ numero: "45533" }, meta)) as any;
+      expect(r.numero).toBe("45533");
+      await expect(pipe.transform({ numero: "123456789012345" }, meta)).resolves.toBeDefined();
+      await expect(pipe.transform({ numero: "12a" }, meta)).rejects.toThrow();
+      await expect(pipe.transform({ numero: "" }, meta)).rejects.toThrow();
+      await expect(pipe.transform({ numero: "1234567890123456" }, meta)).rejects.toThrow();
     });
 
     it("rejeita parametro desconhecido", async () => {

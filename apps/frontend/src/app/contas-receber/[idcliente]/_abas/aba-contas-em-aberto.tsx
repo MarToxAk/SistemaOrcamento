@@ -1,7 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import ListaNotasDoTitulo from "../../_componentes/notas-do-titulo";
 import { formatBRL, formatDate, formatMesAno } from "../../_shared/formatadores";
+import { contarSemNota, filtrarSemNota, rotuloSituacaoNota } from "../../_shared/notas-titulo-util";
+import { useFiltrosUrl } from "../../_shared/use-filtros-url";
 import { badgeClassName, type HistoricoCliente, type TituloReceber } from "./compartilhado";
 
 interface AbaContasEmAbertoProps {
@@ -23,13 +26,39 @@ export function AbaContasEmAberto({
   erroHistorico,
 }: AbaContasEmAbertoProps) {
   const [ordemItens, setOrdemItens] = useState<"valor" | "quantidade">("valor");
+  const { obter, definir } = useFiltrosUrl();
   const totalAberto = titulos.reduce((acc, t) => acc + t.valor, 0);
+  const semNotaTotal = contarSemNota(titulos);
+  const notasCarregadas = titulos.some((t) => t.notasTitulo && t.notasTitulo.situacao !== "indisponivel");
+  const algumIndisponivel = titulos.some((t) => t.notasTitulo?.situacao === "indisponivel");
+  // O filtro so vale com as notas carregadas: sem elas a lista completa permanece (nunca um "Sem Nota" falso).
+  const apenasSemNota = obter("semnota") === "1" && notasCarregadas;
+  const titulosExibidos = filtrarSemNota(titulos, apenasSemNota);
+  const totalExibido = titulosExibidos.reduce((acc, t) => acc + t.valor, 0);
 
   return (
     <>
       <div className="pa-card">
         <div className="pa-card-header">
           <strong><i className="bi bi-receipt me-2 text-primary" />Títulos em Aberto</strong>
+          <div className="pa-seg">
+            <button
+              type="button"
+              className={`pa-seg-btn${!apenasSemNota ? " pa-seg-btn-active" : ""}`}
+              onClick={() => definir({ semnota: null })}
+            >
+              Todos
+            </button>
+            <button
+              type="button"
+              className={`pa-seg-btn${apenasSemNota ? " pa-seg-btn-active" : ""}`}
+              disabled={!notasCarregadas}
+              title={notasCarregadas ? "Mostrar só os títulos sem nota fiscal válida" : "Notas fiscais ainda não carregadas"}
+              onClick={() => definir({ semnota: "1" })}
+            >
+              Somente Sem Nota Fiscal ({semNotaTotal})
+            </button>
+          </div>
         </div>
         <div className="pa-card-body">
           {loadingTitulos ? (
@@ -44,7 +73,17 @@ export function AbaContasEmAberto({
             <div className="alert alert-info">
               <i className="bi bi-info-circle me-2" />Nenhum título encontrado para este cliente.
             </div>
+          ) : apenasSemNota && titulosExibidos.length === 0 ? (
+            <div className="alert alert-info">
+              <i className="bi bi-info-circle me-2" />Nenhum título em aberto sem nota fiscal.
+            </div>
           ) : (
+            <>
+            {algumIndisponivel && (
+              <p className="small text-muted mb-2">
+                Não foi possível verificar as notas fiscais de alguns títulos agora.
+              </p>
+            )}
             <table className="pa-table">
               <thead>
                 <tr>
@@ -57,7 +96,9 @@ export function AbaContasEmAberto({
                 </tr>
               </thead>
               <tbody>
-                {titulos.map((t) => {
+                {titulosExibidos.map((t) => {
+                  const notas = t.notasTitulo && t.notasTitulo.situacao !== "indisponivel" ? t.notasTitulo : null;
+                  const selo = notas ? rotuloSituacaoNota(notas.situacao) : null;
                   const vencido = new Date(t.datavencimento) < new Date();
                   const boleto = t.boletoAtivo;
                   const pillVariante = !boleto
@@ -73,7 +114,9 @@ export function AbaContasEmAberto({
                       <td className={`small${vencido ? " text-danger fw-semibold" : ""}`}>{formatDate(t.datavencimento)}</td>
                       <td className="small fw-semibold">{formatBRL(t.valor)}</td>
                       <td>
-                        {t.tipoNf ? (
+                        {selo && notas && notas.situacao !== "com_nota" ? (
+                          <span className={`pa-pill pa-pill-${selo.variante}`}>{selo.rotulo}</span>
+                        ) : t.tipoNf ? (
                           <span className="d-inline-flex align-items-center gap-1">
                             <span
                               className={`badge ${badgeClassName(t.tipoNf)}`}
@@ -92,7 +135,14 @@ export function AbaContasEmAberto({
                               </a>
                             )}
                           </span>
+                        ) : selo && notas ? (
+                          <span className={`pa-pill pa-pill-${selo.variante}`}>{selo.rotulo}</span>
                         ) : <span className="badge bg-secondary opacity-50">Sem NF</span>}
+                        {notas && (notas.nfe.length > 0 || notas.nfse.length > 0) && (
+                          <div className="mt-1">
+                            <ListaNotasDoTitulo nfe={notas.nfe} nfse={notas.nfse} />
+                          </div>
+                        )}
                       </td>
                       <td>
                         {boleto ? (
@@ -115,11 +165,20 @@ export function AbaContasEmAberto({
               <tfoot>
                 <tr className="table-secondary">
                   <td colSpan={6} className="small text-muted">
-                    {titulos.length} título(s) em aberto — Total: <strong>{formatBRL(totalAberto)}</strong>
+                    {apenasSemNota ? (
+                      <>
+                        {titulosExibidos.length} de {titulos.length} título(s) em aberto sem nota fiscal — Total: <strong>{formatBRL(totalExibido)}</strong>
+                      </>
+                    ) : (
+                      <>
+                        {titulos.length} título(s) em aberto — Total: <strong>{formatBRL(totalAberto)}</strong>
+                      </>
+                    )}
                   </td>
                 </tr>
               </tfoot>
             </table>
+            </>
           )}
         </div>
       </div>

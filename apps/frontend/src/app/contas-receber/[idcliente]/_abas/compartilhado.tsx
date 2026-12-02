@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDateHora } from "../../_shared/formatadores";
+import type { NotasDoTitulo } from "../../_shared/notas-titulo-util";
 
 export interface NfseEmitidaCliente {
   id: number;
@@ -10,13 +11,6 @@ export interface NfseEmitidaCliente {
   linkNfse: string | null;
   dataEmissao: string;
   titulos: number[];
-}
-
-export interface NotaFiscalAthos {
-  numero: string;
-  dataemissao: string | null;
-  valor: number;
-  tipo: string;
 }
 
 export interface DadosCliente {
@@ -73,6 +67,8 @@ export interface TituloReceber {
     } | null;
   } | null;
   nfseAtivo?: { nfseEmitidaId: number; numeroNfse: string | null; linkNfse?: string | null } | null;
+  /** Fase 59: notas do titulo; ausente ou null = nao carregado/indisponivel (as telas mantem a exibicao anterior). */
+  notasTitulo?: NotasDoTitulo | null;
 }
 
 export interface HistoricoCliente {

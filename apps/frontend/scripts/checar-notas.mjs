@@ -19,27 +19,32 @@ caso("LIMITE_NOTAS_ZIP e 50", () => {
   assert.equal(n.LIMITE_NOTAS_ZIP, 50);
 });
 
-caso("chaveNota gera a chave dos dois tipos", () => {
+caso("chaveNota gera a chave dos dois tipos (NF-e por idnota)", () => {
   assert.equal(n.chaveNota({ tipo: "NFS-e", id: 74 }), "nfse:74");
-  assert.equal(n.chaveNota({ tipo: "NF-e", cobrancaBoletoId: 45, numero: "4521" }), "nfe:45:4521");
+  assert.equal(n.chaveNota({ tipo: "NF-e", idnota: 701 }), "nfe:701");
 });
 
-caso("montarPayloadZip separa os tipos e remove repetidos", () => {
+caso("montarPayloadZip separa os tipos, remove repetidos e envia NF-e por idnota", () => {
   const payload = n.montarPayloadZip([
     { tipo: "NFS-e", id: 1 },
-    { tipo: "NF-e", cobrancaBoletoId: 45, numero: "4521" },
+    { tipo: "NF-e", idnota: 701 },
     { tipo: "NFS-e", id: 1 },
     { tipo: "NFS-e", id: 2 },
-    { tipo: "NF-e", cobrancaBoletoId: 45, numero: "4521" },
-    { tipo: "NF-e", cobrancaBoletoId: 45, numero: "4522" },
+    { tipo: "NF-e", idnota: 701 },
+    { tipo: "NF-e", idnota: 702 },
   ]);
   assert.deepEqual(payload, {
     nfseIds: [1, 2],
-    nfe: [
-      { cobrancaBoletoId: 45, numero: "4521" },
-      { cobrancaBoletoId: 45, numero: "4522" },
-    ],
+    nfe: [{ idnota: 701 }, { idnota: 702 }],
   });
+});
+
+caso("rotuloModeloNota rotula NF-e (55), NFC-e (65) e outros modelos (D-18)", () => {
+  assert.equal(n.rotuloModeloNota(55), "NF-e");
+  assert.equal(n.rotuloModeloNota(65), "NFC-e");
+  assert.equal(n.rotuloModeloNota(59), "Modelo 59");
+  assert.equal(n.rotuloModeloNota(null), "Modelo —");
+  assert.equal(n.rotuloModeloNota(undefined), "Modelo —");
 });
 
 caso("extrairNomeArquivo le filename entre aspas", () => {
@@ -97,6 +102,16 @@ caso("filtrarNotasExibicao filtra por tipo e busca sem acento", () => {
   assert.equal(n.filtrarNotasExibicao(lista, { tipo: "", busca: "" }).length, 2);
 });
 
+caso("filtrarNotasExibicao aceita nota com numero nulo", () => {
+  const lista = [
+    { tipo: "NF-e", numero: null, nomeCliente: "Sem cliente", idclienteAthos: 0 },
+    { tipo: "NF-e", numero: "45533", nomeCliente: "Maria", idclienteAthos: 5 },
+  ];
+  assert.equal(n.filtrarNotasExibicao(lista, { tipo: "", busca: "" }).length, 2);
+  assert.deepEqual(n.filtrarNotasExibicao(lista, { tipo: "nfe", busca: "45533" }).map((x) => x.numero), ["45533"]);
+  assert.equal(n.filtrarNotasExibicao(lista, { tipo: "", busca: "sem cliente" }).length, 1);
+});
+
 caso("paginar 120 itens na pagina 3 com 50 por pagina devolve 20 itens e 3 paginas", () => {
   const lista = Array.from({ length: 120 }, (_, i) => i);
   const r = n.paginar(lista, 3, 50);
@@ -118,4 +133,59 @@ caso("formatarDataEmissao nao desloca data pura e trata nulos", () => {
   assert.equal(n.formatarDataEmissao("2026-11-13"), "13/11/2026");
   assert.equal(n.formatarDataEmissao(null), "—");
   assert.equal(n.formatarDataEmissao("lixo"), "—");
+});
+
+caso("lerNumeroNota aceita 1-15 digitos e rejeita o resto (D-06)", () => {
+  assert.equal(n.lerNumeroNota("45533"), "45533");
+  assert.equal(n.lerNumeroNota(" 45533 "), "45533");
+  assert.equal(n.lerNumeroNota("123456789012345"), "123456789012345");
+  for (const ruim of ["", null, undefined, "12a", "45.533", "-1", "0123456789012345"]) {
+    assert.equal(n.lerNumeroNota(ruim), "");
+  }
+});
+
+caso("normalizarRespostaNotas aplica padroes seguros (D-15)", () => {
+  const vazio = { nfse: [], nfe: [], truncado: false, truncadoNfse: false, truncadoNfe: false, avisoNfe: null };
+  assert.deepEqual(n.normalizarRespostaNotas(undefined), vazio);
+  assert.deepEqual(n.normalizarRespostaNotas(null), vazio);
+  assert.deepEqual(n.normalizarRespostaNotas({}), vazio);
+  const completo = n.normalizarRespostaNotas({
+    nfse: [{ id: 1 }],
+    nfe: [{ idnota: 2 }],
+    truncadoNfe: true,
+    truncadoNfse: false,
+    truncado: true,
+    avisoNfe: "x",
+  });
+  assert.equal(completo.nfse.length, 1);
+  assert.equal(completo.nfe.length, 1);
+  assert.equal(completo.truncadoNfe, true);
+  assert.equal(completo.truncadoNfse, false);
+  assert.equal(completo.truncado, true);
+  assert.equal(completo.avisoNfe, "x");
+  const legado = n.normalizarRespostaNotas({ truncado: true });
+  assert.equal(legado.truncadoNfse, true);
+  assert.equal(legado.truncadoNfe, false);
+  assert.equal(legado.truncado, true);
+  const ruim = n.normalizarRespostaNotas({ nfse: "x", nfe: 3, avisoNfe: 5 });
+  assert.deepEqual(ruim.nfse, []);
+  assert.deepEqual(ruim.nfe, []);
+  assert.equal(ruim.avisoNfe, null);
+});
+
+caso("textosTruncado separa NFS-e e NF-e e respeita o tipo (D-15)", () => {
+  const ambos = { truncadoNfse: true, truncadoNfe: true };
+  assert.deepEqual(n.textosTruncado(ambos, ""), [n.FRASE_LIMITE_NFSE, n.FRASE_LIMITE_NFE]);
+  assert.deepEqual(n.textosTruncado(ambos, "nfe"), [n.FRASE_LIMITE_NFE]);
+  assert.deepEqual(n.textosTruncado(ambos, "nfse"), [n.FRASE_LIMITE_NFSE]);
+  assert.deepEqual(n.textosTruncado({ truncadoNfse: false, truncadoNfe: false }, ""), []);
+  assert.ok(n.FRASE_LIMITE_NFSE.includes("NFS-e"));
+  assert.ok(n.FRASE_LIMITE_NFE.includes("número da nota"));
+});
+
+caso("situacaoVisualNfe combina cancelada, temXml e sessao (D-16, D-17)", () => {
+  const vazio = new Set();
+  assert.deepEqual(n.situacaoVisualNfe({ idnota: 5, cancelada: true, temXml: true }, vazio), { cancelada: true, semXml: false });
+  assert.deepEqual(n.situacaoVisualNfe({ idnota: 5, cancelada: false, temXml: false }, vazio), { cancelada: false, semXml: true });
+  assert.deepEqual(n.situacaoVisualNfe({ idnota: 5, cancelada: false, temXml: true }, new Set([5])), { cancelada: false, semXml: true });
 });

@@ -7,6 +7,15 @@ import { filtrarBoletos, lerFiltrosBoletos, type FiltrosBoletos } from "../_shar
 import { lerData, lerInteiroPositivo, lerTexto } from "../_shared/filtros-url";
 import { formatBRL } from "../_shared/formatadores";
 import {
+  coletarIdsUnicos,
+  dividirEmLotes,
+  indexarPorTitulo,
+  LIMITE_TITULOS_LOTE_LISTA,
+  LIMITE_TITULOS_POR_CONSULTA,
+  normalizarRespostaPorTitulos,
+  type NotasDoTitulo,
+} from "../_shared/notas-titulo-util";
+import {
   CONFIG_BOLETOS,
   lerOrdenacao,
   ordenacaoParaUrl,
@@ -253,6 +262,45 @@ export default function BoletosConsolidados() {
   useEffect(() => {
     void fetchBoletosDashboard();
   }, []);
+
+  // Fase 59 (D-13): notas dos titulos de todos os boletos carregados, buscadas UMA vez por carga da lista
+  // (lotes de 200, no maximo 1000 ids), nunca por expansao de linha. Falha de lote: o detalhe usa o fallback.
+  const [notasPorTitulo, setNotasPorTitulo] = useState<Record<number, NotasDoTitulo>>({});
+  const notasConhecidas = useRef<Record<number, NotasDoTitulo>>({});
+  useEffect(() => {
+    const todos = coletarIdsUnicos(
+      boletos.map((item) => item.titulos),
+      LIMITE_TITULOS_LOTE_LISTA,
+    );
+    const ids = todos.filter((id) => {
+      const conhecida = notasConhecidas.current[id];
+      return !conhecida || conhecida.situacao === "indisponivel";
+    });
+    if (ids.length === 0) return;
+    let ignorar = false;
+    (async () => {
+      for (const lote of dividirEmLotes(ids, LIMITE_TITULOS_POR_CONSULTA)) {
+        try {
+          const res = await fetch("/api/cobranca/notas/por-titulos", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ idcontasReceber: lote }),
+            cache: "no-store",
+          });
+          if (!res.ok) continue;
+          const { titulos: notas } = normalizarRespostaPorTitulos(await res.json());
+          if (ignorar) return;
+          notasConhecidas.current = { ...notasConhecidas.current, ...indexarPorTitulo(notas) };
+          setNotasPorTitulo(notasConhecidas.current);
+        } catch {
+          /* silently ignore: o detalhe do boleto pede so o que faltar */
+        }
+      }
+    })();
+    return () => {
+      ignorar = true;
+    };
+  }, [boletos]);
 
   type AcaoAthos = "simular" | "baixar" | "estornar";
 
@@ -642,6 +690,7 @@ export default function BoletosConsolidados() {
                                 cobrancaId={boleto.id}
                                 status={boleto.status}
                                 ultimoAviso={descreverUltimoAviso(boleto.ultimoAviso)}
+                                notasPorTitulo={notasPorTitulo}
                                 acoes={
                                   <>
                                     {boleto.linkBoleto && (

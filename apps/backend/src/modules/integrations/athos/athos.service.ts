@@ -14,6 +14,7 @@ import {
   mapContaPagarRow,
   resolveContaPagarIdColumn,
 } from "./athos-conta-pagar.util";
+import { numeroDaChave } from "./athos-nfe-chave.util";
 import { cooCandidatos, ehVerdadeiroAthos, parseValorMonetario } from "./athos-cupom-sorteio.util";
 import { buildContaPagarAnexoPaths, hasSmbMountPath } from "./athos-anexo.util";
 import { getSmbDebugInfo, isSmbEnabled, smbUnlinkContaPagarFile, smbWriteContaPagarFile } from "./athos-smb.util";
@@ -144,6 +145,22 @@ export interface ClientePropostaDetalhe {
   } | null;
   email: string | null;
   telefone: string | null;
+}
+
+/** NF-e/NFC-e emitida lida da tabela nota do Athos (Fase 59). `modelo` e o inteiro gravado (55, 65, ...). */
+export interface NfeEmitidaAthos {
+  idnota: number;
+  modelo: number | null;
+  numero: string | null;
+  serie: number | null;
+  idcliente: number | null;
+  /** AAAA-MM-DD. */
+  dataemissao: string | null;
+  valor: number | null;
+  cancelada: boolean;
+  temXml: boolean;
+  chave: string | null;
+  vinculadaPorTitulo: boolean;
 }
 
 export type ItemCorrecao = { valorItem: number; valorDesconto: number; valorFinalItem: number };
@@ -2889,6 +2906,185 @@ export class AthosService {
   }
 
   /**
+   * Lista de NF-e emitidas (nota-primeiro, Fase 59, D-01/D-04/D-18). SOMENTE LEITURA: um SELECT
+   * parametrizado sobre "nota", com construcoes compativeis com PostgreSQL 9.0.5 (sem FILTER, LATERAL,
+   * jsonb, DISTINCT ON). A unica condicao fixa e a chave de acesso presente; nao ha condicao sobre a
+   * coluna de tipo da nota (o tipo e so devolvido), entao todo documento com chave entra na lista e
+   * e baixavel. O texto do XML NUNCA e selecionado aqui (so a flag tem_xml).
+   * Mais recentes primeiro. Em erro LANCA ServiceUnavailableException: a lista precisa distinguir
+   * "sem NF-e" de "Athos fora do ar".
+   */
+  async listarNfesEmitidas(opts: {
+    limite: number;
+    idcliente?: number;
+    numero?: string;
+    de?: string;
+    ate?: string;
+  }): Promise<NfeEmitidaAthos[]> {
+    const condicoes: string[] = ["n.nfechaveacesso IS NOT NULL"];
+    const params: unknown[] = [];
+    // D-09: com cliente, a lista e a UNIAO das notas do cliente (nota.idcliente) com as notas ligadas, via
+    // venda_nota -> conta_receber, a um titulo dele; o mesmo placeholder e reutilizado e o SELECT sobre
+    // nota ja rende uma linha por idnota (sem duplicar). Sem cliente, a coluna e a constante false.
+    let colunaVinculada = "false AS vinculada_por_titulo";
+    if (opts.idcliente !== undefined) {
+      params.push(opts.idcliente);
+      const k = `$${params.length}`;
+      condicoes.push(
+        `(n.idcliente = ${k} OR EXISTS (SELECT 1 FROM venda_nota vn JOIN conta_receber cr ON cr.idvenda = vn.idvenda WHERE vn.idnota = n.idnota AND cr.idcliente = ${k}))`,
+      );
+      colunaVinculada = `(n.idcliente IS DISTINCT FROM ${k}) AS vinculada_por_titulo`;
+    }
+    if (opts.numero) {
+      params.push(opts.numero);
+      condicoes.push(`n.numero = $${params.length}`);
+    }
+    if (opts.de) {
+      params.push(opts.de);
+      condicoes.push(`n.dataemissao >= $${params.length}::date`);
+    }
+    if (opts.ate) {
+      params.push(opts.ate);
+      condicoes.push(`n.dataemissao <= $${params.length}::date`);
+    }
+    params.push(opts.limite);
+
+    const pool = this.getPool();
+    const client: PoolClient = await pool.connect();
+    try {
+      // Colunas conferidas no clone athos-teste: valor = nota.totalvalornota (nao existe nota.valornota);
+      // dataemissao e "date" (to_char evita o deslocamento de fuso do Date do pg); cancelada e anulavel.
+      const result = await client.query(
+        `SELECT n.idnota, n.modelo, n.numero, n.serie, n.idcliente,
+                to_char(n.dataemissao, 'YYYY-MM-DD') AS dataemissao,
+                n.totalvalornota AS valor,
+                COALESCE(n.cancelada, false) AS cancelada,
+                (n.xml IS NOT NULL) AS tem_xml,
+                n.nfechaveacesso AS chave,
+                ${colunaVinculada}
+         FROM nota n
+         WHERE ${condicoes.join(" AND ")}
+         ORDER BY n.dataemissao DESC NULLS LAST, n.idnota DESC
+         LIMIT $${params.length}`,
+        params,
+      );
+      const textoOuNulo = (v: unknown): string | null => {
+        if (v === null || v === undefined) return null;
+        const t = String(v).trim();
+        return t === "" ? null : t;
+      };
+      const numeroOuNulo = (v: unknown): number | null => {
+        if (v === null || v === undefined || (typeof v === "string" && v.trim() === "")) return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+      };
+      return (result.rows as Array<Record<string, unknown>>).map((row) => {
+        const dataemis = row["dataemissao"];
+        const chave = textoOuNulo(row["chave"]);
+        return {
+          idnota: Number(row["idnota"]),
+          modelo: numeroOuNulo(row["modelo"]),
+          // Notas canceladas podem ficar sem nota.numero: o numero sai da chave (posicoes 26-34).
+          numero: textoOuNulo(row["numero"]) ?? numeroDaChave(chave),
+          serie: numeroOuNulo(row["serie"]),
+          idcliente: numeroOuNulo(row["idcliente"]),
+          dataemissao:
+            dataemis instanceof Date ? dataemis.toISOString().slice(0, 10) : textoOuNulo(dataemis),
+          valor: numeroOuNulo(row["valor"]),
+          cancelada: row["cancelada"] === true || row["cancelada"] === "t",
+          temXml: row["tem_xml"] === true || row["tem_xml"] === "t",
+          chave,
+          vinculadaPorTitulo: row["vinculada_por_titulo"] === true || row["vinculada_por_titulo"] === "t",
+        };
+      });
+    } catch (err) {
+      this.logger.warn(`listarNfesEmitidas: ${err instanceof Error ? err.message : String(err)}`);
+      throw new ServiceUnavailableException("Athos indisponível para consultar as NF-e.");
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Titulos (conta_receber) das vendas ligadas a cada nota via venda_nota (Fase 59, D-04). SOMENTE
+   * LEITURA, SELECT parametrizado compativel com PostgreSQL 9.0.5, sem condicao sobre o tipo da nota.
+   * Pares unicos ordenados por nota e titulo. Ids saneados para inteiros unicos entre 1 e 2147483647;
+   * vazio -> [] sem conectar. Em erro LANCA ServiceUnavailableException.
+   */
+  async buscarTitulosDasNotas(
+    idnotas: number[],
+  ): Promise<Array<{ idnota: number; idcontareceber: number; idcliente: number | null }>> {
+    const ids = [...new Set(idnotas.filter((id) => Number.isInteger(id) && id >= 1 && id <= 2147483647))];
+    if (ids.length === 0) return [];
+    const pool = this.getPool();
+    const client: PoolClient = await pool.connect();
+    try {
+      const result = await client.query(
+        `SELECT DISTINCT vn.idnota, cr.idcontareceber, cr.idcliente
+         FROM venda_nota vn
+         JOIN conta_receber cr ON cr.idvenda = vn.idvenda
+         WHERE vn.idnota = ANY($1)
+         ORDER BY vn.idnota, cr.idcontareceber`,
+        [ids],
+      );
+      return (result.rows as Array<Record<string, unknown>>).map((row) => {
+        const cliente = row["idcliente"];
+        const idcliente = cliente === null || cliente === undefined ? null : Number(cliente);
+        return {
+          idnota: Number(row["idnota"]),
+          idcontareceber: Number(row["idcontareceber"]),
+          idcliente: idcliente !== null && Number.isFinite(idcliente) ? idcliente : null,
+        };
+      });
+    } catch (err) {
+      this.logger.warn(`buscarTitulosDasNotas: ${err instanceof Error ? err.message : String(err)}`);
+      throw new ServiceUnavailableException("Athos indisponível para consultar as NF-e.");
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Leitura em lote do que o download precisa (numero, chave, XML salvo, cancelada) por idnota
+   * (Fase 59, D-07/D-16). SOMENTE LEITURA, SELECT parametrizado compativel com PostgreSQL 9.0.5, sem
+   * condicao sobre o tipo da nota (NF-e e NFC-e com chave sao baixaveis). O XML e lido SO aqui, para as
+   * notas pedidas. Ids saneados para inteiros unicos entre 1 e 2147483647; vazio -> [] sem conectar.
+   */
+  async buscarNfesParaDownload(
+    idnotas: number[],
+  ): Promise<Array<{ idnota: number; numero: string | null; chave: string; xml: string | null; cancelada: boolean }>> {
+    const ids = [...new Set(idnotas.filter((id) => Number.isInteger(id) && id >= 1 && id <= 2147483647))];
+    if (ids.length === 0) return [];
+    const pool = this.getPool();
+    const client: PoolClient = await pool.connect();
+    try {
+      const result = await client.query(
+        `SELECT n.idnota, n.numero, n.nfechaveacesso AS chave, n.xml,
+                COALESCE(n.cancelada, false) AS cancelada
+         FROM nota n
+         WHERE n.idnota = ANY($1)
+           AND n.nfechaveacesso IS NOT NULL`,
+        [ids],
+      );
+      return (result.rows as Array<Record<string, unknown>>).map((row) => {
+        const numero = row["numero"] === null || row["numero"] === undefined ? "" : String(row["numero"]).trim();
+        return {
+          idnota: Number(row["idnota"]),
+          numero: numero === "" ? null : numero,
+          chave: String(row["chave"] ?? "").trim(),
+          xml: typeof row["xml"] === "string" ? row["xml"] : null,
+          cancelada: row["cancelada"] === true || row["cancelada"] === "t",
+        };
+      });
+    } catch (err) {
+      this.logger.warn(`buscarNfesParaDownload: ${err instanceof Error ? err.message : String(err)}`);
+      throw new ServiceUnavailableException("Athos indisponível para consultar as NF-e.");
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
    * Retorna TODOS os itens (produto físico + serviço) de uma venda, com flag tipoFisico.
    * Usado pelo boleto EFI para criar 1 item por venda_item.
    */
@@ -3066,6 +3262,218 @@ export class AthosService {
   }
 
   /**
+   * Situacao de nota de cada titulo, em lote (Fase 59, D-08/D-10). SOMENTE LEITURA, SELECT
+   * parametrizado compativel com PostgreSQL 9.0.5 (sem FILTER, LATERAL, jsonb, DISTINCT ON). Os
+   * predicados de nota sao os do portao do boleto (verificarNFTitulos): chave de acesso presente e
+   * cancelada tratada como false quando nula; nenhum predicado sobre a coluna de tipo da nota (D-18).
+   * Ids saneados para inteiros unicos entre 1 e 2147483647; vazio -> [] sem conectar. Em erro LANCA
+   * ServiceUnavailableException para nunca virar um falso "Sem nota".
+   */
+  async buscarSituacaoNotasTitulos(idcontasReceber: number[]): Promise<
+    Array<{
+      idcontareceber: number;
+      idcliente: number | null;
+      statusconta: string | null;
+      valor: number | null;
+      lotenfse: boolean;
+      nfeAtivas: number;
+      nfeCanceladas: number;
+    }>
+  > {
+    const ids = [...new Set(idcontasReceber.filter((id) => Number.isInteger(id) && id >= 1 && id <= 2147483647))];
+    if (ids.length === 0) return [];
+    const pool = this.getPool();
+    const client: PoolClient = await pool.connect();
+    try {
+      const result = await client.query(
+        `SELECT cr.idcontareceber,
+                cr.idcliente,
+                TRIM(cr.statusconta) AS statusconta,
+                cr.valor,
+                COALESCE(cr.lotenfse, false) AS lotenfse,
+                (SELECT COUNT(*)
+                   FROM venda_nota vn JOIN nota n ON n.idnota = vn.idnota
+                  WHERE vn.idvenda = cr.idvenda
+                    AND COALESCE(n.cancelada, false) = false
+                    AND n.nfechaveacesso IS NOT NULL) AS nfe_ativas,
+                (SELECT COUNT(*)
+                   FROM venda_nota vn JOIN nota n ON n.idnota = vn.idnota
+                  WHERE vn.idvenda = cr.idvenda
+                    AND COALESCE(n.cancelada, false) = true
+                    AND n.nfechaveacesso IS NOT NULL) AS nfe_canceladas
+         FROM conta_receber cr
+         WHERE cr.idcontareceber = ANY($1)`,
+        [ids],
+      );
+      return (result.rows as Array<Record<string, unknown>>).map((row) => {
+        const cliente = row["idcliente"];
+        const idcliente = cliente === null || cliente === undefined ? null : Number(cliente);
+        const valorBruto = row["valor"];
+        const valor = valorBruto === null || valorBruto === undefined ? null : Number(valorBruto);
+        const status = typeof row["statusconta"] === "string" ? row["statusconta"].trim().toUpperCase() : "";
+        return {
+          idcontareceber: Number(row["idcontareceber"]),
+          idcliente: idcliente !== null && Number.isFinite(idcliente) ? idcliente : null,
+          statusconta: status === "" ? null : status,
+          valor: valor !== null && Number.isFinite(valor) ? valor : null,
+          lotenfse: row["lotenfse"] === true || row["lotenfse"] === "t",
+          nfeAtivas: Number(row["nfe_ativas"] ?? 0),
+          nfeCanceladas: Number(row["nfe_canceladas"] ?? 0),
+        };
+      });
+    } catch (err) {
+      this.logger.warn(`buscarSituacaoNotasTitulos: ${err instanceof Error ? err.message : String(err)}`);
+      throw new ServiceUnavailableException("Athos indisponível para consultar as notas dos títulos.");
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * NF-e (com chave de acesso) das vendas dos titulos, uma linha por titulo e nota (Fase 59, D-08/D-10).
+   * SOMENTE LEITURA, SELECT parametrizado compativel com PostgreSQL 9.0.5. A coluna de tipo da nota
+   * (modelo) so e devolvida, nunca filtrada (D-18); o texto do XML nunca e selecionado (so a flag).
+   * A deduplicacao por (titulo, idnota) e feita aqui, porque um DISTINCT conflitaria com o ORDER BY
+   * sobre a coluna de data bruta. Ids saneados; vazio -> [] sem conectar. Em erro LANCA
+   * ServiceUnavailableException.
+   */
+  async buscarNfesDosTitulos(idcontasReceber: number[]): Promise<
+    Array<{
+      idcontareceber: number;
+      idnota: number;
+      modelo: number | null;
+      numero: string | null;
+      serie: number | null;
+      chave: string | null;
+      dataemissao: string | null;
+      valor: number | null;
+      cancelada: boolean;
+      temXml: boolean;
+    }>
+  > {
+    const ids = [...new Set(idcontasReceber.filter((id) => Number.isInteger(id) && id >= 1 && id <= 2147483647))];
+    if (ids.length === 0) return [];
+    const pool = this.getPool();
+    const client: PoolClient = await pool.connect();
+    try {
+      // Colunas conferidas no clone athos-teste: valor = totalvalornota; dataemissao e "date"
+      // (to_char evita o deslocamento de fuso do Date do pg); cancelada e anulavel.
+      const result = await client.query(
+        `SELECT cr.idcontareceber, n.idnota, n.modelo, n.numero, n.serie,
+                to_char(n.dataemissao, 'YYYY-MM-DD') AS dataemissao,
+                n.totalvalornota AS valor,
+                COALESCE(n.cancelada, false) AS cancelada,
+                (n.xml IS NOT NULL) AS tem_xml,
+                n.nfechaveacesso AS chave
+         FROM conta_receber cr
+         JOIN venda_nota vn ON vn.idvenda = cr.idvenda
+         JOIN nota n ON n.idnota = vn.idnota
+         WHERE cr.idcontareceber = ANY($1)
+           AND n.nfechaveacesso IS NOT NULL
+         ORDER BY cr.idcontareceber, n.dataemissao DESC NULLS LAST, n.idnota DESC`,
+        [ids],
+      );
+      const textoOuNulo = (v: unknown): string | null => {
+        if (v === null || v === undefined) return null;
+        const t = String(v).trim();
+        return t === "" ? null : t;
+      };
+      const numeroOuNulo = (v: unknown): number | null => {
+        if (v === null || v === undefined || (typeof v === "string" && v.trim() === "")) return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+      };
+      const vistos = new Set<string>();
+      const notas: Array<{
+        idcontareceber: number;
+        idnota: number;
+        modelo: number | null;
+        numero: string | null;
+        serie: number | null;
+        chave: string | null;
+        dataemissao: string | null;
+        valor: number | null;
+        cancelada: boolean;
+        temXml: boolean;
+      }> = [];
+      for (const row of result.rows as Array<Record<string, unknown>>) {
+        const idcontareceber = Number(row["idcontareceber"]);
+        const idnota = Number(row["idnota"]);
+        const par = `${idcontareceber}:${idnota}`;
+        if (vistos.has(par)) continue;
+        vistos.add(par);
+        const dataemis = row["dataemissao"];
+        const chave = textoOuNulo(row["chave"]);
+        notas.push({
+          idcontareceber,
+          idnota,
+          modelo: numeroOuNulo(row["modelo"]),
+          // Notas canceladas podem ficar sem nota.numero: o numero sai da chave (posicoes 26-34).
+          numero: textoOuNulo(row["numero"]) ?? numeroDaChave(chave),
+          serie: numeroOuNulo(row["serie"]),
+          chave,
+          dataemissao:
+            dataemis instanceof Date ? dataemis.toISOString().slice(0, 10) : textoOuNulo(dataemis),
+          valor: numeroOuNulo(row["valor"]),
+          cancelada: row["cancelada"] === true || row["cancelada"] === "t",
+          temXml: row["tem_xml"] === true || row["tem_xml"] === "t",
+        });
+      }
+      return notas;
+    } catch (err) {
+      this.logger.warn(`buscarNfesDosTitulos: ${err instanceof Error ? err.message : String(err)}`);
+      throw new ServiceUnavailableException("Athos indisponível para consultar as notas dos títulos.");
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Titulos em aberto (AVC e VEN) sem nota ativa (Fase 59, D-08/D-12): candidatos ao "Sem nota".
+   * SOMENTE LEITURA, SELECT parametrizado compativel com PostgreSQL 9.0.5. Mesmos predicados do portao
+   * do boleto (lote NFS-e, NF-e nao cancelada com chave), valor >= 0 (valor nulo conta como 0, igual a
+   * regra pura) e cliente conhecido. O chamador remove os que tem NFS-e local. O limite e forcado a um
+   * inteiro entre 1 e 5001. Em erro LANCA ServiceUnavailableException.
+   */
+  async buscarTitulosAbertosSemNfeAtiva(
+    limite: number,
+  ): Promise<Array<{ idcontareceber: number; idcliente: number }>> {
+    const limiteSeguro = Math.min(5001, Math.max(1, Math.trunc(Number.isFinite(limite) ? limite : 1)));
+    const pool = this.getPool();
+    const client: PoolClient = await pool.connect();
+    try {
+      const result = await client.query(
+        `SELECT cr.idcontareceber, cr.idcliente
+         FROM conta_receber cr
+         WHERE TRIM(cr.statusconta) IN ('AVC', 'VEN')
+           AND COALESCE(cr.valor, 0) >= 0
+           AND COALESCE(cr.lotenfse, false) = false
+           AND cr.idcliente IS NOT NULL
+           AND NOT EXISTS (
+             SELECT 1
+             FROM venda_nota vn
+             JOIN nota n ON n.idnota = vn.idnota
+             WHERE vn.idvenda = cr.idvenda
+               AND COALESCE(n.cancelada, false) = false
+               AND n.nfechaveacesso IS NOT NULL
+           )
+         ORDER BY cr.idcontareceber
+         LIMIT $1`,
+        [limiteSeguro],
+      );
+      return (result.rows as Array<Record<string, unknown>>).map((row) => ({
+        idcontareceber: Number(row["idcontareceber"]),
+        idcliente: Number(row["idcliente"]),
+      }));
+    } catch (err) {
+      this.logger.warn(`buscarTitulosAbertosSemNfeAtiva: ${err instanceof Error ? err.message : String(err)}`);
+      throw new ServiceUnavailableException("Athos indisponível para consultar as notas dos títulos.");
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
    * Retorna notas fiscais nao-servico (NF-e) de um cliente do Athos via query read-only.
    * Lista ate 50 registros ordenados por data de emissao DESC.
    * Quando  e fornecido, aplica filtro WHERE n.numero = $2 (match exato, server-side).
@@ -3084,7 +3492,9 @@ export class AthosService {
       const params: Array<number | string> = temNumero ? [idcliente, numero!.trim()] : [idcliente];
       const filtroNumero = temNumero ? ' AND n.numero = $2' : '';
       const result = await client.query(
-        `SELECT n.numero, n.dataemissao, n.valornota, 'NF-e' AS tipo
+        // D-14: o valor da nota no Athos e totalvalornota (a coluna antiga nao existe e o catch abaixo
+        // engolia o erro devolvendo []); o alias valornota mantem o mapeamento e o contrato.
+        `SELECT n.numero, n.dataemissao, n.totalvalornota AS valornota, 'NF-e' AS tipo
          FROM venda v
          JOIN venda_nota vn ON vn.idvenda = v.idvenda
          JOIN nota n ON n.idnota = vn.idnota

@@ -13,6 +13,11 @@ export class ListarNotasQueryDto {
   @Max(2147483647)
   idclienteAthos?: number;
 
+  /** Numero exato da nota (NF-e nota.numero e NFS-e numeroNfse), so digitos, ate 15 (Fase 59, D-06). */
+  @IsOptional()
+  @Matches(/^\d{1,15}$/, { message: "numero deve conter apenas dígitos (até 15)." })
+  numero?: string;
+
   @IsOptional()
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: "de deve estar no formato AAAA-MM-DD." })
   de?: string;

@@ -27,6 +27,9 @@ const TIMEOUT_DOWNLOAD_XML_MS = 15_000;
 /** Maximo de NFS-e devolvidas na lista geral (D-09). Acima disso a resposta vem com truncado: true. */
 export const LIMITE_LISTA_NFSE = 500;
 
+/** Maximo de NF-e devolvidas na lista geral (Fase 59, D-15). Acima disso a resposta vem com truncadoNfe: true. */
+export const LIMITE_LISTA_NFE = 500;
+
 export type SituacaoXmlNfse = "salvo" | "link" | "indisponivel";
 
 export interface NotaNfseLista {
@@ -44,21 +47,33 @@ export interface NotaNfseLista {
 
 export interface NotaNfeLista {
   tipo: "NF-e";
-  cobrancaBoletoId: number;
-  boletoStatus: string;
-  numero: string;
+  idnota: number;
+  /** Inteiro gravado em nota.modelo (55 NF-e, 65 NFC-e, outro valor mantido); a lista nunca filtra por ele (D-18). */
+  modelo: number | null;
+  cobrancaBoletoId: number | null;
+  boletoStatus: string | null;
+  origem: "athos" | "boleto";
+  numero: string | null;
+  serie: number | null;
+  chave: string | null;
+  cancelada: boolean;
+  temXml: boolean;
   idclienteAthos: number;
   nomeCliente: string;
   valor: number | null;
   /** AAAA-MM-DD. */
   dataEmissao: string | null;
   titulos: number[];
+  vinculadaPorTitulo: boolean;
 }
 
 export interface ListaNotasFiscais {
   nfse: NotaNfseLista[];
   nfe: NotaNfeLista[];
+  /** truncadoNfse || truncadoNfe. */
   truncado: boolean;
+  truncadoNfse: boolean;
+  truncadoNfe: boolean;
   avisoNfe: string | null;
 }
 
@@ -119,13 +134,16 @@ export class CobrancaNotasService {
    * Lista geral de notas fiscais para /contas-receber/notas e para a aba Notas do cliente (D-01, D-09).
    * SOMENTE LEITURA. NFS-e: ate LIMITE_LISTA_NFSE, mais recentes primeiro, sem carregar o texto do XML
    * (a situacao do XML vem de uma segunda consulta so por ids, "select: { id }").
+   * NF-e: nota-primeiro, direto da tabela nota do Athos (Fase 59, D-01/D-04), ate LIMITE_LISTA_NFE.
    */
   async listarNotas(filtros: ListarNotasQueryDto): Promise<ListaNotasFiscais> {
     const where: {
       idclienteAthos?: number;
+      numeroNfse?: string;
       dataEmissao?: { gte?: Date; lt?: Date };
     } = {};
     if (filtros.idclienteAthos !== undefined) where.idclienteAthos = filtros.idclienteAthos;
+    if (filtros.numero) where.numeroNfse = filtros.numero;
     if (filtros.de || filtros.ate) {
       where.dataEmissao = {};
       if (filtros.de) where.dataEmissao.gte = meiaNoiteSaoPaulo(filtros.de);
@@ -146,8 +164,8 @@ export class CobrancaNotasService {
         titulos: { select: { idcontareceber: true } },
       },
     });
-    const truncado = linhas.length > LIMITE_LISTA_NFSE;
-    const nfseLinhas = truncado ? linhas.slice(0, LIMITE_LISTA_NFSE) : linhas;
+    const truncadoNfse = linhas.length > LIMITE_LISTA_NFSE;
+    const nfseLinhas = truncadoNfse ? linhas.slice(0, LIMITE_LISTA_NFSE) : linhas;
 
     const idsComXml = new Set<number>();
     if (nfseLinhas.length > 0) {
@@ -158,13 +176,13 @@ export class CobrancaNotasService {
       for (const n of comXml) idsComXml.add(n.id);
     }
 
-    const { nfeBase, avisoNfe } = await this.listarNfeDosBoletos(filtros);
+    const { nfeBase, avisoNfe, truncadoNfe } = await this.listarNfeEmitidas(filtros);
 
     const nomes = await this.nomesDosClientes([
       ...nfseLinhas.map((n) => n.idclienteAthos),
       ...nfeBase.map((n) => n.idclienteAthos),
     ]);
-    const nomeDe = (id: number) => nomes.get(id) ?? `Cliente #${id}`;
+    const nomeDe = (id: number) => (id === 0 ? "Sem cliente" : (nomes.get(id) ?? `Cliente #${id}`));
 
     const nfse: NotaNfseLista[] = nfseLinhas.map((n) => ({
       tipo: "NFS-e",
@@ -179,93 +197,122 @@ export class CobrancaNotasService {
     }));
     const nfe: NotaNfeLista[] = nfeBase.map((n) => ({ ...n, nomeCliente: nomeDe(n.idclienteAthos) }));
 
-    return { nfse, nfe, truncado, avisoNfe };
+    return { nfse, nfe, truncado: truncadoNfse || truncadoNfe, truncadoNfse, truncadoNfe, avisoNfe };
   }
 
   /**
-   * NF-e (produto) dos boletos nao cancelados, resolvidas pelos titulos no Athos com os mesmos filtros
-   * do download (D-09). Falha do Athos (ou do banco) nao derruba a lista: nfe vazia + avisoNfe.
-   * Sem nome do cliente: o chamador junta tudo numa unica consulta de nomes.
+   * NF-e/NFC-e emitidas lidas da tabela nota do Athos (Fase 59, D-01/D-04/D-18): com ou sem boleto,
+   * canceladas incluidas, sem filtrar por modelo. A ordem do SQL e o contrato (nao reordena aqui).
+   * Falha do Athos nao derruba a lista: nfe vazia + avisoNfe. Sem nome do cliente: o chamador junta
+   * tudo numa unica consulta de nomes.
    */
-  private async listarNfeDosBoletos(
-    filtros: ListarNotasQueryDto,
-  ): Promise<{ nfeBase: Array<Omit<NotaNfeLista, "nomeCliente">>; avisoNfe: string | null }> {
+  private async listarNfeEmitidas(filtros: ListarNotasQueryDto): Promise<{
+    nfeBase: Array<Omit<NotaNfeLista, "nomeCliente">>;
+    avisoNfe: string | null;
+    truncadoNfe: boolean;
+  }> {
     try {
-      const boletos = await this.prisma.cobrancaBoleto.findMany({
-        where: {
-          status: { not: "cancelado" },
-          ...(filtros.idclienteAthos !== undefined ? { idclienteAthos: filtros.idclienteAthos } : {}),
-        },
-        select: {
-          id: true,
-          idclienteAthos: true,
-          status: true,
-          titulos: { select: { idcontareceber: true } },
-        },
+      const notas = await this.athosService.listarNfesEmitidas({
+        limite: LIMITE_LISTA_NFE + 1,
+        ...(filtros.idclienteAthos !== undefined ? { idcliente: filtros.idclienteAthos } : {}),
+        ...(filtros.numero ? { numero: filtros.numero } : {}),
+        ...(filtros.de ? { de: filtros.de } : {}),
+        ...(filtros.ate ? { ate: filtros.ate } : {}),
       });
-      const todosTitulos = [...new Set(boletos.flatMap((b) => b.titulos.map((t) => t.idcontareceber)))];
-      if (todosTitulos.length === 0) return { nfeBase: [], avisoNfe: null };
-
-      const resumo = await this.athosService.buscarNfeResumoPorTitulos(todosTitulos);
-      const porTitulo = new Map<number, typeof resumo>();
-      for (const r of resumo) {
-        const lista = porTitulo.get(r.idcontareceber) ?? [];
-        lista.push(r);
-        porTitulo.set(r.idcontareceber, lista);
-      }
-
-      const nfeBase: Array<Omit<NotaNfeLista, "nomeCliente">> = [];
-      for (const boleto of boletos) {
-        // Uma entrada por (boleto, numero da nota); varios titulos do boleto podem apontar para a mesma nota.
-        const porNumero = new Map<string, Omit<NotaNfeLista, "nomeCliente">>();
-        for (const titulo of boleto.titulos) {
-          for (const r of porTitulo.get(titulo.idcontareceber) ?? []) {
-            const existente = porNumero.get(r.numero);
-            if (existente) {
-              if (!existente.titulos.includes(titulo.idcontareceber)) existente.titulos.push(titulo.idcontareceber);
-            } else {
-              porNumero.set(r.numero, {
-                tipo: "NF-e",
-                cobrancaBoletoId: boleto.id,
-                boletoStatus: boleto.status,
-                numero: r.numero,
-                idclienteAthos: boleto.idclienteAthos,
-                valor: r.valor,
-                dataEmissao: r.dataemissao,
-                titulos: [titulo.idcontareceber],
-              });
-            }
-          }
-        }
-        nfeBase.push(...porNumero.values());
-      }
-
-      // Periodo (AAAA-MM-DD, comparacao de texto); data nula sai quando ha filtro.
-      const filtradas = nfeBase.filter((n) => {
-        if (!filtros.de && !filtros.ate) return true;
-        if (!n.dataEmissao) return false;
-        if (filtros.de && n.dataEmissao < filtros.de) return false;
-        if (filtros.ate && n.dataEmissao > filtros.ate) return false;
-        return true;
+      const truncadoNfe = notas.length > LIMITE_LISTA_NFE;
+      const recorte = truncadoNfe ? notas.slice(0, LIMITE_LISTA_NFE) : notas;
+      const { titulosPorNota, clientePorNota, boletoPorNota } = await this.titulosEBoletosDasNotas(
+        recorte.map((n) => n.idnota),
+      );
+      const nfeBase: Array<Omit<NotaNfeLista, "nomeCliente">> = recorte.map((n) => {
+        const boleto = boletoPorNota.get(n.idnota);
+        return {
+          tipo: "NF-e",
+          idnota: n.idnota,
+          modelo: n.modelo,
+          cobrancaBoletoId: boleto ? boleto.id : null,
+          boletoStatus: boleto ? boleto.status : null,
+          origem: boleto ? "boleto" : "athos",
+          numero: n.numero,
+          serie: n.serie,
+          chave: n.chave,
+          cancelada: n.cancelada,
+          temXml: n.temXml,
+          idclienteAthos: n.idcliente ?? clientePorNota.get(n.idnota) ?? 0,
+          valor: n.valor,
+          dataEmissao: n.dataemissao,
+          titulos: titulosPorNota.get(n.idnota) ?? [],
+          vinculadaPorTitulo: n.vinculadaPorTitulo,
+        };
       });
-      filtradas.sort((a, b) => {
-        if (a.dataEmissao === b.dataEmissao) return b.numero.localeCompare(a.numero, "pt-BR", { numeric: true });
-        if (a.dataEmissao === null) return 1;
-        if (b.dataEmissao === null) return -1;
-        return a.dataEmissao < b.dataEmissao ? 1 : -1;
-      });
-      return { nfeBase: filtradas, avisoNfe: null };
+      return { nfeBase, avisoNfe: null, truncadoNfe };
     } catch (err) {
       this.logger.warn(
         `Lista de notas: NF-e indisponíveis: ${err instanceof Error ? err.message : String(err)}`,
       );
-      return { nfeBase: [], avisoNfe: "Não foi possível consultar as NF-e no Athos agora." };
+      return { nfeBase: [], avisoNfe: "Não foi possível consultar as NF-e no Athos agora.", truncadoNfe: false };
     }
+  }
+
+  /**
+   * Titulos de cada nota (venda_nota -> conta_receber, em lote, D-04) e o boleto local que cobre algum
+   * deles (D-02/D-13): vale o boleto de maior id que nao esta cancelado (regra da Fase 47 mantida).
+   * Uma consulta ao Athos e, havendo titulos, uma ao banco local. Erros propagam para o chamador, que
+   * os trata como falha das NF-e (avisoNfe) sem perder as NFS-e.
+   */
+  private async titulosEBoletosDasNotas(idnotas: number[]): Promise<{
+    titulosPorNota: Map<number, number[]>;
+    clientePorNota: Map<number, number>;
+    boletoPorNota: Map<number, { id: number; status: string }>;
+  }> {
+    const titulosPorNota = new Map<number, number[]>();
+    const clientePorNota = new Map<number, number>();
+    const boletoPorNota = new Map<number, { id: number; status: string }>();
+    if (idnotas.length === 0) return { titulosPorNota, clientePorNota, boletoPorNota };
+
+    const pares = await this.athosService.buscarTitulosDasNotas(idnotas);
+    const clienteDoTitulo = new Map<number, number | null>();
+    for (const p of pares) {
+      const lista = titulosPorNota.get(p.idnota) ?? [];
+      if (!lista.includes(p.idcontareceber)) lista.push(p.idcontareceber);
+      titulosPorNota.set(p.idnota, lista);
+      clienteDoTitulo.set(p.idcontareceber, p.idcliente);
+    }
+    for (const [idnota, lista] of titulosPorNota) {
+      lista.sort((a, b) => a - b);
+      // Cliente de reserva da nota sem cliente: o do primeiro titulo (menor id) que tem cliente.
+      const comCliente = lista.find((t) => (clienteDoTitulo.get(t) ?? 0) > 0);
+      if (comCliente !== undefined) clientePorNota.set(idnota, clienteDoTitulo.get(comCliente) as number);
+    }
+
+    const todosTitulos = [...new Set([...titulosPorNota.values()].flat())];
+    if (todosTitulos.length === 0) return { titulosPorNota, clientePorNota, boletoPorNota };
+
+    const vinculos = await this.prisma.cobrancaBoletoTitulo.findMany({
+      where: { idcontareceber: { in: todosTitulos }, cobrancaBoleto: { status: { not: "cancelado" } } },
+      select: { idcontareceber: true, cobrancaBoleto: { select: { id: true, status: true } } },
+    });
+    const boletoDoTitulo = new Map<number, { id: number; status: string }>();
+    for (const v of vinculos) {
+      const atual = boletoDoTitulo.get(v.idcontareceber);
+      if (!atual || v.cobrancaBoleto.id > atual.id) {
+        boletoDoTitulo.set(v.idcontareceber, { id: v.cobrancaBoleto.id, status: v.cobrancaBoleto.status });
+      }
+    }
+    for (const [idnota, lista] of titulosPorNota) {
+      let melhor: { id: number; status: string } | undefined;
+      for (const titulo of lista) {
+        const b = boletoDoTitulo.get(titulo);
+        if (b && (!melhor || b.id > melhor.id)) melhor = b;
+      }
+      if (melhor) boletoPorNota.set(idnota, melhor);
+    }
+    return { titulosPorNota, clientePorNota, boletoPorNota };
   }
 
   /** Nomes dos clientes no Athos; falha ou ausencia nao derrubam a lista ("Cliente #id" no chamador). */
   private async nomesDosClientes(ids: number[]): Promise<Map<number, string>> {
-    const unicos = [...new Set(ids)];
+    const unicos = [...new Set(ids.filter((id) => id > 0))];
     if (unicos.length === 0) return new Map();
     try {
       const nomes = await this.athosService.buscarNomesClientes(unicos);
@@ -305,6 +352,46 @@ export class CobrancaNotasService {
   }
 
   /**
+   * Le a nota (numero, chave, XML salvo, cancelada) por idnota na tabela nota do Athos. Id fora de
+   * 1..2147483647 vira 404 antes de tocar o Athos; ausente vira 404 "NF-e <id> nao encontrada."
+   * (Fase 59, D-16). Sem filtro por modelo: NF-e e NFC-e com chave sao baixaveis.
+   */
+  private async carregarNfePorIdnota(idnota: number) {
+    if (!Number.isInteger(idnota) || idnota < 1 || idnota > 2147483647) {
+      throw new NotFoundException(`NF-e ${idnota} não encontrada.`);
+    }
+    const linhas = await this.athosService.buscarNfesParaDownload([idnota]);
+    const nota = linhas.find((l) => l.idnota === idnota);
+    if (!nota) throw new NotFoundException(`NF-e ${idnota} não encontrada.`);
+    const numero = nota.numero ?? String(idnota);
+    if (nota.xml === null || nota.xml.trim() === "") {
+      throw new NotFoundException(`XML indisponível para a NF-e ${numero}: nenhum XML salvo.`);
+    }
+    return { nota, xml: nota.xml, numero };
+  }
+
+  /** DANFE (PDF) da NF-e por idnota, gerado do XML salvo no Athos (Fase 59, D-07/D-16). SOMENTE LEITURA. */
+  async baixarNfeDanfe(idnota: number): Promise<{ pdf: Buffer; nomeArquivo: string }> {
+    const { nota, xml, numero } = await this.carregarNfePorIdnota(idnota);
+    try {
+      const pdf = await this.danfePdfService.gerarDanfe({ xml, cancelada: nota.cancelada });
+      return { pdf, nomeArquivo: `NF-e-${sanearNomeArquivo(numero)}.pdf` };
+    } catch (err) {
+      // Log so com id e mensagem do erro; nunca o XML nem a chave.
+      this.logger.warn(
+        `DANFE da NF-e idnota ${idnota} falhou: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      throw new BadGatewayException("Não foi possível gerar o DANFE agora. Tente novamente.");
+    }
+  }
+
+  /** XML da NF-e por idnota, exatamente os bytes salvos em nota.xml (nunca reserializado). SOMENTE LEITURA. */
+  async baixarNfeXml(idnota: number): Promise<{ xml: Buffer; nomeArquivo: string }> {
+    const { xml, numero } = await this.carregarNfePorIdnota(idnota);
+    return { xml: Buffer.from(xml, "utf8"), nomeArquivo: `NF-e-${sanearNomeArquivo(numero)}.xml` };
+  }
+
+  /**
    * ZIP com PDF + XML de cada nota selecionada (D-12). Sequencial (um await por vez) para nao
    * sobrecarregar o renderizador de PDF. O que nao puder ser incluido vai para o LEIA-ME.txt;
    * XML nunca e inventado (D-11): so o que a origem guardou.
@@ -312,14 +399,21 @@ export class CobrancaNotasService {
   async gerarZipNotas(dto: BaixarNotasZipDto): Promise<{ zip: Buffer; nomeArquivo: string }> {
     const nfseIds = [...new Set(dto.nfseIds ?? [])];
     const vistosNfe = new Set<string>();
-    const nfe = (dto.nfe ?? []).filter((n) => {
+    const idnotas: number[] = [];
+    const nfe: Array<{ cobrancaBoletoId: number; numero: string }> = [];
+    for (const n of dto.nfe ?? []) {
+      if (n.idnota !== undefined) {
+        if (!idnotas.includes(n.idnota)) idnotas.push(n.idnota);
+        continue;
+      }
+      if (n.cobrancaBoletoId === undefined || n.numero === undefined) continue;
       const chave = `${n.cobrancaBoletoId}:${n.numero}`;
-      if (vistosNfe.has(chave)) return false;
+      if (vistosNfe.has(chave)) continue;
       vistosNfe.add(chave);
-      return true;
-    });
+      nfe.push({ cobrancaBoletoId: n.cobrancaBoletoId, numero: n.numero });
+    }
 
-    const total = nfseIds.length + nfe.length;
+    const total = nfseIds.length + nfe.length + idnotas.length;
     if (total === 0) throw new BadRequestException("Selecione ao menos uma nota.");
     if (total > LIMITE_NOTAS_ZIP) {
       throw new BadRequestException(`Selecione no máximo ${LIMITE_NOTAS_ZIP} notas por arquivo ZIP.`);
@@ -411,6 +505,47 @@ export class CobrancaNotasService {
       }
     }
 
+    // NF-e por idnota (Fase 59, D-16): uma unica leitura em lote no Athos para todas as notas pedidas.
+    if (idnotas.length > 0) {
+      let lidas: Awaited<ReturnType<AthosService["buscarNfesParaDownload"]>> | null = null;
+      try {
+        lidas = await this.athosService.buscarNfesParaDownload(idnotas);
+      } catch (err) {
+        const mensagem = err instanceof Error ? err.message : String(err);
+        this.logger.warn(`ZIP de notas: leitura das NF-e por idnota falhou: ${mensagem}`);
+        for (const idnota of idnotas) pendencias.push(`NF-e idnota ${idnota}: ${mensagem}`);
+      }
+      if (lidas) {
+        const porId = new Map(lidas.map((l) => [l.idnota, l]));
+        for (const idnota of idnotas) {
+          const nota = porId.get(idnota);
+          if (!nota) {
+            pendencias.push(`NF-e idnota ${idnota}: não encontrada.`);
+            continue;
+          }
+          const numero = nota.numero ?? String(idnota);
+          if (nota.xml === null || nota.xml.trim() === "") {
+            pendencias.push(`NF-e ${numero}: XML indisponível (nenhum XML salvo).`);
+            continue;
+          }
+          const base = reservarBase(`NF-e-${sanearNomeArquivo(numero)}`);
+          baseUnica = base;
+          let pdf: Buffer | null = null;
+          try {
+            pdf = await this.danfePdfService.gerarDanfe({ xml: nota.xml, cancelada: nota.cancelada });
+          } catch (err) {
+            this.logger.warn(
+              `ZIP de notas: DANFE da NF-e idnota ${idnota} falhou: ${err instanceof Error ? err.message : String(err)}`,
+            );
+            pendencias.push(`NF-e ${numero}: PDF não pôde ser gerado; o XML foi incluído.`);
+          }
+          if (pdf) entradas.push({ nome: `${base}.pdf`, conteudo: pdf });
+          // XML exatamente como veio do Athos.
+          entradas.push({ nome: `${base}.xml`, conteudo: Buffer.from(nota.xml, "utf8") });
+        }
+      }
+    }
+
     if (entradas.length === 0) {
       throw new NotFoundException("Nenhum arquivo disponível para as notas selecionadas.");
     }
@@ -421,7 +556,7 @@ export class CobrancaNotasService {
     }
 
     this.logger.log(
-      `ZIP de notas gerado: ${nfseIds.length} NFS-e e ${nfe.length} NF-e pedidas, ${entradas.length} arquivos, ${pendencias.length} pendências.`,
+      `ZIP de notas gerado: ${nfseIds.length} NFS-e e ${nfe.length + idnotas.length} NF-e pedidas, ${entradas.length} arquivos, ${pendencias.length} pendências.`,
     );
 
     const zip = criarZipStore(entradas);

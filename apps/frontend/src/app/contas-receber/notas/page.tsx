@@ -5,6 +5,7 @@ import PasswordGate from "@/components/password-gate";
 import AdminShell from "../admin-shell";
 import NotasFiscais from "../_componentes/notas-fiscais";
 import { lerData, lerInteiroPositivo, lerOpcao, lerTexto } from "../_shared/filtros-url";
+import { lerNumeroNota } from "../_shared/notas-util";
 import { CONFIG_NOTAS, lerOrdenacao, ordenacaoParaUrl } from "../_shared/ordenacao";
 import RecursosBootstrap from "../_shared/recursos-bootstrap";
 import { useFiltrosUrl } from "../_shared/use-filtros-url";
@@ -25,6 +26,7 @@ function NotasComFiltros() {
   const de = lerData(obter("de"));
   const ate = lerData(obter("ate"));
   const busca = lerTexto(obter("busca"), 80);
+  const numero = lerNumeroNota(obter("numero"));
   const pagina = lerInteiroPositivo(obter("pagina"), 1);
   // ordem=pago (notas nao tem "pago") ou valor desconhecido cai no padrao (emissao mais recente primeiro).
   const ordenacao = lerOrdenacao(obter("ordem"), obter("dir"), CONFIG_NOTAS);
@@ -53,13 +55,45 @@ function NotasComFiltros() {
     return () => clearTimeout(timer);
   }, [buscaDigitada]);
 
+  // Nº da Nota (filtro exato no servidor, D-06): mesmo padrao do campo de busca; texto que nao e numero valido nao grava a URL.
+  const [numeroDigitado, setNumeroDigitado] = useState(numero);
+  const numeroGravado = useRef(numero);
+
+  useEffect(() => {
+    if (numero !== numeroGravado.current) {
+      numeroGravado.current = numero;
+      setNumeroDigitado(numero);
+    }
+  }, [numero]);
+
+  useEffect(() => {
+    const texto = numeroDigitado.trim();
+    const alvo = lerNumeroNota(texto);
+    if (texto !== "" && alvo === "") return;
+    if (alvo === numeroGravado.current) return;
+    const timer = setTimeout(() => {
+      numeroGravado.current = alvo;
+      definirRef.current({ numero: alvo || null, pagina: null });
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [numeroDigitado]);
+
   function limparFiltros() {
     buscaGravada.current = "";
+    numeroGravado.current = "";
     setBuscaDigitada("");
-    definir({ tipo: null, de: null, ate: null, busca: null, pagina: null });
+    setNumeroDigitado("");
+    definir({ tipo: null, de: null, ate: null, numero: null, busca: null, pagina: null });
   }
 
-  const temFiltro = tipo !== "" || de !== "" || ate !== "" || busca !== "" || buscaDigitada !== "";
+  const temFiltro =
+    tipo !== "" ||
+    de !== "" ||
+    ate !== "" ||
+    numero !== "" ||
+    numeroDigitado !== "" ||
+    busca !== "" ||
+    buscaDigitada !== "";
 
   return (
     <>
@@ -104,6 +138,22 @@ function NotasComFiltros() {
               onChange={(e) => definir({ ate: lerData(e.target.value) || null, pagina: null })}
             />
           </div>
+          <div className="pa-filtro">
+            <label className="pa-filtro-rotulo" htmlFor="filtro-notas-numero">
+              Nº da Nota
+            </label>
+            <input
+              id="filtro-notas-numero"
+              type="text"
+              inputMode="numeric"
+              className="form-control form-control-sm"
+              style={{ maxWidth: "10rem" }}
+              placeholder="Número exato"
+              maxLength={15}
+              value={numeroDigitado}
+              onChange={(e) => setNumeroDigitado(e.target.value)}
+            />
+          </div>
           <div className="pa-filtro pa-filtro-busca">
             <label className="pa-filtro-rotulo" htmlFor="filtro-notas-busca">
               Buscar Cliente ou Número
@@ -136,6 +186,7 @@ function NotasComFiltros() {
         ate={ate || undefined}
         tipo={tipo}
         busca={busca}
+        numero={numero || undefined}
         pagina={pagina}
         ordenacao={ordenacao}
         onMudarOrdenacao={(nova) => definir({ ...ordenacaoParaUrl(nova, CONFIG_NOTAS), pagina: null })}
@@ -169,7 +220,7 @@ export default function NotasPage() {
       <AdminShell
         activeHref="/contas-receber/notas"
         title="Notas Fiscais"
-        subtitle="NFS-e emitidas e NF-e dos boletos, em PDF e XML"
+        subtitle="NFS-e e NF-e emitidas, em PDF e XML"
       >
         <Suspense
           fallback={
