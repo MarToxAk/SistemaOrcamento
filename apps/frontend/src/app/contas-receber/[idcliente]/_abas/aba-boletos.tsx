@@ -1,9 +1,10 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import BoletoDetalhe from "../../_componentes/boleto-detalhe";
 import SeletorOrdenacao from "../../_componentes/seletor-ordenacao";
 import { formatBRL, formatDate } from "../../_shared/formatadores";
+import type { NotasDoTitulo } from "../../_shared/notas-titulo-util";
 import { formatarDataEmissao } from "../../_shared/notas-util";
 import {
   CONFIG_BOLETOS_CLIENTE,
@@ -76,6 +77,15 @@ export function AbaBoletos({ idcliente, dadosCliente, titulos, loadingTitulos, e
   // a lista so recarrega quando o modal de e-mail fecha (D-10).
   const [atualizarBoletoId, setAtualizarBoletoId] = useState<number | null>(null);
   const recarregarAoFecharEmail = useRef(false);
+
+  // Notas dos titulos que o hook da tela ja carregou (Fase 59, D-13): o detalhe do boleto nao pede de novo.
+  const notasPorTitulo = useMemo(() => {
+    const mapa: Record<number, NotasDoTitulo> = {};
+    for (const t of titulos) {
+      if (t.notasTitulo) mapa[t.idcontareceber] = t.notasTitulo;
+    }
+    return mapa;
+  }, [titulos]);
 
   // Boletos ativos agrupados por cobranca
   const boletoGrupos = new Map<number, { boleto: NonNullable<typeof titulos[0]["boletoAtivo"]>; titulos: typeof titulos }>();
@@ -360,7 +370,7 @@ export function AbaBoletos({ idcliente, dadosCliente, titulos, loadingTitulos, e
                         </div>
                       </div>
                       {detalheAberto && (
-                        <BoletoDetalhe cobrancaId={boleto.cobrancaId} status={boleto.status} />
+                        <BoletoDetalhe cobrancaId={boleto.cobrancaId} status={boleto.status} notasPorTitulo={notasPorTitulo} />
                       )}
                       {/* Sub-tabela de títulos deste boleto */}
                       <div className="pa-card-body-flush">

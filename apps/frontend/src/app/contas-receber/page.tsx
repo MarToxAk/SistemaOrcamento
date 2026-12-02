@@ -9,6 +9,11 @@ import SeletorOrdenacao, { ThOrdenavel } from "./_componentes/seletor-ordenacao"
 import RecursosBootstrap from "./_shared/recursos-bootstrap";
 import { lerOpcao, lerTexto } from "./_shared/filtros-url";
 import { formatBRL, formatDate, formatPercent } from "./_shared/formatadores";
+import {
+  normalizarResumoSemNota,
+  semNotaDoCliente,
+  urlClienteSemNota,
+} from "./_shared/notas-titulo-util";
 import { useFiltrosUrl } from "./_shared/use-filtros-url";
 import {
   CONFIG_CLIENTES,
@@ -162,6 +167,25 @@ function ContasReceberDashboard() {
 
   useEffect(() => {
     void fetchIndicadores();
+  }, []);
+
+  // Fase 59 (D-12): titulos em aberto sem nota fiscal por cliente. Falha = sem selo; a pagina nao depende disso.
+  const [resumoSemNota, setResumoSemNota] = useState(() => normalizarResumoSemNota(null));
+  useEffect(() => {
+    let ignorar = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/cobranca/notas/sem-nota/resumo", { cache: "no-store" });
+        if (!res.ok) return;
+        const resumo = normalizarResumoSemNota(await res.json());
+        if (!ignorar) setResumoSemNota(resumo);
+      } catch {
+        /* silently ignore */
+      }
+    })();
+    return () => {
+      ignorar = true;
+    };
   }, []);
 
   async function fetchDashboard(status: StatusFiltro = statusFiltro) {
@@ -433,7 +457,19 @@ function ContasReceberDashboard() {
                                 <span className="text-muted">—</span>
                               )}
                             </td>
-                            <td className="text-muted small">{cliente.titulos_pendentes}</td>
+                            <td className="text-muted small">
+                              {cliente.titulos_pendentes}
+                              {semNotaDoCliente(resumoSemNota, cliente.idcliente) > 0 && (
+                                <a
+                                  href={urlClienteSemNota(cliente.idcliente)}
+                                  className="pa-pill pa-pill-danger ms-2 text-decoration-none text-nowrap"
+                                  title="Títulos em aberto (a vencer e vencidos) sem nota fiscal válida. Abre a lista filtrada do cliente."
+                                >
+                                  {semNotaDoCliente(resumoSemNota, cliente.idcliente)}
+                                  {resumoSemNota.truncado ? "+" : ""} sem nota
+                                </a>
+                              )}
+                            </td>
                             <td style={{ minWidth: "160px" }}>
                               {cliente.limitecredito > 0 ? (
                                 <>

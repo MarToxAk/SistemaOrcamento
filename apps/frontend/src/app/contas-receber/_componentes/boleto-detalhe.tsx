@@ -1,7 +1,17 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { formatBRL, formatDateHora } from "../_shared/formatadores";
+import {
+  agruparNotasDoBoleto,
+  dividirEmLotes,
+  indexarPorTitulo,
+  LIMITE_TITULOS_POR_CONSULTA,
+  normalizarRespostaPorTitulos,
+  selecionarNotasDosTitulos,
+  type NotasDoTitulo,
+} from "../_shared/notas-titulo-util";
+import ListaNotasDoTitulo from "./notas-do-titulo";
 
 interface DetalheBoleto {
   id: number;
@@ -38,6 +48,8 @@ interface BoletoDetalheProps {
   status: string;
   ultimoAviso?: UltimoAvisoDescrito | null;
   acoes?: ReactNode;
+  /** Notas que a lista pai ja carregou (por idcontareceber); so o que faltar e pedido pelo proprio detalhe. */
+  notasPorTitulo?: Record<number, NotasDoTitulo>;
 }
 
 /**
@@ -145,7 +157,7 @@ function CampoCopiavel({ rotulo, valor, vazio }: { rotulo: string; valor: string
 }
 
 /** Detalhe do boleto: linha digitavel e PIX (EFI), titulos, ultimo aviso, historico de baixa no Athos e acoes. */
-export default function BoletoDetalhe({ cobrancaId, status, ultimoAviso, acoes }: BoletoDetalheProps) {
+export default function BoletoDetalhe({ cobrancaId, status, ultimoAviso, acoes, notasPorTitulo }: BoletoDetalheProps) {
   const [detalhe, setDetalhe] = useState<DetalheBoleto | null>(null);
   const [detalheCarregando, setDetalheCarregando] = useState(true);
   const [detalheErro, setDetalheErro] = useState("");
@@ -192,6 +204,63 @@ export default function BoletoDetalhe({ cobrancaId, status, ultimoAviso, acoes }
     };
   }, [cobrancaId, status]);
 
+  // Notas fiscais (Fase 59, D-02/D-13): vem da lista pai; o POST abaixo e so o fallback para ids que faltarem.
+  const [notasExtras, setNotasExtras] = useState<Record<number, NotasDoTitulo>>({});
+  const [notasCarregando, setNotasCarregando] = useState(false);
+  const [notasErro, setNotasErro] = useState("");
+  const [avisoNotas, setAvisoNotas] = useState<string | null>(null);
+
+  const idsTitulos = useMemo(() => (detalhe ? detalhe.titulos.map((t) => t.idcontareceber) : []), [detalhe]);
+  const { encontrados, faltantes } = useMemo(
+    () => selecionarNotasDosTitulos(idsTitulos, { ...notasPorTitulo, ...notasExtras }),
+    [idsTitulos, notasPorTitulo, notasExtras],
+  );
+  const chaveFaltantes = faltantes.join(",");
+  const notasAgrupadas = useMemo(() => agruparNotasDoBoleto(encontrados), [encontrados]);
+
+  useEffect(() => {
+    if (!chaveFaltantes) {
+      setNotasCarregando(false);
+      return;
+    }
+    const ids = chaveFaltantes.split(",").map(Number);
+    let cancelado = false;
+
+    async function carregarNotas() {
+      setNotasCarregando(true);
+      setNotasErro("");
+      let aviso: string | null = null;
+      let indice: Record<number, NotasDoTitulo> = {};
+      let falhou = false;
+      for (const lote of dividirEmLotes(ids, LIMITE_TITULOS_POR_CONSULTA)) {
+        try {
+          const res = await fetch("/api/cobranca/notas/por-titulos", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ idcontasReceber: lote }),
+            cache: "no-store",
+          });
+          if (!res.ok) throw new Error("notas");
+          const resposta = normalizarRespostaPorTitulos(await res.json());
+          indice = { ...indice, ...indexarPorTitulo(resposta.titulos) };
+          aviso = aviso ?? resposta.avisoNfe;
+        } catch {
+          falhou = true;
+        }
+      }
+      if (cancelado) return;
+      setNotasExtras((anterior) => ({ ...anterior, ...indice }));
+      setAvisoNotas(aviso);
+      if (falhou) setNotasErro("Não foi possível carregar as notas fiscais deste boleto.");
+      setNotasCarregando(false);
+    }
+
+    void carregarNotas();
+    return () => {
+      cancelado = true;
+    };
+  }, [chaveFaltantes]);
+
   const totalTitulos = detalhe ? detalhe.titulos.reduce((soma, t) => soma + t.valor, 0) : 0;
 
   return (
@@ -234,6 +303,39 @@ export default function BoletoDetalhe({ cobrancaId, status, ultimoAviso, acoes }
                     <dd>{formatBRL(totalTitulos)}</dd>
                   </div>
                 </dl>
+              )}
+            </div>
+            <div className="pa-detalhe-bloco">
+              <div className="pa-detalhe-rotulo">Notas Fiscais</div>
+              {notasCarregando ? (
+                <div className="text-muted small">
+                  <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true" />
+                  Carregando notas...
+                </div>
+              ) : (
+                <>
+                  {notasErro && <div className="text-danger small">{notasErro}</div>}
+                  {(notasAgrupadas.nfe.length > 0 || notasAgrupadas.nfse.length > 0) && (
+                    <ListaNotasDoTitulo nfe={notasAgrupadas.nfe} nfse={notasAgrupadas.nfse} />
+                  )}
+                  {notasAgrupadas.titulosSemNota.length > 0 && (
+                    <div className="small mt-1">
+                      <span className="pa-pill pa-pill-danger me-1">Sem Nota</span>
+                      {notasAgrupadas.titulosSemNota.map((id) => `#${id}`).join(", ")}
+                    </div>
+                  )}
+                  {avisoNotas && <p className="text-muted small mb-0">{avisoNotas}</p>}
+                  {!notasErro && !avisoNotas && faltantes.length > 0 && (
+                    <span className="text-muted small d-block">Notas fiscais indisponíveis no momento.</span>
+                  )}
+                  {!notasErro &&
+                    faltantes.length === 0 &&
+                    notasAgrupadas.nfe.length === 0 &&
+                    notasAgrupadas.nfse.length === 0 &&
+                    notasAgrupadas.titulosSemNota.length === 0 && (
+                      <span className="text-muted small">Nenhuma nota fiscal vinculada aos títulos deste boleto.</span>
+                    )}
+                </>
               )}
             </div>
           </>
