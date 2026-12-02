@@ -51,6 +51,8 @@ Detalhes completos de cada milestone arquivados em `.planning/milestones/v{X.Y}-
 - [ ] **Phase 56: Proposta dinamica sem Athos: itens avulsos, colar lista, margem em todos e acesso sem senha**
 - [ ] **Phase 57: Assinatura digital ICP-Brasil do PDF da proposta com o certificado A1**
 - [ ] **Phase 58: Padronizacao visual de todas as paginas do frontend**
+- [ ] **Phase 59: Contas a Receber: notas fiscais vinculadas (NF-e Athos + NFS-e)**
+- [ ] **Phase 60: Recuperar notas emitidas na Receita (NFS-e Nacional ADN e NF-e)**
 
 ### Phase Details
 
@@ -542,6 +544,30 @@ Plans:
 
 **Wave 5** *(blocked on Wave 4 completion)*
 - [x] 58-20-PLAN.md — Limpeza do globals.css, regra do body, ultimo emoji, correcao da nota de arquitetura e gate completo da fase com checklist de UAT (Wave 5)
+
+### Phase 59: Contas a Receber: notas fiscais vinculadas (NF-e Athos + NFS-e)
+
+**Goal:** No Contas a Receber, cada titulo e cada cliente mostram todas as notas fiscais vinculadas: NF-e/NFC-e emitidas no Athos (numero, serie, chave, data, valor, status, DANFE/XML quando houver) e NFS-e de servico emitidas pelo sistema (NFS-e Nacional e historico iiBrasil), com filtro/coluna de nota, indicacao de titulo sem nota e acesso ao PDF/XML.
+**Requirements**: TBD
+**Depends on:** Phase 58
+**Plans:** 5 plans
+
+Plans:
+- [ ] 59-01-PLAN.md — Tracer: NF-e do Athos (com ou sem boleto, canceladas) vindo da tabela nota ate a tela de notas, com DANFE, XML e ZIP por idnota e teste de integracao no clone (Wave 1)
+- [ ] 59-02-PLAN.md — Uniao por cliente com selo "vinculada por titulo", titulos de cada nota, vinculo com boleto (origem) e filtro exato por numero (Wave 2)
+- [ ] 59-03-PLAN.md — Regra "Sem nota" (paridade com o gate de boleto), notas por titulo, resumo por cliente e correcao da lista Athos do cliente (Wave 3)
+- [ ] 59-04-PLAN.md — Telas de notas: tabela final de NF-e, filtro Nº da Nota, aviso de limite por tipo e aba Notas do cliente unificada (Wave 3)
+- [ ] 59-05-PLAN.md — Notas em cada titulo e boleto, selos Sem Nota / NF-e Cancelada, filtro "somente sem nota" e contagem no dashboard (Wave 4)
+
+### Phase 60: Recuperar notas emitidas na Receita (NFS-e Nacional ADN e NF-e)
+
+**Goal:** O sistema consulta a Receita/ambiente nacional e recupera as notas emitidas pelo CNPJ 62.391.927/0001-57: NFS-e via API de distribuicao do ADN (NFS-e Nacional, por NSU, com certificado A1) e, se viavel, NF-e via NFeDistribuicaoDFe/SEFAZ; importa XML/PDF, evita duplicatas pela chave, e vincula automaticamente (ou sugere vinculo) ao titulo do Contas a Receber.
+**Requirements**: TBD
+**Depends on:** Phase 59
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 60 to break down)
 
 ---
 
