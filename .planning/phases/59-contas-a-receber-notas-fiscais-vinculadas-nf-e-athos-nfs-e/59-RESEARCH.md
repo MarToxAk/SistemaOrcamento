@@ -339,28 +339,30 @@ Fields that need verifying against the clone's types before coding: `serie` is `
 
 **If this table is empty:** not applicable; the table above is not empty.
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Client attribution for the Notas tab and "Notas por cliente".**
+All resolved in 59-CONTEXT.md "Decided autonomously" (2026-12-02).
+
+1. **Client attribution for the Notas tab and "Notas por cliente".** RESOLVED: union - nota.idcliente primary plus 'vinculada por titulo' tag (CONTEXT [Cliente]).
    - What we know: 34 keyed notes have `nota.idcliente` different from the venda's client; 4 have no venda; 1 title has client divergence.
    - What's unclear: which field the business treats as the note's client.
    - Recommendation: `nota.idcliente` as the primary client (the fiscal document's recipient), plus title-linked notes shown in the title's row. Sample the 34 divergences before coding.
    - Options for the user (numbered for text reply): (1) `nota.idcliente` only; (2) title-linked only; (3) union with a "vinculada por titulo" tag.
 
-2. **Cancelled-only titles and the "Sem nota" badge.**
+2. **Cancelled-only titles and the "Sem nota" badge.** RESOLVED: show 'NF-e cancelada' and count as Sem nota (CONTEXT [Sem nota]).
    - What we know: 4 positive titles have only cancelled NF-e. The boleto gate (`cobranca.service.ts:164-183`) rejects them because `verificarNFTitulos` excludes cancelled notes.
    - What's unclear: whether the badge should say "Sem nota" or "NF-e cancelada".
    - Recommendation: show "NF-e cancelada" (distinct) and count it as sem nota for the filter, matching the gate.
 
-3. **Scope of the "Sem nota" filter: CAN titles and negative values.**
+3. **Scope of the "Sem nota" filter: CAN titles and negative values.** RESOLVED: exclude CAN and negative titles (CONTEXT [Sem nota] escopo).
    - What we know: 45 titles with `statusconta = 'CAN'` have no NF; 5 negative-value titles have no NF (the gate exempts negative values).
    - Recommendation: exclude `CAN` and negative values from the filter by default; keep them visible with a neutral badge.
 
-4. **Where the filter lives.**
+4. **Where the filter lives.** RESOLVED: per-client titles tab + per-client count (CONTEXT [Sem nota] onde).
    - What we know: title lists exist per client (`GET contas-receber/cliente/:idcliente/titulos`, `athos.controller.ts:315`) and in the dashboard (`buscarDashboardContasReceber`, `athos.service.ts:2032`). Boleto rows are consolidated in `/contas-receber/boletos`.
    - Recommendation: filter in the per-client titles tab (`aba-contas-em-aberto`) and show a per-client count in the dashboard. The global `/contas-receber/notas` page filters notes, not titles.
 
-5. **Boleto row badges.** Today the boleto row's NFS-e status ignores NF-e (`cobranca.service.ts:1146-1157` uses only `NfseEmitidaTitulo`). Should the expanded boleto row show NF-e in addition? Recommendation: yes, as an extra list in the expansion; do not change `nfseStatus` (boleto rule).
+5. **Boleto row badges.** RESOLVED: extra list in boleto expansion, nfseStatus unchanged (CONTEXT [Boleto]). Today the boleto row's NFS-e status ignores NF-e (`cobranca.service.ts:1146-1157` uses only `NfseEmitidaTitulo`). Should the expanded boleto row show NF-e in addition? Recommendation: yes, as an extra list in the expansion; do not change `nfseStatus` (boleto rule).
 
 ## Environment Availability
 
