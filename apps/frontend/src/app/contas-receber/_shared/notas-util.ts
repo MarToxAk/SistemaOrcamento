@@ -23,43 +23,54 @@ export interface NotaNfseLista {
   xml: SituacaoXml;
 }
 
-/** NF-e vinculada a um boleto (GET /api/cobranca/notas, 47-03). */
+/**
+ * NF-e/NFC-e emitida lida da tabela nota do Athos (GET /api/cobranca/notas, Fase 59).
+ * `modelo` e o inteiro gravado (55 NF-e, 65 NFC-e); a lista nunca filtra por ele (D-18).
+ */
 export interface NotaNfeLista {
   tipo: "NF-e";
-  cobrancaBoletoId: number;
-  boletoStatus: string;
-  numero: string;
+  idnota: number;
+  modelo: number | null;
+  cobrancaBoletoId: number | null;
+  boletoStatus: string | null;
+  origem: "athos" | "boleto";
+  numero: string | null;
+  serie: number | null;
+  chave: string | null;
+  cancelada: boolean;
+  temXml: boolean;
   idclienteAthos: number;
   nomeCliente: string;
   valor: number | null;
   dataEmissao: string | null;
   titulos: number[];
+  vinculadaPorTitulo: boolean;
 }
 
 export interface RespostaNotas {
   nfse: NotaNfseLista[];
   nfe: NotaNfeLista[];
   truncado: boolean;
+  truncadoNfse: boolean;
+  truncadoNfe: boolean;
   avisoNfe: string | null;
 }
 
-export type NotaSelecionavel =
-  | { tipo: "NFS-e"; id: number }
-  | { tipo: "NF-e"; cobrancaBoletoId: number; numero: string };
+export type NotaSelecionavel = { tipo: "NFS-e"; id: number } | { tipo: "NF-e"; idnota: number };
 
-/** Chave estavel de uma nota: "nfse:74" ou "nfe:45:4521". */
+/** Chave estavel de uma nota: "nfse:74" ou "nfe:701" (idnota do Athos). */
 export function chaveNota(n: NotaSelecionavel): string {
-  return n.tipo === "NFS-e" ? `nfse:${n.id}` : `nfe:${n.cobrancaBoletoId}:${n.numero}`;
+  return n.tipo === "NFS-e" ? `nfse:${n.id}` : `nfe:${n.idnota}`;
 }
 
 /** Corpo do POST /api/cobranca/notas/zip, sem notas repetidas. */
 export function montarPayloadZip(notas: NotaSelecionavel[]): {
   nfseIds: number[];
-  nfe: Array<{ cobrancaBoletoId: number; numero: string }>;
+  nfe: Array<{ idnota: number }>;
 } {
   const vistos = new Set<string>();
   const nfseIds: number[] = [];
-  const nfe: Array<{ cobrancaBoletoId: number; numero: string }> = [];
+  const nfe: Array<{ idnota: number }> = [];
   for (const n of notas) {
     const chave = chaveNota(n);
     if (vistos.has(chave)) continue;
@@ -67,10 +78,18 @@ export function montarPayloadZip(notas: NotaSelecionavel[]): {
     if (n.tipo === "NFS-e") {
       nfseIds.push(n.id);
     } else {
-      nfe.push({ cobrancaBoletoId: n.cobrancaBoletoId, numero: n.numero });
+      nfe.push({ idnota: n.idnota });
     }
   }
   return { nfseIds, nfe };
+}
+
+/** Rotulo do tipo de documento a partir de nota.modelo: 55 "NF-e", 65 "NFC-e", outro N "Modelo N", ausente "Modelo —" (D-18). */
+export function rotuloModeloNota(modelo: number | null | undefined): string {
+  if (modelo === 55) return "NF-e";
+  if (modelo === 65) return "NFC-e";
+  if (typeof modelo === "number" && Number.isFinite(modelo)) return `Modelo ${modelo}`;
+  return "Modelo —";
 }
 
 /** Fica so com o nome apos a ultima barra e sem caracteres de controle. */

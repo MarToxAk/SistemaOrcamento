@@ -19,27 +19,32 @@ caso("LIMITE_NOTAS_ZIP e 50", () => {
   assert.equal(n.LIMITE_NOTAS_ZIP, 50);
 });
 
-caso("chaveNota gera a chave dos dois tipos", () => {
+caso("chaveNota gera a chave dos dois tipos (NF-e por idnota)", () => {
   assert.equal(n.chaveNota({ tipo: "NFS-e", id: 74 }), "nfse:74");
-  assert.equal(n.chaveNota({ tipo: "NF-e", cobrancaBoletoId: 45, numero: "4521" }), "nfe:45:4521");
+  assert.equal(n.chaveNota({ tipo: "NF-e", idnota: 701 }), "nfe:701");
 });
 
-caso("montarPayloadZip separa os tipos e remove repetidos", () => {
+caso("montarPayloadZip separa os tipos, remove repetidos e envia NF-e por idnota", () => {
   const payload = n.montarPayloadZip([
     { tipo: "NFS-e", id: 1 },
-    { tipo: "NF-e", cobrancaBoletoId: 45, numero: "4521" },
+    { tipo: "NF-e", idnota: 701 },
     { tipo: "NFS-e", id: 1 },
     { tipo: "NFS-e", id: 2 },
-    { tipo: "NF-e", cobrancaBoletoId: 45, numero: "4521" },
-    { tipo: "NF-e", cobrancaBoletoId: 45, numero: "4522" },
+    { tipo: "NF-e", idnota: 701 },
+    { tipo: "NF-e", idnota: 702 },
   ]);
   assert.deepEqual(payload, {
     nfseIds: [1, 2],
-    nfe: [
-      { cobrancaBoletoId: 45, numero: "4521" },
-      { cobrancaBoletoId: 45, numero: "4522" },
-    ],
+    nfe: [{ idnota: 701 }, { idnota: 702 }],
   });
+});
+
+caso("rotuloModeloNota rotula NF-e (55), NFC-e (65) e outros modelos (D-18)", () => {
+  assert.equal(n.rotuloModeloNota(55), "NF-e");
+  assert.equal(n.rotuloModeloNota(65), "NFC-e");
+  assert.equal(n.rotuloModeloNota(59), "Modelo 59");
+  assert.equal(n.rotuloModeloNota(null), "Modelo —");
+  assert.equal(n.rotuloModeloNota(undefined), "Modelo —");
 });
 
 caso("extrairNomeArquivo le filename entre aspas", () => {
@@ -95,6 +100,16 @@ caso("filtrarNotasExibicao filtra por tipo e busca sem acento", () => {
   assert.equal(n.filtrarNotasExibicao(lista, { tipo: "", busca: "20" }).length, 1);
   assert.equal(n.filtrarNotasExibicao(lista, { tipo: "nfse", busca: "maria" }).length, 0);
   assert.equal(n.filtrarNotasExibicao(lista, { tipo: "", busca: "" }).length, 2);
+});
+
+caso("filtrarNotasExibicao aceita nota com numero nulo", () => {
+  const lista = [
+    { tipo: "NF-e", numero: null, nomeCliente: "Sem cliente", idclienteAthos: 0 },
+    { tipo: "NF-e", numero: "45533", nomeCliente: "Maria", idclienteAthos: 5 },
+  ];
+  assert.equal(n.filtrarNotasExibicao(lista, { tipo: "", busca: "" }).length, 2);
+  assert.deepEqual(n.filtrarNotasExibicao(lista, { tipo: "nfe", busca: "45533" }).map((x) => x.numero), ["45533"]);
+  assert.equal(n.filtrarNotasExibicao(lista, { tipo: "", busca: "sem cliente" }).length, 1);
 });
 
 caso("paginar 120 itens na pagina 3 com 50 por pagina devolve 20 itens e 3 paginas", () => {
