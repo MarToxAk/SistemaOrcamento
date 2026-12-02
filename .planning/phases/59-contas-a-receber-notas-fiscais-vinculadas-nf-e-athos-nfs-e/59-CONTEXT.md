@@ -38,6 +38,7 @@ Ampliar o que a Fase 47 entregou em /contas-receber/notas: hoje so aparecem NF-e
 - [Bug] Q: "buscarNotasFiscaisCliente usa n.valornota inexistente (lista Athos do cliente sempre vazia)" → Selected: "Corrigir para totalvalornota / substituir pela lista unificada na aba-notas.tsx" — correcao local
 - [Volume] Q: "674 NF-e excedem o limite de 500" → Selected: "truncado cobre NF-e tambem; filtros de periodo/cliente/numero; dedupe por idnota" — padrao existente
 - [Download] Q: "NF-e sem boleto" → Selected: "Rotas somente leitura nfe/:idnota/danfe e nfe/:idnota/xml + ZIP aceita idnota" — aditivo
+- [Modelo] Q: "Filtrar por modelo?" → Selected: "Nao; incluir NF-e (55) e NFC-e (65) com chave, exibindo o modelo" — consulta interna, troca local
 
 ### Claude's Discretion
 - Layout dos selos e filtros segue o padrao visual da Fase 58 (bom-custo-design).
