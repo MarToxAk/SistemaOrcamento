@@ -12,13 +12,6 @@ export interface NfseEmitidaCliente {
   titulos: number[];
 }
 
-export interface NotaFiscalAthos {
-  numero: string;
-  dataemissao: string | null;
-  valor: number;
-  tipo: string;
-}
-
 export interface DadosCliente {
   idcliente: number;
   nome_cliente: string;
