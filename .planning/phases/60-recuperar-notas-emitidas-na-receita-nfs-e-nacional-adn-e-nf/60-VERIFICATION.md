@@ -148,3 +148,11 @@ Run `/gsd-plan-phase 60 --gaps` for the destinatario gap, with the tests listed 
 
 _Verified: 2026-12-03T13:59:48Z_
 _Verifier: Claude (gsd-verifier), Haiku 5.5_
+
+## Gap resolution (2026-12-03, orchestrator, after the verifier run)
+
+The frontmatter above is the verifier's original result and was not edited.
+
+- **60-09 truth 5 (destinatario of resNFe): not a defect.** NT 2014.002 v1.40 (07/2026), distribution table, row "Resumo de NF-e": Emitente Nao, Destinatario Sim, Transportador Nao, Terceiros Nao. A resNFe is only distributed to the destinatario; transportador and autXML receive the full NF-e, where the destinatario is already checked. The "resNFe with another destinatario" case does not occur, so no test was added for it. The rule is now documented in `classificarDocumentoNfe`. The NT was read from a third-party copy, not from the Fazenda portal.
+- **New defect found and fixed:** since 07/2026 the emitente CNPJ, and so the access key, may contain letters. The code required 44 digits and counted those notes as `invalido` while the cursor advanced, losing them. Fixed with `chaveNfeValida`, with tests.
+- **Still open before enabling `NFE_DISTRIBUICAO_ATIVA`:** confirm no other consumer of the CNPJ's NSU, and one Ciencia accepted in homologacao.

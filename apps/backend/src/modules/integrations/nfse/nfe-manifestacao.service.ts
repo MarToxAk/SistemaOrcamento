@@ -22,7 +22,7 @@ import axios from "axios";
 import https from "node:https";
 
 import { PrismaService } from "../../database/prisma.service";
-import { lerAmbienteNfe, montarOpcoesTls, origemNfe, tpAmbNfe } from "./nfe-distribuicao.util";
+import { chaveNfeValida, lerAmbienteNfe, montarOpcoesTls, origemNfe, tpAmbNfe } from "./nfe-distribuicao.util";
 import {
   CSTAT_LOTE_PROCESSADO,
   VersaoSoapEvento,
@@ -131,7 +131,7 @@ export class NfeManifestacaoService {
       for (const [i, nota] of candidatas.slice(0, MAX_EVENTOS_POR_CICLO).entries()) {
         const chave = nota.chaveAcesso;
         // chave malformada ou da propria empresa (Pitfall 8): nunca gera evento
-        if (!/^\d{44}$/.test(chave) || chave.slice(6, 20) === alvo) {
+        if (!chaveNfeValida(chave) || chave.slice(6, 20) === alvo) {
           await this.prisma.notaEntrada.update({ where: { chaveAcesso: chave }, data: { cienciaStatus: "sem_necessidade" } });
           resumo.ignoradas += 1;
           continue;
