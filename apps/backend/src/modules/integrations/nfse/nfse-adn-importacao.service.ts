@@ -14,6 +14,8 @@ import { extrairEventoNfse, parseNfseXml } from "./nfse-xml-parser.util";
 // gravados. `nfse-node` e ESM puro: import SEMPRE dinamico.
 // ---------------------------------------------------------------------------
 export const FONTE_ADN = "adn-nfse";
+/** Cursor proprio das notas em que somos TOMADOR (linha ausente = cursor 0; nunca rebobina o do prestador). */
+export const FONTE_ADN_TOMADOR = "adn-nfse-tomador";
 export const TAMANHO_MAXIMO_XML_BYTES = 5 * 1024 * 1024;
 const MAX_LOTES = 100;
 const JANELA_MATCH_NUMERO_MS = 2 * 24 * 60 * 60 * 1000;
@@ -69,6 +71,13 @@ export interface ResumoImportacaoAdn {
   titulosLiberados: number;
   /** Eventos de cancelamento ainda sem nota correspondente ao fim da execucao. */
   eventosPendentes: number;
+  /** NotaEntrada (NFS-e em que somos tomador) criadas nesta execucao. */
+  entradasCriadas: number;
+  entradasJaExistentes: number;
+  /** NotaEntrada que receberam canceladaEm nesta execucao. */
+  entradasCanceladas: number;
+  /** true quando a execucao partiu de cursor de tomador ausente (releitura unica do historico). */
+  tomadorCursorCriado: boolean;
   ultimoNsu: number;
   parouPor: "E2220" | "SEM_DOCUMENTOS" | "LIMITE_LOTES" | "SEM_PROGRESSO";
 }
@@ -97,8 +106,13 @@ export class NfseAdnImportacaoService {
     const alvo = cnpjPrestador.replace(/\D/g, "");
     const cliente = await this.criarCliente();
 
-    const cursor = await this.prisma.dfeSincronizacao.findUnique({ where: { fonte: FONTE_ADN } });
-    let cursorAtual = cursor ? Number(cursor.ultimoNsu) : 0;
+    const cursorPrestadorRow = await this.prisma.dfeSincronizacao.findUnique({ where: { fonte: FONTE_ADN } });
+    const cursorTomadorRow = await this.prisma.dfeSincronizacao.findUnique({ where: { fonte: FONTE_ADN_TOMADOR } });
+    let cursorPrestador = cursorPrestadorRow ? Number(cursorPrestadorRow.ultimoNsu) : 0;
+    // Linha ausente (zero linhas) equivale a cursor 0: o historico e relido uma unica vez.
+    let cursorTomador = cursorTomadorRow ? Number(cursorTomadorRow.ultimoNsu) : 0;
+    // A leitura parte do MENOR dos dois cursores; nenhum dos dois e rebobinado.
+    let cursorAtual = Math.min(cursorPrestador, cursorTomador);
 
     const resumo: ResumoImportacaoAdn = {
       lotes: 0,
@@ -114,7 +128,11 @@ export class NfseAdnImportacaoService {
       canceladasAplicadas: 0,
       titulosLiberados: 0,
       eventosPendentes: 0,
-      ultimoNsu: cursorAtual,
+      entradasCriadas: 0,
+      entradasJaExistentes: 0,
+      entradasCanceladas: 0,
+      tomadorCursorCriado: cursorTomadorRow == null,
+      ultimoNsu: cursorPrestador,
       parouPor: "LIMITE_LOTES",
     };
 
@@ -153,13 +171,25 @@ export class NfseAdnImportacaoService {
           resumo.parouPor = "SEM_PROGRESSO";
           break;
         }
+        // Os dois cursores so andam depois do lote inteiro gravado e nunca diminuem.
+        const novoPrestador = Math.max(cursorPrestador, novoCursor);
+        if (novoPrestador > cursorPrestador || cursorPrestadorRow == null) {
+          await this.prisma.dfeSincronizacao.upsert({
+            where: { fonte: FONTE_ADN },
+            create: { fonte: FONTE_ADN, ultimoNsu: BigInt(novoPrestador) },
+            update: { ultimoNsu: BigInt(novoPrestador) },
+          });
+          cursorPrestador = novoPrestador;
+        }
+        const novoTomador = Math.max(cursorTomador, novoCursor);
         await this.prisma.dfeSincronizacao.upsert({
-          where: { fonte: FONTE_ADN },
-          create: { fonte: FONTE_ADN, ultimoNsu: BigInt(novoCursor) },
-          update: { ultimoNsu: BigInt(novoCursor) },
+          where: { fonte: FONTE_ADN_TOMADOR },
+          create: { fonte: FONTE_ADN_TOMADOR, ultimoNsu: BigInt(novoTomador) },
+          update: { ultimoNsu: BigInt(novoTomador) },
         });
+        cursorTomador = novoTomador;
         cursorAtual = novoCursor;
-        resumo.ultimoNsu = novoCursor;
+        resumo.ultimoNsu = cursorPrestador;
       }
     } catch (err) {
       await this.registrarErro(err);
@@ -227,9 +257,9 @@ export class NfseAdnImportacaoService {
   }
 
   /**
-   * Aplica os eventos de cancelamento ainda pendentes: marca canceladaEm (so nas notas ainda nao
-   * canceladas), remove os vinculos com titulos (o titulo volta a contar como "Sem nota") e marca o
-   * evento como aplicado. Nunca apaga NfseEmitida. Evento sem nota correspondente continua pendente.
+   * Aplica os eventos de cancelamento ainda pendentes: marca canceladaEm (so nas notas, emitidas ou de
+   * entrada, ainda nao canceladas), remove os vinculos com titulos (o titulo volta a contar como "Sem nota") e marca o
+   * evento como aplicado. Nunca apaga NfseEmitida nem NotaEntrada. Evento sem nota correspondente continua pendente.
    */
   private async aplicarCancelamentosPendentes(resumo: ResumoImportacaoAdn): Promise<void> {
     const pendentes = await this.prisma.nfseEventoAdn.findMany({
@@ -239,23 +269,69 @@ export class NfseAdnImportacaoService {
     });
     for (const evento of pendentes) {
       const notas = await this.prisma.nfseEmitida.findMany({ where: { chaveAcesso: evento.chaveNfse } });
-      if (notas.length === 0) continue;
+      const entradas = await this.prisma.notaEntrada.findMany({ where: { chaveAcesso: evento.chaveNfse } });
+      if (notas.length === 0 && entradas.length === 0) continue;
 
       const quando = evento.dataEvento ?? new Date();
       const idsNotas = notas.map((n) => n.id);
       const ainda = notas.filter((n) => n.canceladaEm == null);
+      const entradasAinda = entradas.filter((n) => n.canceladaEm == null);
       let liberados = 0;
       await this.prisma.$transaction(async (tx) => {
         for (const nota of ainda) {
           await tx.nfseEmitida.update({ where: { id: nota.id }, data: { canceladaEm: quando } });
         }
-        const removidos = await tx.nfseEmitidaTitulo.deleteMany({ where: { nfseEmitidaId: { in: idsNotas } } });
-        liberados = removidos.count;
+        for (const entrada of entradasAinda) {
+          await tx.notaEntrada.update({ where: { id: entrada.id }, data: { canceladaEm: quando } });
+        }
+        if (idsNotas.length > 0) {
+          const removidos = await tx.nfseEmitidaTitulo.deleteMany({ where: { nfseEmitidaId: { in: idsNotas } } });
+          liberados = removidos.count;
+        }
         await tx.nfseEventoAdn.update({ where: { nsu: evento.nsu }, data: { aplicadoEm: new Date() } });
       });
       resumo.canceladasAplicadas += ainda.length;
+      resumo.entradasCanceladas += entradasAinda.length;
       resumo.titulosLiberados += liberados;
     }
+  }
+
+  /**
+   * NFS-e em que somos tomador: cria NotaEntrada (tipo nfse, origem adn) so se a chave ainda nao existe.
+   * XML acima do limite: a nota e registrada sem o texto (xml nulo, xmlCompleto false). Nunca loga conteudo.
+   */
+  private async gravarEntradaNfse(
+    doc: DocumentoDistribuicao,
+    parsed: ReturnType<typeof parseNfseXml>,
+    grande: boolean,
+    resumo: ResumoImportacaoAdn,
+  ): Promise<void> {
+    const chave = parsed.chaveAcesso ?? doc.chaveAcesso ?? null;
+    if (!chave || !/^\d{50}$/.test(chave)) {
+      resumo.invalidos++;
+      return;
+    }
+    const existente = await this.prisma.notaEntrada.findUnique({ where: { chaveAcesso: chave } });
+    if (existente) {
+      resumo.entradasJaExistentes++;
+      return;
+    }
+    await this.prisma.notaEntrada.create({
+      data: {
+        tipo: "nfse",
+        origem: "adn",
+        chaveAcesso: chave,
+        numero: parsed.numeroNfse,
+        emitenteDocumento: parsed.emitenteDocumento,
+        emitenteNome: parsed.emitenteNome,
+        valorTotal: parsed.valorServico,
+        dataEmissao: parsed.dataEmissao,
+        xml: grande ? null : (doc.xml ?? null),
+        xmlCompleto: !grande,
+        nsu: doc.nsu != null ? BigInt(doc.nsu) : null,
+      },
+    });
+    resumo.entradasCriadas++;
   }
 
   private async processarDocumento(doc: DocumentoDistribuicao, alvo: string, resumo: ResumoImportacaoAdn): Promise<void> {
@@ -267,15 +343,25 @@ export class NfseAdnImportacaoService {
       resumo.outrosDocumentos++;
       return;
     }
-    if (!doc.xml || Buffer.byteLength(doc.xml, "utf8") > TAMANHO_MAXIMO_XML_BYTES) {
+    if (!doc.xml) {
       resumo.invalidos++;
       return;
     }
     const xml = doc.xml;
+    const grande = Buffer.byteLength(xml, "utf8") > TAMANHO_MAXIMO_XML_BYTES;
     const parsed = parseNfseXml(xml);
     if (parsed.emitenteDocumento !== alvo) {
-      // Notas em que somos tomador: tratadas pelo plano 60-07.
-      resumo.outrosDocumentos++;
+      if (parsed.tomadorDocumento === alvo) {
+        // Servico contratado: somos o TOMADOR. Vai para NotaEntrada (fora do Contas a Receber).
+        await this.gravarEntradaNfse(doc, parsed, grande, resumo);
+        return;
+      }
+      if (grande) resumo.invalidos++;
+      else resumo.outrosDocumentos++;
+      return;
+    }
+    if (grande) {
+      resumo.invalidos++;
       return;
     }
     if (!parsed.numeroNfse || parsed.valorServico == null) {
