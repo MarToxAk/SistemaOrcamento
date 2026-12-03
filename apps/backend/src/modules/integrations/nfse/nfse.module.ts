@@ -7,6 +7,7 @@ import { DanfseNacionalPdfService } from "./danfse-nacional-pdf.service";
 import { DanfePdfService } from "./danfe-pdf.service";
 import { DanfsePdfService } from "./danfse-pdf.service";
 import { NfseController } from "./nfse.controller";
+import { NfseAdnImportacaoService } from "./nfse-adn-importacao.service";
 import { NfseNacionalDistribuicaoService } from "./nfse-nacional-distribuicao.service";
 import { NfseNacionalService } from "./nfse-nacional.service";
 import { NfseService } from "./nfse.service";
@@ -21,6 +22,7 @@ import { NfseService } from "./nfse.service";
     DanfePdfService,
     DanfseNacionalPdfService,
     NfseNacionalDistribuicaoService,
+    NfseAdnImportacaoService,
   ],
   exports: [
     NfseService,
@@ -29,6 +31,7 @@ import { NfseService } from "./nfse.service";
     DanfePdfService,
     DanfseNacionalPdfService,
     NfseNacionalDistribuicaoService,
+    NfseAdnImportacaoService,
   ],
 })
 export class NfseModule {}
