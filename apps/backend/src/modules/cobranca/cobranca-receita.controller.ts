@@ -10,13 +10,14 @@ import {
 } from "@nestjs/common";
 
 import { DfeReceitaService, StatusBuscaReceita } from "../integrations/nfse/dfe-receita.service";
+import { ResumoNfe } from "../integrations/nfse/nfe-distribuicao.service";
 import { ResumoImportacaoAdn } from "../integrations/nfse/nfse-adn-importacao.service";
 import { ResumoVinculo } from "../integrations/nfse/nfse-vinculo.service";
 
 export interface ResumoBuscaReceita {
   adn: ResumoImportacaoAdn;
   vinculo: ResumoVinculo | null;
-  nfe: null;
+  nfe: ResumoNfe | null;
 }
 
 /**

@@ -8,6 +8,7 @@ import { DfeReceitaService } from "./dfe-receita.service";
 import { DanfseNacionalPdfService } from "./danfse-nacional-pdf.service";
 import { DanfePdfService } from "./danfe-pdf.service";
 import { DanfsePdfService } from "./danfse-pdf.service";
+import { NfeDistribuicaoService } from "./nfe-distribuicao.service";
 import { NfseController } from "./nfse.controller";
 import { NfseAdnImportacaoService } from "./nfse-adn-importacao.service";
 import { NfseNacionalDistribuicaoService } from "./nfse-nacional-distribuicao.service";
@@ -27,6 +28,7 @@ import { NfseService } from "./nfse.service";
     NfseNacionalDistribuicaoService,
     NfseAdnImportacaoService,
     NfseVinculoService,
+    NfeDistribuicaoService,
     DfeReceitaService,
     DfeReceitaJob,
   ],
@@ -39,6 +41,7 @@ import { NfseService } from "./nfse.service";
     NfseNacionalDistribuicaoService,
     NfseAdnImportacaoService,
     NfseVinculoService,
+    NfeDistribuicaoService,
     DfeReceitaService,
   ],
 })
