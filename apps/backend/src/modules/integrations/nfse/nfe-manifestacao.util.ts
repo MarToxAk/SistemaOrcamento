@@ -163,6 +163,7 @@ export interface RetornoEvento {
 
 export interface RetEnvEvento {
   cStatLote: number;
+  xMotivoLote: string | null;
   eventos: RetornoEvento[];
 }
 
@@ -200,7 +201,7 @@ export function interpretarRetEnvEvento(xmlSoap: string): RetEnvEvento | null {
       chave: chave && /^\d{44}$/.test(chave) ? chave : null,
     });
   }
-  return { cStatLote, eventos };
+  return { cStatLote, xMotivoLote: tag(cabecalho, "xMotivo"), eventos };
 }
 
 /** 135 e 136 (registrado) e 573 (duplicidade) contam como sucesso. */
