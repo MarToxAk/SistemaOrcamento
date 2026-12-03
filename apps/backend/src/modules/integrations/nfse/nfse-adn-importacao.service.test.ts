@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { FONTE_ADN, NfseAdnImportacaoService } from "./nfse-adn-importacao.service";
+import { FONTE_ADN, NfseAdnImportacaoService, TIPOS_EVENTO_CANCELAMENTO } from "./nfse-adn-importacao.service";
 
 jest.mock("nfse-node/cliente", () => ({ criarClienteSefin: jest.fn() }), { virtual: true });
 
@@ -16,6 +16,12 @@ function makeService() {
   const prisma = {
     nfseEmitida: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn(), update: jest.fn() },
     dfeSincronizacao: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn() },
+    nfseEventoAdn: {
+      upsert: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
+      update: jest.fn(),
+      count: jest.fn().mockResolvedValue(0),
+    },
   };
   const service = Object.create(NfseAdnImportacaoService.prototype) as NfseAdnImportacaoService;
   (service as any).logger = { log: jest.fn(), warn: jest.fn() };
@@ -333,5 +339,204 @@ describe("NfseAdnImportacaoService.importar - laco, dedupe e cursor", () => {
     const resumo = await service.importar();
     expect(resumo.invalidos).toBe(4);
     expect(prisma.nfseEmitida.create).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Eventos de cancelamento (60-03)
+// ---------------------------------------------------------------------------
+function xmlEventoCancelamento(chave: string, dhEvento = "2026-11-30T10:00:00-03:00", marcador = true): string {
+  return (
+    "<evento><infEvento><dhProc>2026-11-30T14:00:00Z</dhProc><pedRegEvento><infPedReg>" +
+    `<dhEvento>${dhEvento}</dhEvento><chNFSe>${chave}</chNFSe>` +
+    (marcador ? "<e101101><xDesc>Cancelamento de NFS-e</xDesc><cMotivo>1</cMotivo></e101101>" : "<e105102><xDesc>Confirmacao</xDesc></e105102>") +
+    "</infPedReg></pedRegEvento></infEvento></evento>"
+  );
+}
+
+/** Prisma em memoria so com o que o tratamento de eventos usa (sem nfseEmitida.delete de proposito). */
+function prismaComEventos(notas: Array<Record<string, any>> = [], titulos: Array<{ nfseEmitidaId: number }> = []) {
+  const eventos = new Map<string, Record<string, any>>();
+  const chaveNsu = (n: bigint | number) => String(n);
+  const prisma: Record<string, any> = {
+    nfseEmitida: {
+      findFirst: jest.fn(async ({ where }: any) =>
+        typeof where.chaveAcesso === "string" ? (notas.find((n) => n.chaveAcesso === where.chaveAcesso) ?? null) : null,
+      ),
+      findMany: jest.fn(async ({ where }: any) => notas.filter((n) => n.chaveAcesso === where.chaveAcesso)),
+      create: jest.fn(async ({ data }: any) => {
+        const n = { id: notas.length + 1, canceladaEm: null, ...data };
+        notas.push(n);
+        return n;
+      }),
+      update: jest.fn(async ({ where, data }: any) => {
+        Object.assign(notas.find((n) => n.id === where.id)!, data);
+      }),
+    },
+    nfseEmitidaTitulo: {
+      deleteMany: jest.fn(async ({ where }: any) => {
+        const ids: number[] = where.nfseEmitidaId.in;
+        let count = 0;
+        for (let i = titulos.length - 1; i >= 0; i--) {
+          if (ids.includes(titulos[i].nfseEmitidaId)) {
+            titulos.splice(i, 1);
+            count++;
+          }
+        }
+        return { count };
+      }),
+    },
+    nfseEventoAdn: {
+      upsert: jest.fn(async ({ where, create }: any) => {
+        if (!eventos.has(chaveNsu(where.nsu))) eventos.set(chaveNsu(where.nsu), { ...create });
+      }),
+      findMany: jest.fn(async () =>
+        [...eventos.values()].filter((e) => e.aplicadoEm == null).sort((a, b) => Number(a.nsu - b.nsu)),
+      ),
+      update: jest.fn(async ({ where, data }: any) => {
+        Object.assign(eventos.get(chaveNsu(where.nsu))!, data);
+      }),
+      count: jest.fn(async () => [...eventos.values()].filter((e) => e.aplicadoEm == null).length),
+    },
+    dfeSincronizacao: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn() },
+  };
+  prisma.$transaction = jest.fn(async (cb: (tx: any) => Promise<unknown>) => cb(prisma));
+  return { prisma, notas, titulos, eventos };
+}
+
+function serviceCom(prisma: Record<string, any>) {
+  const { service } = makeService();
+  (service as any).prisma = prisma;
+  return service;
+}
+
+describe("NfseAdnImportacaoService.importar - eventos de cancelamento", () => {
+  let cliente: { baixarDfe: jest.Mock };
+
+  beforeEach(() => {
+    cliente = { baixarDfe: jest.fn() };
+    criarClienteSefin.mockReset();
+    criarClienteSefin.mockReturnValue(cliente);
+  });
+
+  const loteComNotaECancelamento = () => ({
+    statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+    documentos: [
+      { nsu: 1, chaveAcesso: CHAVE_239, tipoDocumento: "NFSE", xml: XML_239 },
+      { nsu: 2, chaveAcesso: CHAVE_239, tipoDocumento: "EVENTO", tipoEvento: "CANCELAMENTO", xml: xmlEventoCancelamento(CHAVE_239) },
+    ],
+  });
+
+  it("exporta os quatro tipos de cancelamento do nfse-node", () => {
+    expect([...TIPOS_EVENTO_CANCELAMENTO].sort()).toEqual(
+      ["CANCELAMENTO", "CANCELAMENTO_DEFERIDO_ANALISE_FISCAL", "CANCELAMENTO_POR_OFICIO", "CANCELAMENTO_POR_SUBSTITUICAO"].sort(),
+    );
+  });
+
+  it("NFS-e seguida de EVENTO CANCELAMENTO: marca canceladaEm, libera os titulos e nao apaga a nota", async () => {
+    const ctx = prismaComEventos([], [{ nfseEmitidaId: 1 }, { nfseEmitidaId: 1 }, { nfseEmitidaId: 99 }]);
+    cliente.baixarDfe.mockResolvedValueOnce(loteComNotaECancelamento()).mockRejectedValueOnce(e2220());
+
+    const resumo = await serviceCom(ctx.prisma).importar();
+
+    expect(ctx.notas).toHaveLength(1);
+    expect(ctx.notas[0].canceladaEm).toEqual(new Date("2026-11-30T10:00:00-03:00"));
+    expect(ctx.titulos).toEqual([{ nfseEmitidaId: 99 }]);
+    expect(ctx.eventos.get("2")).toMatchObject({ chaveNfse: CHAVE_239, tipoEvento: "CANCELAMENTO" });
+    expect(ctx.eventos.get("2")!.aplicadoEm).toBeInstanceOf(Date);
+    expect(resumo).toMatchObject({
+      eventosCancelamento: 1,
+      eventosIgnorados: 0,
+      eventosInvalidos: 0,
+      canceladasAplicadas: 1,
+      titulosLiberados: 2,
+      eventosPendentes: 0,
+    });
+    expect(resumo.outrosDocumentos).toBe(0);
+  });
+
+  it("evento antes da nota fica pendente e e aplicado numa execucao posterior", async () => {
+    const ctx = prismaComEventos([], [{ nfseEmitidaId: 1 }]);
+    const service = serviceCom(ctx.prisma);
+
+    cliente.baixarDfe
+      .mockResolvedValueOnce({
+        statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+        documentos: [{ nsu: 2, chaveAcesso: CHAVE_239, tipoDocumento: "EVENTO", tipoEvento: "CANCELAMENTO", xml: xmlEventoCancelamento(CHAVE_239) }],
+      })
+      .mockRejectedValueOnce(e2220());
+    const primeiro = await service.importar();
+    expect(primeiro.eventosPendentes).toBe(1);
+    expect(primeiro.canceladasAplicadas).toBe(0);
+    expect(ctx.eventos.get("2")!.aplicadoEm).toBeUndefined();
+
+    cliente.baixarDfe
+      .mockResolvedValueOnce({
+        statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+        documentos: [{ nsu: 3, chaveAcesso: CHAVE_239, tipoDocumento: "NFSE", xml: XML_239 }],
+      })
+      .mockRejectedValueOnce(e2220());
+    const segundo = await service.importar();
+    expect(segundo.canceladasAplicadas).toBe(1);
+    expect(segundo.titulosLiberados).toBe(1);
+    expect(segundo.eventosPendentes).toBe(0);
+    expect(ctx.notas[0].canceladaEm).toEqual(new Date("2026-11-30T10:00:00-03:00"));
+  });
+
+  it("rodar o mesmo lote duas vezes nao duplica evento nem reaplica", async () => {
+    const ctx = prismaComEventos([], [{ nfseEmitidaId: 1 }]);
+    const service = serviceCom(ctx.prisma);
+
+    cliente.baixarDfe.mockResolvedValueOnce(loteComNotaECancelamento()).mockRejectedValueOnce(e2220());
+    await service.importar();
+    const canceladaEm = ctx.notas[0].canceladaEm;
+
+    cliente.baixarDfe.mockResolvedValueOnce(loteComNotaECancelamento()).mockRejectedValueOnce(e2220());
+    const segundo = await service.importar();
+
+    expect(ctx.eventos.size).toBe(1);
+    expect(ctx.notas).toHaveLength(1);
+    expect(ctx.notas[0].canceladaEm).toBe(canceladaEm);
+    expect(segundo.canceladasAplicadas).toBe(0);
+    expect(segundo.titulosLiberados).toBe(0);
+    expect(segundo.eventosPendentes).toBe(0);
+  });
+
+  it("eventos que nao sao cancelamento sao ignorados; sem tipoEvento vale o marcador e101101; chave invalida e invalido", async () => {
+    const ctx = prismaComEventos();
+    cliente.baixarDfe
+      .mockResolvedValueOnce({
+        statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+        documentos: [
+          { nsu: 1, tipoDocumento: "EVENTO", tipoEvento: "CONFIRMACAO_TOMADOR", chaveAcesso: CHAVE_239, xml: xmlEventoCancelamento(CHAVE_239, undefined, false) },
+          { nsu: 2, tipoDocumento: "EVENTO", chaveAcesso: CHAVE_239, xml: xmlEventoCancelamento(CHAVE_239, undefined, false) },
+          { nsu: 3, tipoDocumento: "EVENTO", chaveAcesso: CHAVE_239, xml: xmlEventoCancelamento(CHAVE_239) },
+          { nsu: 4, tipoDocumento: "EVENTO", tipoEvento: "CANCELAMENTO", chaveAcesso: "X", xml: xmlEventoCancelamento("123") },
+          // chave do evento ausente no XML: cai na chaveAcesso do documento
+          { nsu: 5, tipoDocumento: "EVENTO", tipoEvento: "CANCELAMENTO_POR_OFICIO", chaveAcesso: chaveFalsa(5), xml: "<evento><e101101/></evento>" },
+        ],
+      })
+      .mockRejectedValueOnce(e2220());
+
+    const resumo = await serviceCom(ctx.prisma).importar();
+
+    expect(resumo.eventosIgnorados).toBe(2);
+    expect(resumo.eventosInvalidos).toBe(1);
+    expect(resumo.eventosCancelamento).toBe(2);
+    expect([...ctx.eventos.keys()].sort()).toEqual(["3", "5"]);
+    expect(ctx.eventos.get("3")!.tipoEvento).toBe("CANCELAMENTO");
+    expect(ctx.eventos.get("5")!.chaveNfse).toBe(chaveFalsa(5));
+    expect(resumo.eventosPendentes).toBe(2);
+  });
+
+  it("falha ao gravar o evento nao avanca o cursor", async () => {
+    const ctx = prismaComEventos();
+    ctx.prisma.nfseEventoAdn.upsert.mockRejectedValueOnce(new Error("db caiu"));
+    cliente.baixarDfe.mockResolvedValueOnce(loteComNotaECancelamento());
+
+    await expect(serviceCom(ctx.prisma).importar()).rejects.toThrow("db caiu");
+
+    const cursores = ctx.prisma.dfeSincronizacao.upsert.mock.calls.filter((c: any[]) => c[0].update.ultimoNsu !== undefined);
+    expect(cursores).toHaveLength(0);
   });
 });
