@@ -10,6 +10,7 @@ import { NfseController } from "./nfse.controller";
 import { NfseAdnImportacaoService } from "./nfse-adn-importacao.service";
 import { NfseNacionalDistribuicaoService } from "./nfse-nacional-distribuicao.service";
 import { NfseNacionalService } from "./nfse-nacional.service";
+import { NfseVinculoService } from "./nfse-vinculo.service";
 import { NfseService } from "./nfse.service";
 
 @Module({
@@ -23,6 +24,7 @@ import { NfseService } from "./nfse.service";
     DanfseNacionalPdfService,
     NfseNacionalDistribuicaoService,
     NfseAdnImportacaoService,
+    NfseVinculoService,
   ],
   exports: [
     NfseService,
@@ -32,6 +34,7 @@ import { NfseService } from "./nfse.service";
     DanfseNacionalPdfService,
     NfseNacionalDistribuicaoService,
     NfseAdnImportacaoService,
+    NfseVinculoService,
   ],
 })
 export class NfseModule {}
