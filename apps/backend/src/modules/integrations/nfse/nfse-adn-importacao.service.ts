@@ -30,11 +30,44 @@ export const TIPOS_EVENTO_CANCELAMENTO: ReadonlySet<string> = new Set([
   "CANCELAMENTO_POR_OFICIO",
 ]);
 
-/** Mensagem de erro segura para persistir: sem PEM e truncada. */
+/**
+ * O ADN derruba conexoes de vez em quando (ECONNRESET observado em producao em 2026-12-03). A consulta
+ * e um GET sem efeito colateral, entao repetir e seguro. Pausas por consulta e teto por importacao: o
+ * teto mantem a espera total abaixo de um minuto mesmo com a rede ruim durante varios lotes.
+ */
+const PAUSAS_RETENTATIVA_MS = [1_000, 3_000, 6_000, 10_000];
+const MAX_RETENTATIVAS_IMPORTACAO = 8;
+const CODIGOS_REDE_TRANSITORIOS: ReadonlySet<string> = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EPIPE",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+]);
+const STATUS_TRANSITORIOS: ReadonlySet<number> = new Set([502, 503, 504]);
+
+/** Codigo da falha de rede original: o nfse-node guarda o erro do Node em `causa` (nao em `cause`). */
+function codigoDaCausa(err: unknown): string | null {
+  const codigo = (err as { causa?: { code?: unknown } } | null)?.causa?.code;
+  return typeof codigo === "string" ? codigo : null;
+}
+
+/** So queda de conexao e 502/503/504; rejeicao da Receita, certificado e o timeout de 30 s nao se repetem. */
+function ehFalhaTransitoria(err: unknown): boolean {
+  const status = (err as { status?: number } | null)?.status;
+  if (status != null) return STATUS_TRANSITORIOS.has(status);
+  const codigo = codigoDaCausa(err);
+  return codigo != null && CODIGOS_REDE_TRANSITORIOS.has(codigo);
+}
+
+/** Mensagem de erro segura para persistir: sem PEM, truncada e com o codigo da falha de rede, se houver. */
 function mensagemSegura(err: unknown): string {
   const bruta = err instanceof Error ? err.message : String(err);
   const semPem = bruta.split("-----BEGIN")[0];
-  return semPem.slice(0, LIMITE_ERRO);
+  const codigo = codigoDaCausa(err);
+  return (codigo ? `${semPem} (${codigo})` : semPem).slice(0, LIMITE_ERRO);
 }
 
 function ehFimDoAdn(err: unknown): boolean {
@@ -136,12 +169,13 @@ export class NfseAdnImportacaoService {
       parouPor: "LIMITE_LOTES",
     };
 
+    const retentativas = { restantes: MAX_RETENTATIVAS_IMPORTACAO };
     try {
       while (resumo.lotes < MAX_LOTES) {
         const proximoNsu = cursorAtual > 0 ? cursorAtual + 1 : 0;
         let lote;
         try {
-          lote = await cliente.baixarDfe(proximoNsu, { cnpjConsulta: alvo });
+          lote = await this.comRetentativa(() => cliente.baixarDfe(proximoNsu, { cnpjConsulta: alvo }), retentativas);
         } catch (err) {
           if (ehFimDoAdn(err)) {
             resumo.parouPor = "E2220";
@@ -211,6 +245,25 @@ export class NfseAdnImportacaoService {
         `${resumo.eventosPendentes} evento(s) pendente(s), parou por ${resumo.parouPor}`,
     );
     return resumo;
+  }
+
+  /** Repete a consulta so em falha transitoria; esgotadas as tentativas, relanca o erro original. */
+  private async comRetentativa<T>(consultar: () => Promise<T>, retentativas: { restantes: number }): Promise<T> {
+    for (let tentativa = 0; ; tentativa++) {
+      try {
+        return await consultar();
+      } catch (err) {
+        const pausa = PAUSAS_RETENTATIVA_MS[tentativa];
+        if (pausa == null || retentativas.restantes <= 0 || !ehFalhaTransitoria(err)) throw err;
+        retentativas.restantes--;
+        this.logger.warn(`Consulta ao ADN falhou, nova tentativa em ${pausa / 1000}s: ${mensagemSegura(err)}`);
+        await this.aguardar(pausa);
+      }
+    }
+  }
+
+  private aguardar(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   private async registrarErro(err: unknown): Promise<void> {

@@ -800,3 +800,86 @@ describe("NfseAdnImportacaoService.importar - cursor proprio do tomador", () => 
     expect(upsertDe(ctx.prisma, FONTE_ADN_TOMADOR)).toHaveLength(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Queda de conexao com o ADN (ECONNRESET visto em producao em 2026-12-03)
+// ---------------------------------------------------------------------------
+describe("NfseAdnImportacaoService.importar - retentativa em falha de rede", () => {
+  let cliente: { baixarDfe: jest.Mock };
+
+  /** Mesmo formato do ErroComunicacaoSefin do nfse-node: erro do Node em `causa`. */
+  const falhaRede = (code = "ECONNRESET") =>
+    Object.assign(new Error("Falha de rede ao comunicar com o SEFIN Nacional."), {
+      causa: Object.assign(new Error("read"), { code }),
+    });
+  const lote = (nsu: number) => ({
+    statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+    documentos: [{ nsu, chaveAcesso: CHAVE_239, tipoDocumento: "NFSE", xml: XML_239 }],
+  });
+
+  function preparar() {
+    const ctx = makeService();
+    const aguardar = jest.fn().mockResolvedValue(undefined);
+    (ctx.service as any).aguardar = aguardar;
+    return { ...ctx, aguardar };
+  }
+
+  beforeEach(() => {
+    cliente = { baixarDfe: jest.fn() };
+    criarClienteSefin.mockReset();
+    criarClienteSefin.mockReturnValue(cliente);
+  });
+
+  it("queda de conexao e 503 sao repetidos no mesmo NSU e a importacao termina sem erro", async () => {
+    const { service, prisma, aguardar } = preparar();
+    cliente.baixarDfe
+      .mockRejectedValueOnce(falhaRede())
+      .mockRejectedValueOnce(Object.assign(new Error("HTTP 503"), { status: 503, erros: [] }))
+      .mockResolvedValueOnce(lote(7))
+      .mockRejectedValueOnce(e2220());
+
+    const resumo = await service.importar();
+
+    expect(cliente.baixarDfe.mock.calls.map((c) => c[0])).toEqual([0, 0, 0, 8]);
+    expect(aguardar.mock.calls.map((c) => c[0])).toEqual([1000, 3000]);
+    expect(prisma.nfseEmitida.create).toHaveBeenCalledTimes(1);
+    expect(resumo).toMatchObject({ lotes: 1, parouPor: "E2220" });
+  });
+
+  it("queda persistente desiste apos 5 tentativas e grava o codigo da falha", async () => {
+    const { service, prisma } = preparar();
+    cliente.baixarDfe.mockRejectedValue(falhaRede());
+
+    await expect(service.importar()).rejects.toThrow("Falha de rede");
+
+    expect(cliente.baixarDfe).toHaveBeenCalledTimes(5);
+    const ultimo = prisma.dfeSincronizacao.upsert.mock.calls.at(-1)![0];
+    expect(ultimo.update.ultimoErro).toBe("Falha de rede ao comunicar com o SEFIN Nacional. (ECONNRESET)");
+  });
+
+  it("o teto de 8 retentativas vale para a importacao inteira, nao por lote", async () => {
+    const { service, aguardar } = preparar();
+    let chamadas = 0;
+    // Cada lote cai 3 vezes antes de responder.
+    cliente.baixarDfe.mockImplementation(async (nsu: number) => {
+      if (++chamadas % 4 !== 0) throw falhaRede();
+      return lote(nsu + 1);
+    });
+
+    await expect(service.importar()).rejects.toThrow("Falha de rede");
+    expect(aguardar).toHaveBeenCalledTimes(8);
+  });
+
+  it.each([
+    ["rejeicao HTTP 403", Object.assign(new Error("HTTP 403"), { status: 403, erros: [] })],
+    ["certificado invalido", falhaRede("CERT_HAS_EXPIRED")],
+    ["tempo limite sem causa", new Error("Tempo limite excedido")],
+  ])("%s nao e repetido", async (_nome, erro) => {
+    const { service, aguardar } = preparar();
+    cliente.baixarDfe.mockRejectedValue(erro);
+
+    await expect(service.importar()).rejects.toBe(erro);
+    expect(cliente.baixarDfe).toHaveBeenCalledTimes(1);
+    expect(aguardar).not.toHaveBeenCalled();
+  });
+});
