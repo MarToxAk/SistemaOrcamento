@@ -63,11 +63,17 @@ describe("CobrancaNotasService.listarNotas - NFS-e (D-01, D-09, D-04)", () => {
       dataEmissao: "2026-11-03T15:00:00.000Z",
       titulos: [1074],
       xml: "salvo",
+      origem: "sistema",
+      cancelada: false,
+      tomadorNome: null,
     });
 
     const primeira = prisma.nfseEmitida.findMany.mock.calls[0][0];
     expect(primeira.select).toBeDefined();
     expect(Object.keys(primeira.select)).not.toContain("xmlNacional");
+    expect(primeira.select).toEqual(
+      expect.objectContaining({ origem: true, canceladaEm: true, tomadorNome: true }),
+    );
     expect(primeira.orderBy).toEqual({ dataEmissao: "desc" });
     expect(primeira.take).toBe(LIMITE_LISTA_NFSE + 1);
     expect(primeira.take).toBe(501);
@@ -75,6 +81,43 @@ describe("CobrancaNotasService.listarNotas - NFS-e (D-01, D-09, D-04)", () => {
     const segunda = prisma.nfseEmitida.findMany.mock.calls[1][0];
     expect(segunda.where).toEqual({ id: { in: [74, 75, 76] }, xmlNacional: { not: null } });
     expect(segunda.select).toEqual({ id: true });
+  });
+
+  it("L1b. NFS-e importada da Receita sem cliente: origem adn, cancelada e nome do tomador", async () => {
+    const { service, prisma, athos } = montar();
+    prisma.nfseEmitida.findMany
+      .mockResolvedValueOnce([
+        linhaNfse(80, {
+          idclienteAthos: 0,
+          origem: "adn",
+          canceladaEm: new Date("2026-11-20T12:00:00.000Z"),
+          tomadorNome: "ENOTEC",
+        }),
+        linhaNfse(81, { idclienteAthos: 0, origem: "adn", canceladaEm: null, tomadorNome: null }),
+        linhaNfse(82, { origem: "qualquer", canceladaEm: undefined, tomadorNome: undefined }),
+      ])
+      .mockResolvedValueOnce([]);
+    athos.buscarNomesClientes.mockResolvedValue([{ idcliente: 12, nome_cliente: "Cliente Teste" }]);
+
+    const r = await service.listarNotas({});
+
+    expect(r.nfse[0]).toEqual(
+      expect.objectContaining({
+        origem: "adn",
+        cancelada: true,
+        tomadorNome: "ENOTEC",
+        nomeCliente: "ENOTEC",
+        idclienteAthos: 0,
+      }),
+    );
+    expect(r.nfse[1]).toEqual(
+      expect.objectContaining({ origem: "adn", cancelada: false, tomadorNome: null, nomeCliente: "Sem cliente" }),
+    );
+    // Valor desconhecido de origem vira "sistema"; cliente real continua com o nome do Athos.
+    expect(r.nfse[2]).toEqual(
+      expect.objectContaining({ origem: "sistema", cancelada: false, tomadorNome: null, nomeCliente: "Cliente Teste" }),
+    );
+    expect(athos.buscarNomesClientes).toHaveBeenCalledWith([12]);
   });
 
   it("L2. filtros de cliente e periodo viram meia-noite de Sao Paulo", async () => {
