@@ -1,6 +1,7 @@
 // Checagem executavel das notas de entrada (Fase 60, plano 60-08): funcoes puras e contrato dos proxies.
 // Requer Node >= 22.18 (type stripping de .ts). Uso: node apps/frontend/scripts/checar-notas-entrada.mjs
 import assert from "node:assert/strict";
+import fs from "node:fs";
 
 const [maior, menor] = process.versions.node.split(".").map(Number);
 if (maior < 22 || (maior === 22 && menor < 18)) {
@@ -115,4 +116,38 @@ caso("nomePadraoEntrada saneia o numero", () => {
   assert.equal(n.nomePadraoEntrada({ ...base, numero: "../a b/9" }, "xml"), "Entrada-NFSe-ab9.xml");
   assert.equal(n.nomePadraoEntrada({ ...base, id: 77, numero: null }, "xml"), "Entrada-77.xml");
   assert.equal(n.nomePadraoEntrada({ ...base, id: 78, numero: "///" }, "pdf"), "Entrada-78.pdf");
+});
+
+// --- Contrato estatico dos proxies (Task 2) ---
+const ROTA_LISTA = new URL("../src/app/api/cobranca/notas-entrada/route.ts", import.meta.url);
+const ROTA_ARQUIVO = new URL("../src/app/api/cobranca/notas-entrada/[id]/[arquivo]/route.ts", import.meta.url);
+
+function ler(url) {
+  assert.ok(fs.existsSync(url), `arquivo inexistente: ${url.pathname}`);
+  return fs.readFileSync(url, "utf8");
+}
+
+caso("proxies: requireAdminSession antes de backendFetch", () => {
+  for (const url of [ROTA_LISTA, ROTA_ARQUIVO]) {
+    const t = ler(url);
+    const sessao = t.indexOf("requireAdminSession(");
+    const backend = t.indexOf("backendFetch(");
+    assert.ok(sessao >= 0 && backend >= 0 && sessao < backend, `ordem invalida em ${url.pathname}`);
+    assert.ok(!/req\.(json|text|formData)/.test(t), `GET nao le corpo: ${url.pathname}`);
+  }
+});
+
+caso("proxy de arquivo: id so digitos e arquivo xml|pdf", () => {
+  const t = ler(ROTA_ARQUIVO);
+  assert.ok(t.includes("/^\\d{1,10}$/"), "regex de id");
+  assert.ok(/\["xml",\s*"pdf"\]/.test(t), "lista fechada xml/pdf");
+  assert.ok(t.includes("application/pdf") && t.includes("application/xml; charset=utf-8"), "content types");
+});
+
+caso("proxy de lista: lista branca fechada de parametros", () => {
+  const t = ler(ROTA_LISTA);
+  for (const p of ["tipo", "de", "ate", "busca", "incluirCanceladas", "limite"]) {
+    assert.ok(t.includes(`"${p}"`), `parametro ${p}`);
+  }
+  assert.ok(!/forEach|\.entries\(\)|Object\.fromEntries/.test(t), "nao repassa parametros em bloco");
 });
