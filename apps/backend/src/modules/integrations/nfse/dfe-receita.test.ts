@@ -1,0 +1,238 @@
+import "reflect-metadata";
+
+import { CHAVE_TRAVA_RETENCAO, CHAVE_TRAVA_RETRY } from "../../pesquisa/pesquisa-trava";
+import { CHAVE_TRAVA_DFE_RECEITA, DfeReceitaService, FONTE_VINCULO } from "./dfe-receita.service";
+
+const RESUMO_ADN = { lotes: 1, documentos: 3, prestadorCriadas: 2, prestadorAtualizadas: 1, ultimoNsu: 7 };
+const RESUMO_VINCULO = { avaliadas: 3, vinculadas: 1, sugestoes: 2, clientesIdentificados: 2, semCliente: 1, erros: 0 };
+
+function prismaComTrava(valor: unknown = true) {
+  const $queryRaw = jest.fn(async (..._args: unknown[]) => [{ trava: valor }]);
+  const $transaction = jest.fn(async (fn: (tx: { $queryRaw: typeof $queryRaw }) => Promise<unknown>) =>
+    fn({ $queryRaw }),
+  );
+  return { $transaction, $queryRaw };
+}
+
+function prismaSemTrava() {
+  const $transaction = jest.fn(async () => ({ executou: false }));
+  return { $transaction };
+}
+
+function montarServico(
+  opcoes: {
+    adn?: () => Promise<unknown>;
+    vinculo?: () => Promise<unknown>;
+    prisma?: Record<string, unknown>;
+    env?: Record<string, string | undefined>;
+    linhas?: Record<string, unknown>;
+    pendentes?: number;
+  } = {},
+) {
+  const importar = jest.fn(opcoes.adn ?? (async () => RESUMO_ADN));
+  const processarPendentes = jest.fn(opcoes.vinculo ?? (async () => RESUMO_VINCULO));
+  const upsert = jest.fn(async () => ({}));
+  const findUnique = jest.fn(async ({ where }: { where: { fonte: string } }) => opcoes.linhas?.[where.fonte] ?? null);
+  const count = jest.fn(async () => opcoes.pendentes ?? 0);
+  const prisma = {
+    ...(opcoes.prisma ?? prismaComTrava()),
+    dfeSincronizacao: { upsert, findUnique },
+    nfseSugestaoVinculo: { count },
+  };
+  const env = opcoes.env ?? {};
+  const config = { get: jest.fn((chave: string) => env[chave]) };
+  const servico = new DfeReceitaService(
+    { importar } as never,
+    { processarPendentes } as never,
+    prisma as never,
+    config as never,
+  );
+  const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  (servico as any).logger = logger;
+  return { servico, importar, processarPendentes, upsert, findUnique, count, logger, prisma };
+}
+
+describe("DfeReceitaService.executar", () => {
+  it("chama importar e depois processarPendentes e devolve o resultado", async () => {
+    const { servico, importar, processarPendentes } = montarServico();
+    const ordem: string[] = [];
+    importar.mockImplementation(async () => (ordem.push("adn"), RESUMO_ADN));
+    processarPendentes.mockImplementation(async () => (ordem.push("vinculo"), RESUMO_VINCULO));
+
+    const r = await servico.executar("manual");
+
+    expect(r).toEqual({
+      executou: true,
+      resultado: { adn: RESUMO_ADN, vinculo: RESUMO_VINCULO, nfe: null, erros: [] },
+    });
+    expect(ordem).toEqual(["adn", "vinculo"]);
+    expect(processarPendentes).toHaveBeenCalledWith({ limite: 200 });
+  });
+
+  it("falha do ADN nao impede o vinculo e nao escapa", async () => {
+    const { servico, processarPendentes } = montarServico({
+      adn: async () => {
+        throw new Error("ADN fora do ar");
+      },
+    });
+    const r = await servico.executar("job");
+    expect(r).toEqual({
+      executou: true,
+      resultado: { adn: null, vinculo: RESUMO_VINCULO, nfe: null, erros: ["adn"] },
+    });
+    expect(processarPendentes).toHaveBeenCalledTimes(1);
+  });
+
+  it("falha do vinculo mantem o resultado do ADN, grava o erro truncado e nao escapa", async () => {
+    const longo = "x".repeat(500) + "-----BEGIN PRIVATE KEY-----";
+    const { servico, upsert } = montarServico({
+      vinculo: async () => {
+        throw new Error(longo);
+      },
+    });
+    const r = await servico.executar("manual");
+    expect(r).toEqual({
+      executou: true,
+      resultado: { adn: RESUMO_ADN, vinculo: null, nfe: null, erros: ["vinculo"] },
+    });
+    const chamada = (upsert.mock.calls[0] as any)[0];
+    expect(chamada.where).toEqual({ fonte: FONTE_VINCULO });
+    expect(chamada.update.ultimoErro.length).toBeLessThanOrEqual(300);
+    expect(chamada.update.ultimoErro).not.toContain("-----BEGIN");
+    expect(chamada.create.ultimoErro.length).toBeLessThanOrEqual(300);
+  });
+
+  it("falha das duas etapas devolve adn e vinculo nulos com os dois erros", async () => {
+    const { servico } = montarServico({
+      adn: async () => {
+        throw new Error("a");
+      },
+      vinculo: async () => {
+        throw new Error("b");
+      },
+    });
+    const r = await servico.executar("manual");
+    expect(r).toEqual({ executou: true, resultado: { adn: null, vinculo: null, nfe: null, erros: ["adn", "vinculo"] } });
+  });
+
+  it("segunda chamada enquanto a primeira roda nao executa; depois de terminar (mesmo com erro) executa", async () => {
+    let liberar!: (v: unknown) => void;
+    const { servico, importar, processarPendentes } = montarServico();
+    importar.mockImplementationOnce(() => new Promise((resolve) => (liberar = resolve)) as never);
+
+    const primeira = servico.executar("manual");
+    await Promise.resolve();
+    const segunda = await servico.executar("job");
+    expect(segunda).toEqual({ executou: false, motivo: "em_andamento" });
+    expect(importar).toHaveBeenCalledTimes(1);
+
+    liberar(RESUMO_ADN);
+    await expect(primeira).resolves.toMatchObject({ executou: true });
+
+    importar.mockRejectedValueOnce(new Error("falhou"));
+    await expect(servico.executar("manual")).resolves.toMatchObject({ executou: true });
+    await expect(servico.executar("manual")).resolves.toMatchObject({ executou: true });
+    expect(processarPendentes).toHaveBeenCalledTimes(3);
+  });
+
+  it("trava advisory nao obtida (outro processo) nao chama nenhum servico", async () => {
+    for (const prisma of [prismaSemTrava(), prismaComTrava(false)]) {
+      const { servico, importar, processarPendentes } = montarServico({ prisma });
+      const r = await servico.executar("job");
+      expect(r).toEqual({ executou: false, motivo: "em_andamento" });
+      expect(importar).not.toHaveBeenCalled();
+      expect(processarPendentes).not.toHaveBeenCalled();
+      // a guarda local volta ao normal
+      expect((servico as any).emAndamento).toBe(false);
+    }
+  });
+
+  it("usa a chave 600101, distinta das chaves da pesquisa", async () => {
+    expect(CHAVE_TRAVA_DFE_RECEITA).toBe(600101);
+    expect(CHAVE_TRAVA_DFE_RECEITA).not.toBe(CHAVE_TRAVA_RETRY);
+    expect(CHAVE_TRAVA_DFE_RECEITA).not.toBe(CHAVE_TRAVA_RETENCAO);
+    expect(CHAVE_TRAVA_DFE_RECEITA).not.toBe(520101);
+    expect(CHAVE_TRAVA_DFE_RECEITA).not.toBe(520102);
+
+    const prisma = prismaComTrava();
+    const { servico } = montarServico({ prisma });
+    await servico.executar("manual");
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    expect((prisma.$queryRaw.mock.calls[0] as unknown[]).slice(1)).toContain(600101);
+  });
+
+  it("grava a linha FONTE_VINCULO com sucesso (ultimoErro nulo, resumo igual, ultimoNsu BigInt)", async () => {
+    const { servico, upsert } = montarServico();
+    await servico.executar("manual");
+    const chamada = (upsert.mock.calls[0] as any)[0];
+    expect(chamada.where).toEqual({ fonte: "vinculo" });
+    expect(chamada.update.ultimoErro).toBeNull();
+    expect(chamada.update.ultimoResumo).toEqual(RESUMO_VINCULO);
+    expect(chamada.update.ultimaExecucaoEm).toBeInstanceOf(Date);
+    expect(chamada.create.ultimoNsu).toBe(BigInt(0));
+  });
+
+  it("falha ao gravar a linha de vinculo nao escapa", async () => {
+    const { servico, upsert } = montarServico();
+    upsert.mockRejectedValueOnce(new Error("db"));
+    await expect(servico.executar("manual")).resolves.toMatchObject({ executou: true });
+  });
+
+  it("logs so com contagens (sem documento, nome ou PEM)", async () => {
+    const { servico, logger } = montarServico({
+      adn: async () => {
+        throw new Error("cpf 12345678901 -----BEGIN CERTIFICATE-----");
+      },
+    });
+    await servico.executar("manual");
+    const todos = JSON.stringify([...logger.log.mock.calls, ...logger.warn.mock.calls, ...logger.error.mock.calls]);
+    expect(todos).not.toContain("-----BEGIN");
+  });
+});
+
+describe("DfeReceitaService.status", () => {
+  it("sem linhas devolve adn/vinculo nulos, nfe nulo e sugestoes pendentes", async () => {
+    const { servico, count } = montarServico({ pendentes: 4 });
+    const s = await servico.status();
+    expect(s).toEqual({ emAndamento: false, jobAtivo: false, adn: null, vinculo: null, nfe: null, sugestoesPendentes: 4 });
+    expect(count).toHaveBeenCalledWith({ where: { status: "pendente" } });
+  });
+
+  it("converte ultimoNsu BigInt em texto e nao deixa BigInt cru no JSON", async () => {
+    const quando = new Date("2026-12-03T07:10:00.000Z");
+    const { servico } = montarServico({
+      env: { NFSE_ADN_SYNC_ATIVA: "true" },
+      linhas: {
+        "adn-nfse": { ultimoNsu: BigInt("9007199254740993"), ultimaExecucaoEm: quando, ultimoErro: null, ultimoResumo: RESUMO_ADN },
+        vinculo: { ultimoNsu: BigInt(0), ultimaExecucaoEm: quando, ultimoErro: "erro", ultimoResumo: RESUMO_VINCULO },
+      },
+    });
+    const s = await servico.status();
+    expect(s.jobAtivo).toBe(true);
+    expect(s.adn).toEqual({
+      ultimaExecucaoEm: quando.toISOString(),
+      ultimoErro: null,
+      resumo: RESUMO_ADN,
+      ultimoNsu: "9007199254740993",
+    });
+    expect(s.vinculo).toEqual({ ultimaExecucaoEm: quando.toISOString(), ultimoErro: "erro", resumo: RESUMO_VINCULO });
+    expect(() => JSON.stringify(s)).not.toThrow();
+  });
+
+  it("emAndamento reflete a execucao em curso", async () => {
+    let liberar!: (v: unknown) => void;
+    const { servico, importar } = montarServico();
+    importar.mockImplementationOnce(() => new Promise((resolve) => (liberar = resolve)) as never);
+    const execucao = servico.executar("manual");
+    await Promise.resolve();
+    expect((await servico.status()).emAndamento).toBe(true);
+    liberar(RESUMO_ADN);
+    await execucao;
+    expect((await servico.status()).emAndamento).toBe(false);
+  });
+
+  it.each([undefined, "TRUE", "1", " true", "false"])("jobAtivo e false para %p", async (valor) => {
+    const { servico } = montarServico({ env: { NFSE_ADN_SYNC_ATIVA: valor } });
+    expect((await servico.status()).jobAtivo).toBe(false);
+  });
+});
