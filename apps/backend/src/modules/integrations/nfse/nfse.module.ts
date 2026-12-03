@@ -3,12 +3,18 @@ import { Module } from "@nestjs/common";
 import { DatabaseModule } from "../../database/database.module";
 import { AthosModule } from "../athos/athos.module";
 import { ChatwootModule } from "../chatwoot/chatwoot.module";
+import { DfeReceitaJob } from "./dfe-receita.job";
+import { DfeReceitaService } from "./dfe-receita.service";
 import { DanfseNacionalPdfService } from "./danfse-nacional-pdf.service";
 import { DanfePdfService } from "./danfe-pdf.service";
 import { DanfsePdfService } from "./danfse-pdf.service";
+import { NfeDistribuicaoService } from "./nfe-distribuicao.service";
+import { NfeManifestacaoService } from "./nfe-manifestacao.service";
 import { NfseController } from "./nfse.controller";
+import { NfseAdnImportacaoService } from "./nfse-adn-importacao.service";
 import { NfseNacionalDistribuicaoService } from "./nfse-nacional-distribuicao.service";
 import { NfseNacionalService } from "./nfse-nacional.service";
+import { NfseVinculoService } from "./nfse-vinculo.service";
 import { NfseService } from "./nfse.service";
 
 @Module({
@@ -21,6 +27,12 @@ import { NfseService } from "./nfse.service";
     DanfePdfService,
     DanfseNacionalPdfService,
     NfseNacionalDistribuicaoService,
+    NfseAdnImportacaoService,
+    NfseVinculoService,
+    NfeDistribuicaoService,
+    NfeManifestacaoService,
+    DfeReceitaService,
+    DfeReceitaJob,
   ],
   exports: [
     NfseService,
@@ -29,6 +41,11 @@ import { NfseService } from "./nfse.service";
     DanfePdfService,
     DanfseNacionalPdfService,
     NfseNacionalDistribuicaoService,
+    NfseAdnImportacaoService,
+    NfseVinculoService,
+    NfeDistribuicaoService,
+    NfeManifestacaoService,
+    DfeReceitaService,
   ],
 })
 export class NfseModule {}

@@ -4,8 +4,10 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import PasswordGate from "@/components/password-gate";
 import AdminShell from "../admin-shell";
 import NotasFiscais from "../_componentes/notas-fiscais";
+import StatusBuscaReceita from "../_componentes/status-busca-receita";
+import SugestoesVinculo from "../_componentes/sugestoes-vinculo";
 import { lerData, lerInteiroPositivo, lerOpcao, lerTexto } from "../_shared/filtros-url";
-import { lerNumeroNota } from "../_shared/notas-util";
+import { lerNumeroNota, mensagemBuscaReceita } from "../_shared/notas-util";
 import { CONFIG_NOTAS, lerOrdenacao, ordenacaoParaUrl } from "../_shared/ordenacao";
 import RecursosBootstrap from "../_shared/recursos-bootstrap";
 import { useFiltrosUrl } from "../_shared/use-filtros-url";
@@ -20,7 +22,7 @@ const OPCOES_TIPO: Array<{ valor: TipoNota; rotulo: string }> = [
 ];
 
 /** Filtros (tipo, periodo, busca, ordem e pagina) ficam na URL; mudar filtro ou ordem volta para a pagina 1 (D-04, D-07). */
-function NotasComFiltros() {
+function NotasComFiltros({ recarregarChave }: { recarregarChave: number }) {
   const { obter, definir } = useFiltrosUrl();
   const tipo = lerOpcao(obter("tipo"), TIPOS_NOTA, "");
   const de = lerData(obter("de"));
@@ -188,6 +190,7 @@ function NotasComFiltros() {
         busca={busca}
         numero={numero || undefined}
         pagina={pagina}
+        recarregarChave={recarregarChave}
         ordenacao={ordenacao}
         onMudarOrdenacao={(nova) => definir({ ...ordenacaoParaUrl(nova, CONFIG_NOTAS), pagina: null })}
         onMudarPagina={(nova) => definir({ pagina: nova > 1 ? String(nova) : null })}
@@ -211,6 +214,27 @@ function NotasComFiltros() {
 }
 
 export default function NotasPage() {
+  const [recarregarChave, setRecarregarChave] = useState(0);
+  const [buscando, setBuscando] = useState(false);
+  const [mensagem, setMensagem] = useState<{ tipo: "sucesso" | "erro"; texto: string } | null>(null);
+
+  /** Dispara a importacao das NFS-e emitidas na Receita e recarrega a lista no fim. */
+  async function buscarNaReceita() {
+    if (buscando) return;
+    setBuscando(true);
+    setMensagem(null);
+    try {
+      const res = await fetch("/api/cobranca/notas/buscar-receita", { method: "POST", cache: "no-store" });
+      const corpo: unknown = await res.json().catch(() => null);
+      setMensagem(mensagemBuscaReceita(res.status, corpo));
+      if (res.ok) setRecarregarChave((k) => k + 1);
+    } catch {
+      setMensagem({ tipo: "erro", texto: "Falha na conexão ao buscar notas na Receita." });
+    } finally {
+      setBuscando(false);
+    }
+  }
+
   return (
     <PasswordGate
       title="Notas Fiscais"
@@ -221,7 +245,32 @@ export default function NotasPage() {
         activeHref="/contas-receber/notas"
         title="Notas Fiscais"
         subtitle="NFS-e e NF-e emitidas, em PDF e XML"
+        actions={
+          <button
+            type="button"
+            className="btn btn-outline-secondary btn-sm text-nowrap"
+            disabled={buscando}
+            onClick={() => void buscarNaReceita()}
+            title="Importar as NFS-e emitidas, inclusive as feitas direto no portal da Receita"
+          >
+            <i className="bi bi-cloud-download me-1" />
+            {buscando ? "Buscando..." : "Buscar notas na Receita"}
+          </button>
+        }
       >
+        {mensagem && (
+          <div
+            role="status"
+            className={`alert ${mensagem.tipo === "sucesso" ? "alert-success" : "alert-warning"} small py-2`}
+          >
+            {mensagem.texto}
+          </div>
+        )}
+        <StatusBuscaReceita recarregarChave={recarregarChave} />
+        <SugestoesVinculo
+          recarregarChave={recarregarChave}
+          aoMudar={() => setRecarregarChave((k) => k + 1)}
+        />
         <Suspense
           fallback={
             <div className="text-center py-5">
@@ -231,7 +280,7 @@ export default function NotasPage() {
             </div>
           }
         >
-          <NotasComFiltros />
+          <NotasComFiltros recarregarChave={recarregarChave} />
         </Suspense>
       </AdminShell>
     </PasswordGate>

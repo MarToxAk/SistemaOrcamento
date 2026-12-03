@@ -1262,6 +1262,58 @@ export class AthosService {
     }
   }
 
+  /**
+   * Fase 60 (somente leitura): resolve clientes do Athos por CPF/CNPJ em UMA consulta em lote.
+   * Os documentos entram so como parametro $1 (= ANY), ja normalizados para 11/14 digitos; nunca
+   * sao concatenados no SQL. Diferente de buscarNomesClientes, o erro PROPAGA: o chamador precisa
+   * distinguir "sem cliente" de "Athos fora do ar". SQL compativel com PostgreSQL 9.0.5.
+   */
+  async buscarClientesPorDocumentos(
+    documentos: string[],
+  ): Promise<Array<{ documento: string; idcliente: number }>> {
+    const validos: string[] = [];
+    const vistos = new Set<string>();
+    for (const bruto of documentos) {
+      const digitos = String(bruto ?? "").replace(/\D/g, "");
+      if (digitos.length !== 11 && digitos.length !== 14) continue;
+      if (vistos.has(digitos)) continue;
+      vistos.add(digitos);
+      validos.push(digitos);
+      if (validos.length >= 500) break;
+    }
+    if (validos.length === 0) return [];
+
+    const pool = this.getPool();
+    const client: PoolClient = await pool.connect();
+    try {
+      const result = await client.query(
+        `SELECT c.idcliente,
+          REGEXP_REPLACE(COALESCE(cf.cpf, ''), '[^0-9]', '', 'g') AS cpf_digitos,
+          REGEXP_REPLACE(COALESCE(cj.cnpj, ''), '[^0-9]', '', 'g') AS cnpj_digitos
+        FROM cliente c
+        LEFT JOIN cliente_fisico cf ON cf.idcliente = c.idcliente
+        LEFT JOIN cliente_juridico cj ON cj.idcliente = c.idcliente
+        WHERE REGEXP_REPLACE(COALESCE(cf.cpf, ''), '[^0-9]', '', 'g') = ANY($1)
+           OR REGEXP_REPLACE(COALESCE(cj.cnpj, ''), '[^0-9]', '', 'g') = ANY($1)`,
+        [validos],
+      );
+      const saida: Array<{ documento: string; idcliente: number }> = [];
+      for (const row of result.rows as Row[]) {
+        const idcliente = Number(row["idcliente"]);
+        if (!Number.isInteger(idcliente) || idcliente <= 0) continue;
+        const cpf = String(row["cpf_digitos"] ?? "");
+        const cnpj = String(row["cnpj_digitos"] ?? "");
+        const casados = new Set<string>();
+        if (vistos.has(cpf)) casados.add(cpf);
+        if (vistos.has(cnpj)) casados.add(cnpj);
+        for (const documento of casados) saida.push({ documento, idcliente });
+      }
+      return saida;
+    } finally {
+      client.release();
+    }
+  }
+
   async buscarRelacaoOrcamentoVenda(idorcamento: number): Promise<{ idvenda: number | null }> {
     this.logger.log(`buscarRelacaoOrcamentoVenda: idorcamento=${idorcamento}`);
     const pool = this.getPool();

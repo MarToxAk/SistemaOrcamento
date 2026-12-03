@@ -21,6 +21,11 @@ export interface NotaNfseLista {
   dataEmissao: string;
   titulos: number[];
   xml: SituacaoXml;
+  /** 'adn' = importada da Receita (Fase 60). Opcional para tolerar respostas antigas do backend. */
+  origem?: "sistema" | "adn";
+  cancelada?: boolean;
+  /** Nome do tomador lido do XML (notas importadas da Receita). */
+  tomadorNome?: string | null;
 }
 
 /**
@@ -60,6 +65,47 @@ export interface RespostaNotas {
 export const FRASE_LIMITE_NFSE = "Mostrando as 500 NFS-e mais recentes. Use o período para ver outras.";
 export const FRASE_LIMITE_NFE =
   "Mostrando as 500 NF-e mais recentes. Use o período, o cliente ou o número da nota para ver outras.";
+
+/** True quando a NFS-e foi importada da Receita (origem exatamente "adn"). */
+export function ehNotaDaReceita(nota: { origem?: unknown }): boolean {
+  return nota.origem === "adn";
+}
+
+/** False quando a nota nao tem cliente do Athos (idclienteAthos 0): nao mostrar o selo "#id". */
+export function clienteIdentificado(nota: { idclienteAthos: number }): boolean {
+  return nota.idclienteAthos > 0;
+}
+
+function contar(valor: unknown): number {
+  return typeof valor === "number" && Number.isFinite(valor) && valor > 0 ? Math.trunc(valor) : 0;
+}
+
+/** Mensagem do botao "Buscar notas na Receita" a partir do status HTTP e do corpo JSON (lido sem lancar). */
+export function mensagemBuscaReceita(status: number, corpo: unknown): { tipo: "sucesso" | "erro"; texto: string } {
+  if (status === 409) return { tipo: "erro", texto: "Já existe uma busca em andamento. Aguarde terminar." };
+  if (status === 502) {
+    return {
+      tipo: "erro",
+      texto: "Não foi possível consultar a Receita agora. Tente novamente em alguns minutos.",
+    };
+  }
+  if (status < 200 || status >= 300) {
+    return { tipo: "erro", texto: `Falha ao buscar notas na Receita (HTTP ${status}).` };
+  }
+  const o = corpo && typeof corpo === "object" ? (corpo as Record<string, unknown>) : {};
+  const resumo = o.resumo && typeof o.resumo === "object" ? (o.resumo as Record<string, unknown>) : {};
+  const adn = resumo.adn && typeof resumo.adn === "object" ? (resumo.adn as Record<string, unknown>) : {};
+  const novas = contar(adn.prestadorCriadas);
+  const atualizadas = contar(adn.prestadorAtualizadas);
+  let texto = `Busca concluída: ${novas} ${novas === 1 ? "nova" : "novas"}, ${atualizadas} ${
+    atualizadas === 1 ? "atualizada" : "atualizadas"
+  }.`;
+  const vinculo = resumo.vinculo && typeof resumo.vinculo === "object" ? (resumo.vinculo as Record<string, unknown>) : null;
+  if (vinculo) {
+    texto += ` ${contar(vinculo.vinculadas)} vinculada(s) ao título e ${contar(vinculo.sugestoes)} sugestão(ões) para revisar.`;
+  }
+  return { tipo: "sucesso", texto };
+}
 
 /** Numero de nota para o filtro exato (D-06): 1 a 15 digitos, senao vazio. */
 export function lerNumeroNota(valor: string | null | undefined): string {

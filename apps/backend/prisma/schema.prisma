@@ -369,8 +369,18 @@ model NfseEmitida {
   criadoEm       DateTime            @default(now())
   idvenda        Int?                // D-07: venda Athos que originou a NFS-e
   titulos        NfseEmitidaTitulo[]
+  /// Fase 60: 'sistema' (emitida pelo sistema) | 'adn' (recuperada do Ambiente de Dados Nacional).
+  origem         String              @default("sistema")
+  /// Fase 60: preenchido quando o ADN informa o evento de cancelamento da nota.
+  canceladaEm    DateTime?
+  /// Fase 60: documento (so digitos) e nome do tomador lidos do XML; idclienteAthos 0 = cliente nao identificado.
+  tomadorDocumento String?
+  tomadorNome      String?
+  /// Fase 60: ultima avaliacao de vinculo automatico com titulos do Contas a Receber (nulo = nunca avaliada).
+  vinculoVerificadoEm DateTime?
 
   @@index([idvenda])                 // D-23: busca eficiente de duplicidade por venda
+  @@index([chaveAcesso])             // Fase 60: dedupe/match por chave de acesso
 }
 
 model NfseEmitidaTitulo {
@@ -390,6 +400,85 @@ model NfseDfeSync {
   id           Int      @id @default(1)
   ultimoNsu    Int      @default(0)
   atualizadoEm DateTime @updatedAt
+}
+
+/// Fase 60: cursor por fonte da Distribuicao de DF-e (ex.: 'adn-nfse'), separado do NfseDfeSync id=1.
+/// ultimoNsu e BigInt: o NSU do ADN nao tem teto documentado.
+model DfeSincronizacao {
+  fonte            String    @id
+  ultimoNsu        BigInt    @default(0)
+  esperaAte        DateTime?
+  ultimaExecucaoEm DateTime?
+  ultimoErro       String?
+  ultimoResumo     Json?
+  atualizadoEm     DateTime  @updatedAt
+}
+
+/// Fase 60: trilha dos eventos de cancelamento do ADN (por NSU). Sem FK: sobrevive a remocao de notas;
+/// aplicadoEm nulo = evento pendente (a nota ainda nao foi importada).
+model NfseEventoAdn {
+  nsu        BigInt    @id
+  chaveNfse  String
+  tipoEvento String
+  dataEvento DateTime?
+  aplicadoEm DateTime?
+  criadoEm   DateTime  @default(now())
+
+  @@index([chaveNfse])
+  @@index([aplicadoEm])
+}
+
+/// Fase 60: sugestoes e auditoria de vinculo NFS-e importada -> titulo do Contas a Receber.
+/// Sem FK: cancelarNfseEmitida apaga NfseEmitida e a trilha nao pode bloquear isso (precedente: NfseLiberacao).
+/// motivo: unico | varios_titulos | varios_clientes | data_distante.
+/// status: pendente | confirmada | rejeitada | automatica | desfeita | obsoleta.
+model NfseSugestaoVinculo {
+  id               Int       @id @default(autoincrement())
+  nfseEmitidaId    Int
+  idcontareceber   Int
+  idclienteAthos   Int
+  valorTitulo      Decimal   @db.Decimal(12, 2)
+  vencimentoTitulo String?
+  motivo           String
+  status           String    @default("pendente")
+  criadoEm         DateTime  @default(now())
+  resolvidoEm      DateTime?
+
+  @@unique([nfseEmitidaId, idcontareceber])
+  @@index([status])
+  @@index([idcontareceber])
+}
+
+/// Fase 60: notas de ENTRADA (NFS-e em que a empresa e tomadora e, depois, NF-e de compra). Estrutura propria,
+/// fora de NfseEmitida e do Contas a Receber. Sem FK. tipo: nfse | nfe. origem: adn | sefaz | sefaz-hom
+/// (sefaz-hom = homologacao da SEFAZ, nunca exibida). cienciaStatus: pendente | enviada | erro | sem_necessidade;
+/// as colunas de ciencia so sao usadas pelos planos da SEFAZ.
+model NotaEntrada {
+  id                Int       @id @default(autoincrement())
+  tipo              String
+  origem            String
+  chaveAcesso       String    @unique
+  numero            String?
+  serie             String?
+  emitenteDocumento String?
+  emitenteNome      String?
+  valorTotal        Decimal?  @db.Decimal(12, 2)
+  dataEmissao       DateTime?
+  xml               String?   @db.Text
+  xmlCompleto       Boolean   @default(false)
+  nsu               BigInt?
+  canceladaEm       DateTime?
+  cienciaStatus     String?
+  cienciaEm         DateTime?
+  cienciaTentativas Int       @default(0)
+  cienciaUltimoErro String?
+  criadoEm          DateTime  @default(now())
+  atualizadoEm      DateTime  @updatedAt
+
+  @@index([dataEmissao])
+  @@index([tipo])
+  @@index([emitenteDocumento])
+  @@index([cienciaStatus])
 }
 
 enum PdfTemplateKind {

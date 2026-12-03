@@ -152,6 +152,13 @@ services:
       NFSE_NACIONAL_AMBIENTE: ${NFSE_NACIONAL_AMBIENTE}
       # Senha de liberacao da emissao de NFS-e sem pagamento integral (D-09). Padrao VAZIO = liberacao desligada.
       NFSE_OVERRIDE_PASSWORD: ${NFSE_OVERRIDE_PASSWORD:-}
+      # Busca diaria (04:10) das notas emitidas na Receita via ADN (Fase 60): somente o texto true liga; a busca e idempotente e so le a Receita.
+      NFSE_ADN_SYNC_ATIVA: ${NFSE_ADN_SYNC_ATIVA:-true}
+      # NF-e de compra via SEFAZ (Fase 60): nasce DESLIGADA; ligada, fala com a homologacao ate o ambiente ser definido como producao (so o texto exato).
+      NFE_DISTRIBUICAO_ATIVA: ${NFE_DISTRIBUICAO_ATIVA:-false}
+      NFE_DISTRIBUICAO_AMBIENTE: ${NFE_DISTRIBUICAO_AMBIENTE:-homologacao}
+      NFE_DISTRIBUICAO_CA_PEM: ${NFE_DISTRIBUICAO_CA_PEM:-}
+      NFE_DISTRIBUICAO_SOAP_VERSAO: ${NFE_DISTRIBUICAO_SOAP_VERSAO:-1.2}
       EMPRESA_NOME: ${EMPRESA_NOME}
       EMPRESA_CNPJ: ${EMPRESA_CNPJ}
       EMPRESA_ENDERECO: ${EMPRESA_ENDERECO}

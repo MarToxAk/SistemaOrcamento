@@ -43,6 +43,12 @@ export interface NotaNfseLista {
   dataEmissao: string;
   titulos: number[];
   xml: SituacaoXmlNfse;
+  /** 'adn' = importada da Receita (Fase 60); qualquer outro valor gravado vira 'sistema'. */
+  origem: "sistema" | "adn";
+  /** true quando a nota tem canceladaEm preenchida. */
+  cancelada: boolean;
+  /** Nome do tomador lido do XML (so notas importadas); null nas demais. */
+  tomadorNome: string | null;
 }
 
 export interface NotaNfeLista {
@@ -161,6 +167,9 @@ export class CobrancaNotasService {
         valorServico: true,
         dataEmissao: true,
         linkNfse: true,
+        origem: true,
+        canceladaEm: true,
+        tomadorNome: true,
         titulos: { select: { idcontareceber: true } },
       },
     });
@@ -189,11 +198,15 @@ export class CobrancaNotasService {
       id: n.id,
       numero: n.numeroNfse ?? null,
       idclienteAthos: n.idclienteAthos,
-      nomeCliente: nomeDe(n.idclienteAthos),
+      // Nota importada da Receita sem cliente do Athos: mostra o tomador lido do XML.
+      nomeCliente: n.idclienteAthos === 0 && n.tomadorNome ? n.tomadorNome : nomeDe(n.idclienteAthos),
       valor: Number(n.valorServico),
       dataEmissao: n.dataEmissao.toISOString(),
       titulos: n.titulos.map((t) => t.idcontareceber),
       xml: idsComXml.has(n.id) ? "salvo" : n.linkNfse ? "link" : "indisponivel",
+      origem: n.origem === "adn" ? "adn" : "sistema",
+      cancelada: n.canceladaEm != null,
+      tomadorNome: n.tomadorNome ?? null,
     }));
     const nfe: NotaNfeLista[] = nfeBase.map((n) => ({ ...n, nomeCliente: nomeDe(n.idclienteAthos) }));
 
