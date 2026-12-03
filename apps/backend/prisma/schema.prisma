@@ -412,6 +412,20 @@ model DfeSincronizacao {
   atualizadoEm     DateTime  @updatedAt
 }
 
+/// Fase 60: trilha dos eventos de cancelamento do ADN (por NSU). Sem FK: sobrevive a remocao de notas;
+/// aplicadoEm nulo = evento pendente (a nota ainda nao foi importada).
+model NfseEventoAdn {
+  nsu        BigInt    @id
+  chaveNfse  String
+  tipoEvento String
+  dataEvento DateTime?
+  aplicadoEm DateTime?
+  criadoEm   DateTime  @default(now())
+
+  @@index([chaveNfse])
+  @@index([aplicadoEm])
+}
+
 enum PdfTemplateKind {
   PRESET
   CUSTOM

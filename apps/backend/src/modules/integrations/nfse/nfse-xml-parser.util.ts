@@ -79,3 +79,30 @@ export function parseNfseXml(xml: string): ParsedNfse {
     tomadorNome: extractNome(toma),
   };
 }
+
+/** Fase 60: dados minimos de um documento EVENTO da Distribuicao de DF-e do ADN. */
+export interface ParsedEventoNfse {
+  /** chNFSe do evento; so quando tiver exatamente 50 digitos. */
+  chaveNfse: string | null;
+  /** dhEvento (senao dhProc); null quando ausente ou invalida. */
+  dataEvento: Date | null;
+  /** true quando existe o grupo e101101 (Cancelamento de NFS-e) no XML. */
+  ehCancelamentoXml: boolean;
+}
+
+/** Le chave, data e marcador de cancelamento de um evento. Nunca lanca excecao. */
+export function extrairEventoNfse(xml: string): ParsedEventoNfse {
+  try {
+    const texto = typeof xml === "string" ? xml : "";
+    const chaveRaw = extractTag(texto, "chNFSe");
+    const chaveNfse = chaveRaw && /^\d{50}$/.test(chaveRaw) ? chaveRaw : null;
+
+    const dhRaw = extractTag(texto, "dhEvento") ?? extractTag(texto, "dhProc");
+    const data = dhRaw ? new Date(dhRaw) : null;
+    const dataEvento = data && !Number.isNaN(data.getTime()) ? data : null;
+
+    return { chaveNfse, dataEvento, ehCancelamentoXml: /<e101101[\s>/]/.test(texto) };
+  } catch {
+    return { chaveNfse: null, dataEvento: null, ehCancelamentoXml: false };
+  }
+}
