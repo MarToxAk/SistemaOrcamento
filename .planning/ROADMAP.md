@@ -562,12 +562,21 @@ Plans:
 ### Phase 60: Recuperar notas emitidas na Receita (NFS-e Nacional ADN e NF-e)
 
 **Goal:** O sistema consulta a Receita/ambiente nacional e recupera as notas emitidas pelo CNPJ 62.391.927/0001-57: NFS-e via API de distribuicao do ADN (NFS-e Nacional, por NSU, com certificado A1) e, se viavel, NF-e via NFeDistribuicaoDFe/SEFAZ; importa XML/PDF, evita duplicatas pela chave, e vincula automaticamente (ou sugere vinculo) ao titulo do Contas a Receber.
-**Requirements**: TBD
+**Requirements**: REC60-01, REC60-02, REC60-03, REC60-04, REC60-05, REC60-06, REC60-07, REC60-08, REC60-09, REC60-10, REC60-11
 **Depends on:** Phase 59
-**Plans:** 0 plans
+**Plans:** 10 plans
 
 Plans:
-- [ ] TBD (run /gsd-plan-phase 60 to break down)
+- [ ] 60-01-PLAN.md — Tracer: importacao das NFS-e do ADN (prestador) com cursor proprio, migration aditiva (origem, canceladaEm, tomador), script de cadeia de migrations em Postgres descartavel e POST buscar-receita (Wave 1)
+- [ ] 60-02-PLAN.md — Lista de notas com selos Receita/Cancelada, tomador sem cliente e botao "Buscar notas na Receita" (Wave 2)
+- [ ] 60-03-PLAN.md — Eventos de cancelamento do ADN (canceladaEm, libera titulos) e DANFSe em horario de Brasilia (Wave 2)
+- [ ] 60-04-PLAN.md — Vinculo ao titulo: automatico so no caso unico (cliente + valor R$2,00 + data), sugestoes para confirmar, auditoria e desfazer (Wave 3)
+- [ ] 60-05-PLAN.md — Orquestrador unico (botao + job diario 04:10), trava entre processos, status da busca e flag NFSE_ADN_SYNC_ATIVA no deploy (Wave 4)
+- [ ] 60-07-PLAN.md — Notas de entrada: tabela NotaEntrada, NFS-e tomadora do ADN, cancelamento e rotas de lista/XML/PDF (Wave 4)
+- [ ] 60-06-PLAN.md — UI de sugestoes de vinculo (Vincular/Descartar/Desfazer) e linha de status da busca na pagina de notas (Wave 5)
+- [ ] 60-08-PLAN.md — Pagina Notas de Entrada com filtros, situacao e download de XML/PDF (Wave 5)
+- [ ] 60-09-PLAN.md — NF-e de compra via NFeDistribuicaoDFe (SEFAZ AN), cursor e espera 137/656 persistidos, atras da flag NFE_DISTRIBUICAO_ATIVA=false (Wave 5)
+- [ ] 60-10-PLAN.md — Ciencia da Operacao (210210) automatica, one-way, atras da mesma flag, e gate final da fase (Wave 6)
 
 ---
 
