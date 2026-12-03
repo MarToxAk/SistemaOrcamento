@@ -4,6 +4,8 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import PasswordGate from "@/components/password-gate";
 import AdminShell from "../admin-shell";
 import NotasFiscais from "../_componentes/notas-fiscais";
+import StatusBuscaReceita from "../_componentes/status-busca-receita";
+import SugestoesVinculo from "../_componentes/sugestoes-vinculo";
 import { lerData, lerInteiroPositivo, lerOpcao, lerTexto } from "../_shared/filtros-url";
 import { lerNumeroNota, mensagemBuscaReceita } from "../_shared/notas-util";
 import { CONFIG_NOTAS, lerOrdenacao, ordenacaoParaUrl } from "../_shared/ordenacao";
@@ -264,6 +266,11 @@ export default function NotasPage() {
             {mensagem.texto}
           </div>
         )}
+        <StatusBuscaReceita recarregarChave={recarregarChave} />
+        <SugestoesVinculo
+          recarregarChave={recarregarChave}
+          aoMudar={() => setRecarregarChave((k) => k + 1)}
+        />
         <Suspense
           fallback={
             <div className="text-center py-5">
