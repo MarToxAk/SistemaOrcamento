@@ -189,3 +189,68 @@ caso("situacaoVisualNfe combina cancelada, temXml e sessao (D-16, D-17)", () => 
   assert.deepEqual(n.situacaoVisualNfe({ idnota: 5, cancelada: false, temXml: false }, vazio), { cancelada: false, semXml: true });
   assert.deepEqual(n.situacaoVisualNfe({ idnota: 5, cancelada: false, temXml: true }, new Set([5])), { cancelada: false, semXml: true });
 });
+
+caso("ehNotaDaReceita so e true para origem adn", () => {
+  assert.equal(n.ehNotaDaReceita({ origem: "adn" }), true);
+  assert.equal(n.ehNotaDaReceita({ origem: "sistema" }), false);
+  assert.equal(n.ehNotaDaReceita({}), false);
+  assert.equal(n.ehNotaDaReceita({ origem: "ADN" }), false);
+  assert.equal(n.ehNotaDaReceita({ origem: 1 }), false);
+});
+
+caso("clienteIdentificado: 0 nao e cliente, id positivo e", () => {
+  assert.equal(n.clienteIdentificado({ idclienteAthos: 0 }), false);
+  assert.equal(n.clienteIdentificado({ idclienteAthos: 12 }), true);
+});
+
+caso("mensagemBuscaReceita: sucesso com plural correto", () => {
+  const um = n.mensagemBuscaReceita(200, { ok: true, resumo: { adn: { prestadorCriadas: 1, prestadorAtualizadas: 1 } } });
+  assert.deepEqual(um, { tipo: "sucesso", texto: "Busca concluída: 1 nova, 1 atualizada." });
+  const varias = n.mensagemBuscaReceita(200, { ok: true, resumo: { adn: { prestadorCriadas: 5, prestadorAtualizadas: 2 } } });
+  assert.deepEqual(varias, { tipo: "sucesso", texto: "Busca concluída: 5 novas, 2 atualizadas." });
+  const exemplo = n.mensagemBuscaReceita(200, { ok: true, resumo: { adn: { prestadorCriadas: 5, prestadorAtualizadas: 1 } } });
+  assert.equal(exemplo.texto, "Busca concluída: 5 novas, 1 atualizada.");
+});
+
+caso("mensagemBuscaReceita: vinculo opcional e null nao quebram", () => {
+  const com = n.mensagemBuscaReceita(200, {
+    ok: true,
+    resumo: { adn: { prestadorCriadas: 0, prestadorAtualizadas: 0 }, vinculo: { vinculadas: 2, sugestoes: 3 } },
+  });
+  assert.equal(com.tipo, "sucesso");
+  assert.equal(
+    com.texto,
+    "Busca concluída: 0 novas, 0 atualizadas. 2 vinculada(s) ao título e 3 sugestão(ões) para revisar.",
+  );
+  const nulo = n.mensagemBuscaReceita(200, {
+    ok: true,
+    resumo: { adn: { prestadorCriadas: 1, prestadorAtualizadas: 0 }, vinculo: null },
+  });
+  assert.equal(nulo.texto, "Busca concluída: 1 nova, 0 atualizadas.");
+});
+
+caso("mensagemBuscaReceita: erros 409, 502 e outros; corpo invalido nunca lanca", () => {
+  assert.deepEqual(n.mensagemBuscaReceita(409, null), {
+    tipo: "erro",
+    texto: "Já existe uma busca em andamento. Aguarde terminar.",
+  });
+  assert.deepEqual(n.mensagemBuscaReceita(502, { message: "x" }), {
+    tipo: "erro",
+    texto: "Não foi possível consultar a Receita agora. Tente novamente em alguns minutos.",
+  });
+  assert.deepEqual(n.mensagemBuscaReceita(500, undefined), {
+    tipo: "erro",
+    texto: "Falha ao buscar notas na Receita (HTTP 500).",
+  });
+  for (const ruim of [null, undefined, "x", 3, [], { resumo: 5 }, { resumo: { adn: null } }]) {
+    const r = n.mensagemBuscaReceita(200, ruim);
+    assert.ok(r.texto.length > 0);
+    n.mensagemBuscaReceita(500, ruim);
+  }
+});
+
+caso("normalizarRespostaNotas preserva origem, cancelada e tomadorNome", () => {
+  const nota = { tipo: "NFS-e", id: 1, origem: "adn", cancelada: true, tomadorNome: "ENOTEC" };
+  const r = n.normalizarRespostaNotas({ nfse: [nota] });
+  assert.deepEqual(r.nfse[0], nota);
+});
