@@ -1,40 +1,59 @@
-import { BadGatewayException, ConflictException, Controller, HttpCode, HttpStatus, Logger, Post } from "@nestjs/common";
+import {
+  BadGatewayException,
+  ConflictException,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Logger,
+  Post,
+} from "@nestjs/common";
 
-import { NfseAdnImportacaoService, ResumoImportacaoAdn } from "../integrations/nfse/nfse-adn-importacao.service";
+import { DfeReceitaService, StatusBuscaReceita } from "../integrations/nfse/dfe-receita.service";
+import { ResumoImportacaoAdn } from "../integrations/nfse/nfse-adn-importacao.service";
+import { ResumoVinculo } from "../integrations/nfse/nfse-vinculo.service";
 
 export interface ResumoBuscaReceita {
   adn: ResumoImportacaoAdn;
-  vinculo: unknown | null;
-  nfe: unknown | null;
+  vinculo: ResumoVinculo | null;
+  nfe: null;
 }
 
 /**
  * Busca de notas na Receita (Fase 60). Sem @Public: o InternalAuthGuard global exige x-internal-api-key.
- * O formato { ok, resumo: { adn, vinculo, nfe } } e o contrato estavel: o plano 60-05 troca a fonte por
- * um orquestrador sem mudar a forma da resposta e preenche vinculo/nfe.
+ * O botao e o job diario passam pelo mesmo orquestrador (DfeReceitaService), que garante execucao unica.
+ * O formato { ok, resumo: { adn, vinculo, nfe } } e o contrato estavel do plano 60-01.
  */
 @Controller("cobranca")
 export class CobrancaReceitaController {
   private readonly logger = new Logger(CobrancaReceitaController.name);
-  private emAndamento = false;
 
-  constructor(private readonly importacao: NfseAdnImportacaoService) {}
+  constructor(private readonly dfe: DfeReceitaService) {}
 
   @Post("notas/buscar-receita")
   @HttpCode(HttpStatus.OK)
   async buscar(): Promise<{ ok: true; resumo: ResumoBuscaReceita }> {
-    if (this.emAndamento) {
-      throw new ConflictException("Já existe uma busca em andamento.");
-    }
-    this.emAndamento = true;
+    let execucao: Awaited<ReturnType<DfeReceitaService["executar"]>>;
     try {
-      const adn = await this.importacao.importar();
-      return { ok: true, resumo: { adn, vinculo: null, nfe: null } };
+      execucao = await this.dfe.executar("manual");
     } catch (err) {
       this.logger.warn(`Busca na Receita falhou: ${err instanceof Error ? err.message : String(err)}`);
       throw new BadGatewayException("Não foi possível consultar a Receita agora. Tente novamente em alguns minutos.");
-    } finally {
-      this.emAndamento = false;
     }
+
+    if (!execucao.executou) {
+      throw new ConflictException("Já existe uma busca em andamento.");
+    }
+
+    const { adn, vinculo, nfe } = execucao.resultado;
+    if (!adn) {
+      throw new BadGatewayException("Não foi possível consultar a Receita agora. Tente novamente em alguns minutos.");
+    }
+    return { ok: true, resumo: { adn, vinculo, nfe } };
+  }
+
+  @Get("notas/buscar-receita/status")
+  async status(): Promise<StatusBuscaReceita> {
+    return this.dfe.status();
   }
 }

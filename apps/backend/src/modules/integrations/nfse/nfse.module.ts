@@ -3,6 +3,8 @@ import { Module } from "@nestjs/common";
 import { DatabaseModule } from "../../database/database.module";
 import { AthosModule } from "../athos/athos.module";
 import { ChatwootModule } from "../chatwoot/chatwoot.module";
+import { DfeReceitaJob } from "./dfe-receita.job";
+import { DfeReceitaService } from "./dfe-receita.service";
 import { DanfseNacionalPdfService } from "./danfse-nacional-pdf.service";
 import { DanfePdfService } from "./danfe-pdf.service";
 import { DanfsePdfService } from "./danfse-pdf.service";
@@ -25,6 +27,8 @@ import { NfseService } from "./nfse.service";
     NfseNacionalDistribuicaoService,
     NfseAdnImportacaoService,
     NfseVinculoService,
+    DfeReceitaService,
+    DfeReceitaJob,
   ],
   exports: [
     NfseService,
@@ -35,6 +39,7 @@ import { NfseService } from "./nfse.service";
     NfseNacionalDistribuicaoService,
     NfseAdnImportacaoService,
     NfseVinculoService,
+    DfeReceitaService,
   ],
 })
 export class NfseModule {}

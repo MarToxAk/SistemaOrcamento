@@ -1,6 +1,7 @@
 import "reflect-metadata";
 
 import { CHAVE_TRAVA_RETENCAO, CHAVE_TRAVA_RETRY } from "../../pesquisa/pesquisa-trava";
+import { DfeReceitaJob } from "./dfe-receita.job";
 import { CHAVE_TRAVA_DFE_RECEITA, DfeReceitaService, FONTE_VINCULO } from "./dfe-receita.service";
 
 const RESUMO_ADN = { lotes: 1, documentos: 3, prestadorCriadas: 2, prestadorAtualizadas: 1, ultimoNsu: 7 };
@@ -234,5 +235,60 @@ describe("DfeReceitaService.status", () => {
   it.each([undefined, "TRUE", "1", " true", "false"])("jobAtivo e false para %p", async (valor) => {
     const { servico } = montarServico({ env: { NFSE_ADN_SYNC_ATIVA: valor } });
     expect((await servico.status()).jobAtivo).toBe(false);
+  });
+});
+
+describe("DfeReceitaJob", () => {
+  function montarJob(valor: string | undefined, executar?: jest.Mock) {
+    const job = Object.create(DfeReceitaJob.prototype) as DfeReceitaJob;
+    const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    const dfe = { executar: executar ?? jest.fn(async () => ({ executou: true, resultado: RESULTADO })) };
+    const config = { get: jest.fn((chave: string) => (chave === "NFSE_ADN_SYNC_ATIVA" ? valor : undefined)) };
+    (job as any).logger = logger;
+    (job as any).dfe = dfe;
+    (job as any).config = config;
+    return { job, logger, dfe };
+  }
+
+  const RESULTADO = { adn: RESUMO_ADN, vinculo: RESUMO_VINCULO, nfe: null, erros: [] };
+
+  it.each([undefined, "TRUE", "1", " true", "false", "true "])("desligado com %p: nao chama o servico", async (valor) => {
+    const { job, dfe, logger } = montarJob(valor);
+    await expect(job.executar()).resolves.toBeNull();
+    expect(dfe.executar).not.toHaveBeenCalled();
+    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining("desligad"));
+  });
+
+  it("ligado com exatamente 'true' chama executar('job') e loga so contagens", async () => {
+    const { job, dfe, logger } = montarJob("true");
+    await expect(job.executar()).resolves.toEqual(RESULTADO);
+    expect(dfe.executar).toHaveBeenCalledWith("job");
+    const logs = JSON.stringify(logger.log.mock.calls);
+    expect(logs).toContain("criadas=2");
+    expect(logs).toContain("atualizadas=1");
+    expect(logs).toContain("vinculadas=1");
+    expect(logs).toContain("sugestoes=2");
+    expect(logs).toContain("erros=0");
+  });
+
+  it("busca em andamento: loga e devolve null", async () => {
+    const { job, logger } = montarJob("true", jest.fn(async () => ({ executou: false, motivo: "em_andamento" })));
+    await expect(job.executar()).resolves.toBeNull();
+    expect(JSON.stringify([...logger.log.mock.calls, ...logger.warn.mock.calls])).toContain("andamento");
+  });
+
+  it("excecao inesperada e capturada e logada so com a mensagem", async () => {
+    const { job, logger } = montarJob("true", jest.fn(async () => {
+      throw new Error("boom");
+    }));
+    await expect(job.executar()).resolves.toBeNull();
+    const logs = JSON.stringify(logger.error.mock.calls);
+    expect(logs).toContain("boom");
+    expect(logs).not.toContain("stack");
+  });
+
+  it("@Cron 10 4 * * * em America/Sao_Paulo com nome dfe-receita", () => {
+    const opcoes = Reflect.getMetadata("SCHEDULE_CRON_OPTIONS", DfeReceitaJob.prototype.executar);
+    expect(opcoes).toMatchObject({ name: "dfe-receita", timeZone: "America/Sao_Paulo", cronTime: "10 4 * * *" });
   });
 });
