@@ -111,3 +111,227 @@ describe("NfseAdnImportacaoService.importar - tracer", () => {
     expect(resumo.outrosDocumentos).toBe(1);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Laco completo, dedupe e cursor (tarefa 2)
+// ---------------------------------------------------------------------------
+const DIA = 24 * 60 * 60 * 1000;
+
+function xmlComNumero(numero: string, chave: string, dataIso: string, valor = "10.00"): string {
+  return XML_239.replace(/<nNFSe>239<\/nNFSe>/, `<nNFSe>${numero}</nNFSe>`)
+    .replace(CHAVE_239, chave)
+    .replace(/<dhProc>[^<]*<\/dhProc>/, `<dhProc>${dataIso}</dhProc>`)
+    .replace(/<vServ>[^<]*<\/vServ>/, `<vServ>${valor}</vServ>`);
+}
+
+function chaveFalsa(n: number): string {
+  return String(n).padStart(50, "0");
+}
+
+/** nfseEmitida em memoria + findFirst que avalia so os filtros usados pelo importador. */
+function nfseEmitidaComLinhas(linhas: Array<Record<string, any>>) {
+  const findFirst = jest.fn(async ({ where }: { where: Record<string, any> }) => {
+    return (
+      linhas.find((l) => {
+        if (typeof where.chaveAcesso === "string") return l.chaveAcesso === where.chaveAcesso;
+        if (where.numeroNfse !== undefined) {
+          if (l.numeroNfse !== where.numeroNfse) return false;
+          if (where.chaveAcesso === null && l.chaveAcesso != null) return false;
+          const t = l.dataEmissao.getTime();
+          return t >= where.dataEmissao.gte.getTime() && t <= where.dataEmissao.lte.getTime();
+        }
+        return false;
+      }) ?? null
+    );
+  });
+  return { findFirst, create: jest.fn(), update: jest.fn() };
+}
+
+describe("NfseAdnImportacaoService.importar - laco, dedupe e cursor", () => {
+  let cliente: { baixarDfe: jest.Mock };
+
+  beforeEach(() => {
+    cliente = { baixarDfe: jest.fn() };
+    criarClienteSefin.mockReset();
+    criarClienteSefin.mockReturnValue(cliente);
+  });
+
+  /** Chamadas de upsert que mexem no cursor (update com ultimoNsu), ignorando as de estado/erro. */
+  const upsertsDeCursor = (prisma: any) =>
+    prisma.dfeSincronizacao.upsert.mock.calls.filter((c: any[]) => c[0].update.ultimoNsu !== undefined);
+
+  it("dois lotes e depois E2220: para por E2220 e o cursor final e o ultimo NSU", async () => {
+    const { service, prisma } = makeService();
+    cliente.baixarDfe
+      .mockResolvedValueOnce({
+        statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+        documentos: [{ nsu: 3, tipoDocumento: "NFSE", xml: xmlComNumero("1", chaveFalsa(1), "2026-01-10T10:00:00-03:00") }],
+      })
+      .mockResolvedValueOnce({
+        statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+        documentos: [{ nsu: 9, tipoDocumento: "NFSE", xml: xmlComNumero("2", chaveFalsa(2), "2026-01-11T10:00:00-03:00") }],
+      })
+      .mockRejectedValueOnce(e2220());
+
+    const resumo = await service.importar();
+
+    expect(resumo.parouPor).toBe("E2220");
+    expect(resumo.lotes).toBe(2);
+    expect(resumo.prestadorCriadas).toBe(2);
+    expect(resumo.ultimoNsu).toBe(9);
+    expect(cliente.baixarDfe.mock.calls.map((c) => c[0])).toEqual([0, 4, 10]);
+    const cursores = upsertsDeCursor(prisma);
+    expect(cursores).toHaveLength(2);
+    expect(cursores[1][0].update.ultimoNsu).toBe(BigInt(9));
+    // resumo persistido ao final
+    const ultimo = prisma.dfeSincronizacao.upsert.mock.calls.at(-1)[0];
+    expect(ultimo.update.ultimoErro).toBeNull();
+    expect(ultimo.update.ultimoResumo).toMatchObject({ lotes: 2, parouPor: "E2220" });
+  });
+
+  it("falha ao gravar no lote 2: cursor fica no lote 1, ultimoErro persistido sem PEM e excecao relancada", async () => {
+    const { service, prisma } = makeService();
+    cliente.baixarDfe
+      .mockResolvedValueOnce({
+        statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+        documentos: [{ nsu: 3, tipoDocumento: "NFSE", xml: xmlComNumero("1", chaveFalsa(1), "2026-01-10T10:00:00-03:00") }],
+      })
+      .mockResolvedValueOnce({
+        statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+        documentos: [{ nsu: 9, tipoDocumento: "NFSE", xml: xmlComNumero("2", chaveFalsa(2), "2026-01-11T10:00:00-03:00") }],
+      });
+    const longo = "falha " + "x".repeat(400) + " -----BEGIN PRIVATE KEY----- segredo";
+    prisma.nfseEmitida.create.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error(longo));
+
+    await expect(service.importar()).rejects.toThrow("falha");
+
+    const cursores = upsertsDeCursor(prisma);
+    expect(cursores).toHaveLength(1);
+    expect(cursores[0][0].update.ultimoNsu).toBe(BigInt(3));
+    const registro = prisma.dfeSincronizacao.upsert.mock.calls.at(-1)[0];
+    expect(registro.update.ultimoErro.length).toBeLessThanOrEqual(300);
+    expect(registro.update.ultimoErro).not.toContain("BEGIN");
+    expect(registro.update.ultimoErro).not.toContain("segredo");
+  });
+
+  it("releitura com a mesma chave: completa so campos nulos; sem lacunas conta ja existente", async () => {
+    const { service, prisma } = makeService();
+    const linhas = [
+      { id: 1, numeroNfse: "239", chaveAcesso: CHAVE_239, xmlNacional: null, tomadorDocumento: null, tomadorNome: null, dataEmissao: new Date("2026-08-27T17:16:31-03:00") },
+      { id: 2, numeroNfse: "300", chaveAcesso: chaveFalsa(300), xmlNacional: "<x/>", tomadorDocumento: "1", tomadorNome: "N", dataEmissao: new Date("2026-08-28T10:00:00-03:00") },
+    ];
+    (prisma as any).nfseEmitida = nfseEmitidaComLinhas(linhas);
+    cliente.baixarDfe
+      .mockResolvedValueOnce({
+        statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+        documentos: [
+          { nsu: 1, tipoDocumento: "NFSE", xml: XML_239 },
+          { nsu: 2, tipoDocumento: "NFSE", xml: xmlComNumero("300", chaveFalsa(300), "2026-08-28T10:00:00-03:00") },
+        ],
+      })
+      .mockRejectedValueOnce(e2220());
+
+    const resumo = await service.importar();
+
+    expect(resumo.prestadorCriadas).toBe(0);
+    expect(resumo.prestadorAtualizadas).toBe(1);
+    expect(resumo.prestadorJaExistentes).toBe(1);
+    const nfse = (prisma as any).nfseEmitida;
+    expect(nfse.create).not.toHaveBeenCalled();
+    expect(nfse.update).toHaveBeenCalledTimes(1);
+    const upd = nfse.update.mock.calls[0][0];
+    expect(upd.where).toEqual({ id: 1 });
+    expect(Object.keys(upd.data).sort()).toEqual(["tomadorDocumento", "tomadorNome", "xmlNacional"]);
+  });
+
+  it("match por numero: linha sem chave com data a 2 dias recebe a chave; a 10 dias cria nova", async () => {
+    const base = new Date("2026-08-27T17:16:31-03:00");
+    const mkLinha = (dias: number) => ({
+      id: 5,
+      numeroNfse: "239",
+      chaveAcesso: null,
+      xmlNacional: null,
+      tomadorDocumento: null,
+      tomadorNome: null,
+      dataEmissao: new Date(base.getTime() - dias * DIA),
+    });
+
+    // 2 dias: casa
+    let ctx = makeService();
+    (ctx.prisma as any).nfseEmitida = nfseEmitidaComLinhas([mkLinha(2)]);
+    cliente.baixarDfe
+      .mockResolvedValueOnce({ statusProcessamento: "DOCUMENTOS_LOCALIZADOS", documentos: [{ nsu: 1, tipoDocumento: "NFSE", xml: XML_239 }] })
+      .mockRejectedValueOnce(e2220());
+    await ctx.service.importar();
+    expect((ctx.prisma as any).nfseEmitida.create).not.toHaveBeenCalled();
+    const upd = (ctx.prisma as any).nfseEmitida.update.mock.calls[0][0];
+    expect(upd.where).toEqual({ id: 5 });
+    expect(upd.data.chaveAcesso).toBe(CHAVE_239);
+    expect(upd.data.xmlNacional).toBe(XML_239);
+
+    // 10 dias: nao casa, cria linha nova
+    ctx = makeService();
+    (ctx.prisma as any).nfseEmitida = nfseEmitidaComLinhas([mkLinha(10)]);
+    cliente.baixarDfe
+      .mockResolvedValueOnce({ statusProcessamento: "DOCUMENTOS_LOCALIZADOS", documentos: [{ nsu: 1, tipoDocumento: "NFSE", xml: XML_239 }] })
+      .mockRejectedValueOnce(e2220());
+    const resumo = await ctx.service.importar();
+    expect((ctx.prisma as any).nfseEmitida.update).not.toHaveBeenCalled();
+    expect((ctx.prisma as any).nfseEmitida.create).toHaveBeenCalledTimes(1);
+    expect(resumo.prestadorCriadas).toBe(1);
+  });
+
+  it("lote vazio ou NENHUM_DOCUMENTO_LOCALIZADO para com SEM_DOCUMENTOS", async () => {
+    const { service } = makeService();
+    cliente.baixarDfe.mockResolvedValueOnce({ statusProcessamento: "NENHUM_DOCUMENTO_LOCALIZADO", documentos: [] });
+    const resumo = await service.importar();
+    expect(resumo.parouPor).toBe("SEM_DOCUMENTOS");
+    expect(resumo.lotes).toBe(1);
+  });
+
+  it("lote cujo maior NSU nao supera o cursor para com SEM_PROGRESSO", async () => {
+    const { service, prisma } = makeService();
+    prisma.dfeSincronizacao.findUnique.mockResolvedValue({ ultimoNsu: BigInt(50) });
+    cliente.baixarDfe.mockResolvedValueOnce({
+      statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+      documentos: [{ nsu: 40, tipoDocumento: "EVENTO", xml: "<evt/>" }],
+    });
+    const resumo = await service.importar();
+    expect(resumo.parouPor).toBe("SEM_PROGRESSO");
+    expect(cliente.baixarDfe).toHaveBeenCalledTimes(1);
+    expect(cliente.baixarDfe).toHaveBeenCalledWith(51, { cnpjConsulta: ALVO });
+    expect(upsertsDeCursor(prisma)).toHaveLength(0);
+  });
+
+  it("100 lotes cheios param com LIMITE_LOTES", async () => {
+    const { service } = makeService();
+    let n = 0;
+    cliente.baixarDfe.mockImplementation(async () => {
+      n += 1;
+      return { statusProcessamento: "DOCUMENTOS_LOCALIZADOS", documentos: [{ nsu: n, tipoDocumento: "EVENTO", xml: "<evt/>" }] };
+    });
+    const resumo = await service.importar();
+    expect(resumo.parouPor).toBe("LIMITE_LOTES");
+    expect(resumo.lotes).toBe(100);
+    expect(resumo.ultimoNsu).toBe(100);
+  });
+
+  it("XML ausente, maior que 5 MiB, sem numero ou sem valor conta invalidos e nao cria linha", async () => {
+    const { service, prisma } = makeService();
+    const gigante = "a".repeat(5 * 1024 * 1024 + 1);
+    cliente.baixarDfe
+      .mockResolvedValueOnce({
+        statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+        documentos: [
+          { nsu: 1, tipoDocumento: "NFSE" },
+          { nsu: 2, tipoDocumento: "NFSE", xml: gigante },
+          { nsu: 3, tipoDocumento: "NFSE", xml: XML_239.replace(/<nNFSe>239<\/nNFSe>/, "") },
+          { nsu: 4, tipoDocumento: "NFSE", xml: XML_239.replace(/<vServ>[^<]*<\/vServ>/, "").replace(/<vLiq>[^<]*<\/vLiq>/, "") },
+        ],
+      })
+      .mockRejectedValueOnce(e2220());
+    const resumo = await service.importar();
+    expect(resumo.invalidos).toBe(4);
+    expect(prisma.nfseEmitida.create).not.toHaveBeenCalled();
+  });
+});
