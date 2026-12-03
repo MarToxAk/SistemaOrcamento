@@ -309,6 +309,20 @@ describe("comTravaAdvisory (trava)", () => {
     expect($queryRaw.mock.calls[0][1]).toBe(520102);
   });
 
+  it("trava: $transaction e chamado como metodo do Prisma (o PrismaClient real depende do this)", async () => {
+    class PrismaComThis {
+      private readonly _engineConfig = { trava: true };
+      async $transaction(cb: (tx: unknown) => Promise<unknown>) {
+        const { trava } = this._engineConfig;
+        return cb({ $queryRaw: async () => [{ trava }] });
+      }
+    }
+    await expect(comTravaAdvisory(new PrismaComThis(), CHAVE_TRAVA_RETRY, async () => "ok")).resolves.toEqual({
+      executou: true,
+      resultado: "ok",
+    });
+  });
+
   it("trava: erro de fn propaga e a transacao e revertida", async () => {
     const { prisma } = prismaComTrava(true);
     await expect(
