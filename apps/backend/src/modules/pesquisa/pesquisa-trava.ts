@@ -40,14 +40,11 @@ export async function comTravaAdvisory<T>(
   chave: number,
   fn: () => Promise<T>,
 ): Promise<ResultadoTrava<T>> {
-  const transacionar = prisma.$transaction as (
-    callback: (tx: Transacao) => Promise<ResultadoTrava<T>>,
-    opcoes: typeof OPCOES_TRANSACAO,
-  ) => Promise<ResultadoTrava<T>>;
-
-  return transacionar(async (tx) => {
+  // Sempre como metodo (prisma.$transaction(...)): guardado numa variavel ele perde o `this` e o
+  // PrismaClient real lanca TypeError antes de abrir a transacao.
+  return prisma.$transaction(async (tx: Transacao): Promise<ResultadoTrava<T>> => {
     const linhas = await tx.$queryRaw`SELECT pg_try_advisory_xact_lock(${chave}) AS trava`;
-    if (!travaObtida(linhas)) return { executou: false as const };
-    return { executou: true as const, resultado: await fn() };
+    if (!travaObtida(linhas)) return { executou: false };
+    return { executou: true, resultado: await fn() };
   }, OPCOES_TRANSACAO);
 }
