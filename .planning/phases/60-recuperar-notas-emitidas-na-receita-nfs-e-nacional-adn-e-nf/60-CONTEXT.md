@@ -32,6 +32,12 @@ Fato importante do codigo: NfseNacionalDistribuicaoService.sincronizar() hoje so
 - Incluir nesta fase (resposta 7b): NFS-e tomador do ADN e NF-e de compra via NFeDistribuicaoDFe (SEFAZ AN, certificado A1, distNSU, respeitar limite de consultas/erro 656 consumo indevido).
 - Guardar em estrutura propria de notas de entrada (nao misturar com Contas a Receber); exibir em pagina/aba propria com download do XML. Sem lancamento automatico no Contas a Pagar do Athos.
 
+### NF-e de compra via SEFAZ (decisoes do usuario em 2026-12-03)
+- Manifestacao "Ciencia da Operacao" (evento 210210) AUTOMATICA para toda NF-e nova recebida como resumo (resNFe), para obter o procNFe completo (resposta 1a) — **Reversibility:** one-way — o evento fica registrado na SEFAZ em nome da empresa.
+- Toda a parte NF-e/SEFAZ (consulta + manifestacao) fica DESLIGADA por padrao atras de uma flag de configuracao (ex.: env NFE_DISTRIBUICAO_ATIVA=false), porque nao se sabe se outro sistema (Athos/contador) consome o mesmo NSU do CNPJ (resposta 2b). Com a flag desligada o job e o botao nao chamam a SEFAZ.
+- Aceito o limite de 90 dias da distribuicao da SEFAZ; notas mais antigas ficam fora (resposta 3a).
+- Respeitar cStat 137/656: espera de 1h persistida e compartilhada entre job e botao.
+
 ### Decided autonomously
 - [Sync] Q: "Cursor" → Selected: "Cursores separados por fonte (ADN e SEFAZ) e releitura inicial desde NSU 0 para o ADN" — estado interno
 - [Dedupe] Q: "Duplicidade" → Selected: "Chave de acesso unica; match com NfseEmitida existente por chave ou numeroNfse antes de inserir" — regra interna
