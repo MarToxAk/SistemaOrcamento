@@ -449,6 +449,38 @@ model NfseSugestaoVinculo {
   @@index([idcontareceber])
 }
 
+/// Fase 60: notas de ENTRADA (NFS-e em que a empresa e tomadora e, depois, NF-e de compra). Estrutura propria,
+/// fora de NfseEmitida e do Contas a Receber. Sem FK. tipo: nfse | nfe. origem: adn | sefaz | sefaz-hom
+/// (sefaz-hom = homologacao da SEFAZ, nunca exibida). cienciaStatus: pendente | enviada | erro | sem_necessidade;
+/// as colunas de ciencia so sao usadas pelos planos da SEFAZ.
+model NotaEntrada {
+  id                Int       @id @default(autoincrement())
+  tipo              String
+  origem            String
+  chaveAcesso       String    @unique
+  numero            String?
+  serie             String?
+  emitenteDocumento String?
+  emitenteNome      String?
+  valorTotal        Decimal?  @db.Decimal(12, 2)
+  dataEmissao       DateTime?
+  xml               String?   @db.Text
+  xmlCompleto       Boolean   @default(false)
+  nsu               BigInt?
+  canceladaEm       DateTime?
+  cienciaStatus     String?
+  cienciaEm         DateTime?
+  cienciaTentativas Int       @default(0)
+  cienciaUltimoErro String?
+  criadoEm          DateTime  @default(now())
+  atualizadoEm      DateTime  @updatedAt
+
+  @@index([dataEmissao])
+  @@index([tipo])
+  @@index([emitenteDocumento])
+  @@index([cienciaStatus])
+}
+
 enum PdfTemplateKind {
   PRESET
   CUSTOM
