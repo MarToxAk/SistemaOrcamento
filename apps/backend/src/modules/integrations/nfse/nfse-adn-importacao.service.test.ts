@@ -1,7 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { FONTE_ADN, NfseAdnImportacaoService, TIPOS_EVENTO_CANCELAMENTO } from "./nfse-adn-importacao.service";
+import {
+  FONTE_ADN,
+  FONTE_ADN_TOMADOR,
+  NfseAdnImportacaoService,
+  TAMANHO_MAXIMO_XML_BYTES,
+  TIPOS_EVENTO_CANCELAMENTO,
+} from "./nfse-adn-importacao.service";
 
 jest.mock("nfse-node/cliente", () => ({ criarClienteSefin: jest.fn() }), { virtual: true });
 
@@ -15,6 +21,12 @@ const ALVO = "62391927000157";
 function makeService() {
   const prisma = {
     nfseEmitida: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn(), update: jest.fn() },
+    notaEntrada: {
+      findMany: jest.fn().mockResolvedValue([]),
+      findUnique: jest.fn().mockResolvedValue(null),
+      create: jest.fn(),
+      update: jest.fn(),
+    },
     dfeSincronizacao: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn() },
     nfseEventoAdn: {
       upsert: jest.fn(),
@@ -36,6 +48,13 @@ function makeService() {
   };
   (service as any).prisma = prisma;
   return { service, prisma };
+}
+
+/** Chamadas de upsert de cursor (com ultimoNsu) de uma fonte. */
+function upsertDe(prisma: any, fonte: string) {
+  return prisma.dfeSincronizacao.upsert.mock.calls.filter(
+    (c: any[]) => c[0].where.fonte === fonte && c[0].update.ultimoNsu !== undefined,
+  );
 }
 
 function e2220() {
@@ -81,7 +100,7 @@ describe("NfseAdnImportacaoService.importar - tracer", () => {
     const ordemCreate = prisma.nfseEmitida.create.mock.invocationCallOrder[0];
     const ordemCursor = prisma.dfeSincronizacao.upsert.mock.invocationCallOrder[0];
     expect(ordemCursor).toBeGreaterThan(ordemCreate);
-    const up = prisma.dfeSincronizacao.upsert.mock.calls[0][0];
+    const up = upsertDe(prisma, FONTE_ADN)[0][0];
     expect(up.where).toEqual({ fonte: FONTE_ADN });
     expect(up.update.ultimoNsu).toBe(BigInt(7));
   });
@@ -98,7 +117,7 @@ describe("NfseAdnImportacaoService.importar - tracer", () => {
 
     await service.importar();
 
-    expect(prisma.dfeSincronizacao.upsert.mock.calls[0][0].update.ultimoNsu).toBe(BigInt(12));
+    expect(upsertDe(prisma, FONTE_ADN)[0][0].update.ultimoNsu).toBe(BigInt(12));
   });
 
   it("documento NFSE de outro emitente nao cria linha", async () => {
@@ -163,8 +182,7 @@ describe("NfseAdnImportacaoService.importar - laco, dedupe e cursor", () => {
   });
 
   /** Chamadas de upsert que mexem no cursor (update com ultimoNsu), ignorando as de estado/erro. */
-  const upsertsDeCursor = (prisma: any) =>
-    prisma.dfeSincronizacao.upsert.mock.calls.filter((c: any[]) => c[0].update.ultimoNsu !== undefined);
+  const upsertsDeCursor = (prisma: any) => upsertDe(prisma, FONTE_ADN);
 
   it("dois lotes e depois E2220: para por E2220 e o cursor final e o ultimo NSU", async () => {
     const { service, prisma } = makeService();
@@ -355,7 +373,11 @@ function xmlEventoCancelamento(chave: string, dhEvento = "2026-11-30T10:00:00-03
 }
 
 /** Prisma em memoria so com o que o tratamento de eventos usa (sem nfseEmitida.delete de proposito). */
-function prismaComEventos(notas: Array<Record<string, any>> = [], titulos: Array<{ nfseEmitidaId: number }> = []) {
+function prismaComEventos(
+  notas: Array<Record<string, any>> = [],
+  titulos: Array<{ nfseEmitidaId: number }> = [],
+  entradas: Array<Record<string, any>> = [],
+) {
   const eventos = new Map<string, Record<string, any>>();
   const chaveNsu = (n: bigint | number) => String(n);
   const prisma: Record<string, any> = {
@@ -398,10 +420,22 @@ function prismaComEventos(notas: Array<Record<string, any>> = [], titulos: Array
       }),
       count: jest.fn(async () => [...eventos.values()].filter((e) => e.aplicadoEm == null).length),
     },
+    notaEntrada: {
+      findMany: jest.fn(async ({ where }: any) => entradas.filter((n) => n.chaveAcesso === where.chaveAcesso)),
+      findUnique: jest.fn(async ({ where }: any) => entradas.find((n) => n.chaveAcesso === where.chaveAcesso) ?? null),
+      create: jest.fn(async ({ data }: any) => {
+        const n = { id: entradas.length + 1, canceladaEm: null, ...data };
+        entradas.push(n);
+        return n;
+      }),
+      update: jest.fn(async ({ where, data }: any) => {
+        Object.assign(entradas.find((n) => n.id === where.id)!, data);
+      }),
+    },
     dfeSincronizacao: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn() },
   };
   prisma.$transaction = jest.fn(async (cb: (tx: any) => Promise<unknown>) => cb(prisma));
-  return { prisma, notas, titulos, eventos };
+  return { prisma, notas, titulos, eventos, entradas };
 }
 
 function serviceCom(prisma: Record<string, any>) {
@@ -536,7 +570,233 @@ describe("NfseAdnImportacaoService.importar - eventos de cancelamento", () => {
 
     await expect(serviceCom(ctx.prisma).importar()).rejects.toThrow("db caiu");
 
-    const cursores = ctx.prisma.dfeSincronizacao.upsert.mock.calls.filter((c: any[]) => c[0].update.ultimoNsu !== undefined);
-    expect(cursores).toHaveLength(0);
+    expect(upsertDe(ctx.prisma, FONTE_ADN)).toHaveLength(0);
+    expect(upsertDe(ctx.prisma, FONTE_ADN_TOMADOR)).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Notas de entrada (60-07): somos TOMADOR; cursor proprio do tomador
+// ---------------------------------------------------------------------------
+const CHAVE_ENTRADA = "35204011111111000111550010000000771000000771000000";
+
+/** XML em que o emitente e outro CNPJ e o tomador (toma) e o alvo. */
+function xmlTomador(numero = "77", chave = CHAVE_ENTRADA): string {
+  return xmlComNumero(numero, chave, "2026-09-10T10:00:00-03:00", "250.00")
+    .replace("<emit><CNPJ>62391927000157</CNPJ>", "<emit><CNPJ>11111111000111</CNPJ>")
+    .replace(/(<toma>\s*)<CNPJ>[^<]*<\/CNPJ>/, `$1<CNPJ>${ALVO}</CNPJ>`);
+}
+
+describe("NfseAdnImportacaoService.importar - notas de entrada (tomador)", () => {
+  let cliente: { baixarDfe: jest.Mock };
+
+  beforeEach(() => {
+    cliente = { baixarDfe: jest.fn() };
+    criarClienteSefin.mockReset();
+    criarClienteSefin.mockReturnValue(cliente);
+  });
+
+  it("a fixture de tomador realmente tem emitente externo e tomador alvo", () => {
+    const xml = xmlTomador();
+    expect(xml).toContain("<emit><CNPJ>11111111000111</CNPJ>");
+    expect(xml).toMatch(new RegExp(`<toma>\\s*<CNPJ>${ALVO}</CNPJ>`));
+  });
+
+  it("documento em que somos tomador cria UMA NotaEntrada e reimportar nao duplica", async () => {
+    const ctx = prismaComEventos();
+    const service = serviceCom(ctx.prisma);
+    const doc = { nsu: 5, chaveAcesso: CHAVE_ENTRADA, tipoDocumento: "NFSE", xml: xmlTomador() };
+
+    cliente.baixarDfe.mockResolvedValueOnce({ statusProcessamento: "DOCUMENTOS_LOCALIZADOS", documentos: [doc] }).mockRejectedValueOnce(e2220());
+    const primeiro = await service.importar();
+
+    expect(ctx.entradas).toHaveLength(1);
+    expect(ctx.entradas[0]).toMatchObject({
+      tipo: "nfse",
+      origem: "adn",
+      chaveAcesso: CHAVE_ENTRADA,
+      numero: "77",
+      emitenteDocumento: "11111111000111",
+      valorTotal: 250,
+      xmlCompleto: true,
+      nsu: BigInt(5),
+    });
+    expect(ctx.entradas[0].xml).toBe(doc.xml);
+    expect(ctx.entradas[0].dataEmissao).toEqual(new Date("2026-09-10T10:00:00-03:00"));
+    expect(primeiro).toMatchObject({ entradasCriadas: 1, entradasJaExistentes: 0, outrosDocumentos: 0, prestadorCriadas: 0 });
+    expect(ctx.notas).toHaveLength(0);
+
+    cliente.baixarDfe.mockResolvedValueOnce({ statusProcessamento: "DOCUMENTOS_LOCALIZADOS", documentos: [doc] }).mockRejectedValueOnce(e2220());
+    const segundo = await service.importar();
+    expect(ctx.entradas).toHaveLength(1);
+    expect(ctx.prisma.notaEntrada.create).toHaveBeenCalledTimes(1);
+    expect(ctx.prisma.notaEntrada.update).not.toHaveBeenCalled();
+    expect(segundo).toMatchObject({ entradasCriadas: 0, entradasJaExistentes: 1 });
+  });
+
+  it("emitente alvo continua sendo prestador; terceiros sem relacao e chave invalida seguem as regras", async () => {
+    const ctx = prismaComEventos();
+    const terceiros = XML_239.replace("<emit><CNPJ>62391927000157</CNPJ>", "<emit><CNPJ>11111111000111</CNPJ>");
+    cliente.baixarDfe
+      .mockResolvedValueOnce({
+        statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+        documentos: [
+          { nsu: 1, chaveAcesso: CHAVE_239, tipoDocumento: "NFSE", xml: XML_239 },
+          { nsu: 2, chaveAcesso: "X", tipoDocumento: "NFSE", xml: terceiros },
+          { nsu: 3, chaveAcesso: "curta", tipoDocumento: "NFSE", xml: xmlTomador("78", "curta") },
+        ],
+      })
+      .mockRejectedValueOnce(e2220());
+    const resumo = await serviceCom(ctx.prisma).importar();
+    expect(resumo.prestadorCriadas).toBe(1);
+    expect(resumo.outrosDocumentos).toBe(1);
+    expect(resumo.invalidos).toBe(1);
+    expect(resumo.entradasCriadas).toBe(0);
+    expect(ctx.entradas).toHaveLength(0);
+  });
+
+  it("XML de tomador acima de 5 MiB: linha criada sem texto e xmlCompleto false", async () => {
+    const ctx = prismaComEventos();
+    const grande = xmlTomador().replace("</infNFSe>", `<pad>${"a".repeat(TAMANHO_MAXIMO_XML_BYTES)}</pad></infNFSe>`);
+    cliente.baixarDfe
+      .mockResolvedValueOnce({ statusProcessamento: "DOCUMENTOS_LOCALIZADOS", documentos: [{ nsu: 1, chaveAcesso: CHAVE_ENTRADA, tipoDocumento: "NFSE", xml: grande }] })
+      .mockRejectedValueOnce(e2220());
+    const resumo = await serviceCom(ctx.prisma).importar();
+    expect(ctx.entradas).toHaveLength(1);
+    expect(ctx.entradas[0].xml).toBeNull();
+    expect(ctx.entradas[0].xmlCompleto).toBe(false);
+    expect(resumo.entradasCriadas).toBe(1);
+  });
+
+  it("evento de cancelamento marca canceladaEm em NotaEntrada, nunca apaga, e evento sem nota fica pendente", async () => {
+    const ctx = prismaComEventos();
+    cliente.baixarDfe
+      .mockResolvedValueOnce({
+        statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+        documentos: [
+          { nsu: 1, chaveAcesso: CHAVE_ENTRADA, tipoDocumento: "NFSE", xml: xmlTomador() },
+          { nsu: 2, chaveAcesso: CHAVE_ENTRADA, tipoDocumento: "EVENTO", tipoEvento: "CANCELAMENTO", xml: xmlEventoCancelamento(CHAVE_ENTRADA) },
+          { nsu: 3, chaveAcesso: chaveFalsa(9), tipoDocumento: "EVENTO", tipoEvento: "CANCELAMENTO", xml: xmlEventoCancelamento(chaveFalsa(9)) },
+        ],
+      })
+      .mockRejectedValueOnce(e2220());
+    const resumo = await serviceCom(ctx.prisma).importar();
+    expect(ctx.entradas[0].canceladaEm).toEqual(new Date("2026-11-30T10:00:00-03:00"));
+    expect(ctx.eventos.get("2")!.aplicadoEm).toBeInstanceOf(Date);
+    expect(ctx.eventos.get("3")!.aplicadoEm).toBeUndefined();
+    expect(resumo).toMatchObject({ entradasCanceladas: 1, canceladasAplicadas: 0, eventosPendentes: 1 });
+    expect((ctx.prisma.notaEntrada as any).delete).toBeUndefined();
+    expect((ctx.prisma.nfseEmitida as any).delete).toBeUndefined();
+  });
+
+  it("evento cuja chave existe nas duas tabelas marca as duas", async () => {
+    const ctx = prismaComEventos(
+      [{ id: 1, chaveAcesso: CHAVE_ENTRADA, canceladaEm: null }],
+      [],
+      [{ id: 1, chaveAcesso: CHAVE_ENTRADA, canceladaEm: null }],
+    );
+    cliente.baixarDfe
+      .mockResolvedValueOnce({
+        statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+        documentos: [{ nsu: 2, chaveAcesso: CHAVE_ENTRADA, tipoDocumento: "EVENTO", tipoEvento: "CANCELAMENTO", xml: xmlEventoCancelamento(CHAVE_ENTRADA) }],
+      })
+      .mockRejectedValueOnce(e2220());
+    const resumo = await serviceCom(ctx.prisma).importar();
+    expect(ctx.notas[0].canceladaEm).toBeInstanceOf(Date);
+    expect(ctx.entradas[0].canceladaEm).toBeInstanceOf(Date);
+    expect(resumo).toMatchObject({ canceladasAplicadas: 1, entradasCanceladas: 1, eventosPendentes: 0 });
+  });
+});
+
+describe("NfseAdnImportacaoService.importar - cursor proprio do tomador", () => {
+  let cliente: { baixarDfe: jest.Mock };
+
+  beforeEach(() => {
+    cliente = { baixarDfe: jest.fn() };
+    criarClienteSefin.mockReset();
+    criarClienteSefin.mockReturnValue(cliente);
+  });
+
+  function comCursores(ctx: ReturnType<typeof prismaComEventos>, prestador: number | null, tomador: number | null) {
+    ctx.prisma.dfeSincronizacao.findUnique.mockImplementation(async ({ where }: any) => {
+      const v = where.fonte === FONTE_ADN ? prestador : where.fonte === FONTE_ADN_TOMADOR ? tomador : null;
+      return v == null ? null : { fonte: where.fonte, ultimoNsu: BigInt(v) };
+    });
+  }
+
+  it("ZERO LINHAS de tomador com prestador em 500: parte do NSU 0, captura tomador antigo e nao rebobina o prestador", async () => {
+    const ctx = prismaComEventos([
+      { id: 1, chaveAcesso: CHAVE_239, canceladaEm: null, numeroNfse: "239", xmlNacional: XML_239, tomadorDocumento: "1", tomadorNome: "N" },
+    ]);
+    comCursores(ctx, 500, null);
+    cliente.baixarDfe
+      .mockResolvedValueOnce({
+        statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+        documentos: [
+          { nsu: 10, chaveAcesso: CHAVE_239, tipoDocumento: "NFSE", xml: XML_239 },
+          { nsu: 20, chaveAcesso: CHAVE_ENTRADA, tipoDocumento: "NFSE", xml: xmlTomador() },
+        ],
+      })
+      .mockResolvedValueOnce({
+        statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+        ultimoNsu: 600,
+        documentos: [{ nsu: 600, tipoDocumento: "EVENTO", xml: "<evt/>" }],
+      })
+      .mockRejectedValueOnce(e2220());
+
+    const resumo = await serviceCom(ctx.prisma).importar();
+
+    expect(cliente.baixarDfe.mock.calls.map((c) => c[0])).toEqual([0, 21, 601]);
+    expect(resumo.tomadorCursorCriado).toBe(true);
+    expect(resumo.prestadorJaExistentes).toBe(1);
+    expect(ctx.notas).toHaveLength(1);
+    expect(ctx.entradas).toHaveLength(1);
+
+    // o cursor do prestador nunca recebe valor menor que 500
+    for (const c of upsertDe(ctx.prisma, FONTE_ADN)) {
+      expect(Number(c[0].update.ultimoNsu)).toBeGreaterThanOrEqual(500);
+    }
+    const tomador = upsertDe(ctx.prisma, FONTE_ADN_TOMADOR);
+    expect(tomador.length).toBeGreaterThan(0);
+    expect(tomador[0][0].create).toMatchObject({ fonte: FONTE_ADN_TOMADOR });
+    expect(tomador.at(-1)[0].update.ultimoNsu).toBe(BigInt(600));
+    expect(upsertDe(ctx.prisma, FONTE_ADN).at(-1)[0].update.ultimoNsu).toBe(BigInt(600));
+  });
+
+  it("os dois cursores em 500: leitura normal a partir do NSU 501 e tomadorCursorCriado false", async () => {
+    const ctx = prismaComEventos();
+    comCursores(ctx, 500, 500);
+    cliente.baixarDfe.mockRejectedValueOnce(e2220());
+    const resumo = await serviceCom(ctx.prisma).importar();
+    expect(cliente.baixarDfe.mock.calls.map((c) => c[0])).toEqual([501]);
+    expect(resumo.tomadorCursorCriado).toBe(false);
+  });
+
+  it("tomador em 300 e prestador em 500: parte do NSU 301 e o prestador nunca diminui", async () => {
+    const ctx = prismaComEventos();
+    comCursores(ctx, 500, 300);
+    cliente.baixarDfe
+      .mockResolvedValueOnce({
+        statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+        documentos: [{ nsu: 400, tipoDocumento: "EVENTO", xml: "<evt/>" }],
+      })
+      .mockRejectedValueOnce(e2220());
+    await serviceCom(ctx.prisma).importar();
+    expect(cliente.baixarDfe.mock.calls.map((c) => c[0])).toEqual([301, 401]);
+    expect(upsertDe(ctx.prisma, FONTE_ADN)).toHaveLength(0);
+    expect(upsertDe(ctx.prisma, FONTE_ADN_TOMADOR).at(-1)[0].update.ultimoNsu).toBe(BigInt(400));
+  });
+
+  it("falha no meio do lote nao move nenhum dos dois cursores", async () => {
+    const ctx = prismaComEventos();
+    comCursores(ctx, 500, null);
+    ctx.prisma.notaEntrada.create.mockRejectedValueOnce(new Error("db caiu"));
+    cliente.baixarDfe.mockResolvedValueOnce({
+      statusProcessamento: "DOCUMENTOS_LOCALIZADOS",
+      documentos: [{ nsu: 20, chaveAcesso: CHAVE_ENTRADA, tipoDocumento: "NFSE", xml: xmlTomador() }],
+    });
+    await expect(serviceCom(ctx.prisma).importar()).rejects.toThrow("db caiu");
+    expect(upsertDe(ctx.prisma, FONTE_ADN)).toHaveLength(0);
+    expect(upsertDe(ctx.prisma, FONTE_ADN_TOMADOR)).toHaveLength(0);
   });
 });
