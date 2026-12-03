@@ -57,13 +57,13 @@ O codigo atual nao serve para isso e precisa ser substituido na parte de cursor.
 
 Pontos novos que a pesquisa encontrou e que mudam o plano:
 
-1. **NF-e de entrada: janela de 90 dias.** O NT 2014.002 diz que documentos "estarão disponíveis para distribuição por até 90 dias após sua recepção pelo Ambiente Nacional" (texto lido localmente; o campo `ultNSU` da mesma NT fala em "no máximo nos últimos 3 meses" para NSU 0). Notas de compra mais antigas que isso nao podem ser recuperadas pela distribuicao. Isso limita a promessa "recuperar" da fase para NF-e.
-2. **NF-e: resumo primeiro, XML completo depois da manifestacao.** Sem uma manifestacao do destinatario ("Ciencia da Operacao", "Operacao nao Realizada" ou "Confirmacao de Operacao"), a SEFAZ devolve apenas o resumo (resNFe). Obter o XML completo (procNFe) exige um evento de manifestacao, que e uma escrita na SEFAZ em nome da empresa. Decisao do usuario (ver Open Questions).
-3. **NF-e: consumo indevido (cStat 656) bloqueia o CNPJ por 1 hora.** Consultar de novo depois de cStat 137 (nenhum documento) dentro de 1 hora gera 656. Qualquer outro consumidor do mesmo CNPJ (Athos, contador) com sequencia de NSU diferente tambem causa bloqueio. Precisa de cursor persistido e de trava.
-4. **A biblioteca nfse-node nao tem NF-e.** Nao existe lib Node mantida para NFeDistribuicaoDFe; os pacotes encontrados sao SUS por baixo download (ver Package Legitimacy Audit). A chamada SOAP com mTLS deve ser feita com `node:https` + `axios` (ja dependencias).
-5. **O bug do DANFSe (UTC) esta na biblioteca, nao no XML.** `formatadores.js` fixa `timeZone: 'UTC'` na renderizacao de data/hora. A correcao viavel e no nosso wrapper: deslocar as duas datas de emissao em -3 h antes de chamar `desenharDanfse`.
-6. **`nfse-node` expoe `listarEventos(chave)` e `baixarDfe(nsu, {cnpjConsulta, lote})`** e o proprio d.ts recomenda usar `resultado.ultimoNsu` em vez do maior NSU do lote. O codigo atual ignora esse campo.
-7. **Cancelamento nao tem coluna no NfseEmitida.** O modelo nao tem campo de situacao; o unico caminho atual de "cancelar" e o `DELETE` (`cancelarNfseEmitida` faz `tx.nfseEmitida.delete`). O EVENTO de cancelamento precisa de coluna nova (`canceladaEm`), nao de delete.
+1. **NF-e de entrada: janela de 90 dias.** RESOLVED: 1a automatic ciencia, behind flag (CONTEXT SEFAZ decisions). O NT 2014.002 diz que documentos "estarão disponíveis para distribuição por até 90 dias após sua recepção pelo Ambiente Nacional" (texto lido localmente; o campo `ultNSU` da mesma NT fala em "no máximo nos últimos 3 meses" para NSU 0). Notas de compra mais antigas que isso nao podem ser recuperadas pela distribuicao. Isso limita a promessa "recuperar" da fase para NF-e.
+2. **NF-e: resumo primeiro, XML completo depois da manifestacao.** RESOLVED: 2b flag NFE_DISTRIBUICAO_ATIVA default false (CONTEXT). Sem uma manifestacao do destinatario ("Ciencia da Operacao", "Operacao nao Realizada" ou "Confirmacao de Operacao"), a SEFAZ devolve apenas o resumo (resNFe). Obter o XML completo (procNFe) exige um evento de manifestacao, que e uma escrita na SEFAZ em nome da empresa. Decisao do usuario (ver Open Questions).
+3. **NF-e: consumo indevido (cStat 656) bloqueia o CNPJ por 1 hora.** RESOLVED: 3a 90-day limit accepted (CONTEXT). Consultar de novo depois de cStat 137 (nenhum documento) dentro de 1 hora gera 656. Qualquer outro consumidor do mesmo CNPJ (Athos, contador) com sequencia de NSU diferente tambem causa bloqueio. Precisa de cursor persistido e de trava.
+4. **A biblioteca nfse-node nao tem NF-e.** RESOLVED: first ADN document NSU 1 dated 2025-11-21 (CONTEXT [ADN]). Nao existe lib Node mantida para NFeDistribuicaoDFe; os pacotes encontrados sao SUS por baixo download (ver Package Legitimacy Audit). A chamada SOAP com mTLS deve ser feita com `node:https` + `axios` (ja dependencias).
+5. **O bug do DANFSe (UTC) esta na biblioteca, nao no XML.** RESOLVED: cert CN matches 62391927000157, valid to 2027-07-31 (CONTEXT [Cert]). `formatadores.js` fixa `timeZone: 'UTC'` na renderizacao de data/hora. A correcao viavel e no nosso wrapper: deslocar as duas datas de emissao em -3 h antes de chamar `desenharDanfse`.
+6. **`nfse-node` expoe `listarEventos(chave)` e `baixarDfe(nsu, {cnpjConsulta, lote})`** RESOLVED: AVC open, VEN overdue (CONTEXT [Athos]). e o proprio d.ts recomenda usar `resultado.ultimoNsu` em vez do maior NSU do lote. O codigo atual ignora esse campo.
+7. **Cancelamento nao tem coluna no NfseEmitida.** RESOLVED: fix in wrapper (CONTEXT [DANFSe]). O modelo nao tem campo de situacao; o unico caminho atual de "cancelar" e o `DELETE` (`cancelarNfseEmitida` faz `tx.nfseEmitida.delete`). O EVENTO de cancelamento precisa de coluna nova (`canceladaEm`), nao de delete.
 
 **Primary recommendation:** (a) estender NfseEmitida de forma aditiva (`origem`, `canceladaEm`, `tomadorDocumento`, `tomadorNome`, `idclienteAthos` opcional); (b) criar um importador ADN com cursor proprio `adn-nfse` iniciando em 0 e classificacao por documento (prestador, tomador, evento); (c) criar a tabela `NotaEntrada` e o cursor `sefaz-nfe` com cliente SOAP proprio, respeitando as esperas de 1 hora persistidas; (d) reusar `@Cron` com `timeZone: "America/Sao_Paulo"` e um botao manual que compartilha a mesma trava; (e) so implementar a manifestacao depois de decisao explicita do usuario.
 
@@ -462,7 +462,9 @@ Coluna `origem` como TEXT (nao enum) para manter aditividade. `BIGINT` para NSU:
 
 **If this table is empty:** N/A — ha 14 premissas acima; cada uma precisa de confirmacao antes de virar decisao travada.
 
-## Open Questions
+## Open Questions (RESOLVED)
+
+Resolved in 60-CONTEXT.md on 2026-12-03.
 
 1. **Manifestacao (Ciencia da Operacao) para NF-e de entrada (BLOQUEANTE para o XML das NF-e)**
    - O que sabemos: sem manifestacao o sistema recebe so o resumo (NT, texto local). A manifestacao e um evento de escrita na SEFAZ em nome da empresa.
@@ -489,7 +491,7 @@ Coluna `origem` como TEXT (nao enum) para manter aditividade. `BIGINT` para NSU:
 7. **Fuso do DANFSe (nao bloqueante, recomendacao)**
    - Aprovar o ajuste no wrapper (sem patch da lib). Alternativa: abrir issue na invoyx/nfse-node.
 
-8. **Escopo da tela de notas de entrada e das sugestoes (Claude's Discretion)**
+8. **Escopo da tela de notas de entrada e das sugestoes (Claude's Discretion)** RESOLVED: Claude's Discretion (CONTEXT).
    - Estrutura de tabela e tela e decisao do planner; nao precisa do usuario.
 
 ## Environment Availability
