@@ -20,6 +20,7 @@ const RESUMO_NFE = {
   ultimoNsu: "2",
   esperaAte: "2026-12-03T13:00:00.000Z",
 };
+const RESUMO_CIENCIAS = { status: "ok", enviadas: 2, duplicadas: 0, rejeitadas: 0, ignoradas: 0, interrompidoPorRede: false };
 const RESUMO_VINCULO = { avaliadas: 3, vinculadas: 1, sugestoes: 2, clientesIdentificados: 2, semCliente: 1, erros: 0 };
 
 function prismaComTrava(valor: unknown = true) {
@@ -45,6 +46,7 @@ function montarServico(
     pendentes?: number;
     nfe?: () => Promise<unknown>;
     cienciasHom?: number;
+    ciencia?: () => Promise<unknown>;
   } = {},
 ) {
   const importar = jest.fn(opcoes.adn ?? (async () => RESUMO_ADN));
@@ -53,6 +55,7 @@ function montarServico(
   const findUnique = jest.fn(async ({ where }: { where: { fonte: string } }) => opcoes.linhas?.[where.fonte] ?? null);
   const count = jest.fn(async () => opcoes.pendentes ?? 0);
   const consultar = jest.fn(opcoes.nfe ?? (async () => RESUMO_NFE));
+  const registrarCienciasPendentes = jest.fn(opcoes.ciencia ?? (async () => RESUMO_CIENCIAS));
   const countNota = jest.fn(async (_args: unknown) => opcoes.cienciasHom ?? 0);
   const prisma = {
     ...(opcoes.prisma ?? prismaComTrava()),
@@ -68,10 +71,11 @@ function montarServico(
     prisma as never,
     config as never,
     { consultar } as never,
+    { registrarCienciasPendentes } as never,
   );
   const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
   (servico as any).logger = logger;
-  return { servico, importar, processarPendentes, upsert, findUnique, count, logger, prisma, consultar, countNota };
+  return { servico, importar, processarPendentes, upsert, findUnique, count, logger, prisma, consultar, countNota, registrarCienciasPendentes };
 }
 
 describe("DfeReceitaService.executar", () => {
@@ -331,8 +335,8 @@ describe("DfeReceitaService: etapa de NF-e (Fase 60, plano 60-09)", () => {
     consultar.mockImplementation(async () => (ordem.push("nfe"), RESUMO_NFE));
     processarPendentes.mockImplementation(async () => (ordem.push("vinculo"), RESUMO_VINCULO));
     const r = await servico.executar("job");
-    expect(ordem).toEqual(["adn", "nfe", "vinculo"]);
-    expect(r).toEqual({ executou: true, resultado: { adn: RESUMO_ADN, vinculo: RESUMO_VINCULO, nfe: RESUMO_NFE, erros: [] } });
+    expect(ordem).toEqual(["adn", "nfe", "vinculo"]); // (a ciencia entra entre nfe e vinculo: ver o bloco do plano 60-10)
+    expect(r).toEqual({ executou: true, resultado: { adn: RESUMO_ADN, vinculo: RESUMO_VINCULO, nfe: { ...RESUMO_NFE, ciencias: RESUMO_CIENCIAS }, erros: [] } });
   });
 
   it("excecao da NF-e entra em erros como nfe, nfe fica nulo e ADN e vinculo seguem", async () => {
@@ -413,5 +417,72 @@ describe("DfeReceitaService: etapa de NF-e (Fase 60, plano 60-09)", () => {
     const { servico } = montarServico({ env: { NFE_DISTRIBUICAO_ATIVA: "true" } });
     const s = await servico.status();
     expect(s.nfe).toEqual({ ambiente: "homologacao", ultimaExecucaoEm: null, esperaAte: null, ultimoErro: null, resumo: null, cienciasHomologacao: 0 });
+  });
+});
+
+describe("DfeReceitaService: ciencia da NF-e (Fase 60, plano 60-10)", () => {
+  const LIGADA = { NFE_DISTRIBUICAO_ATIVA: "true" };
+
+  it("flag desligada (ausente ou diferente de true): a ciencia nao e chamada e nfe e nulo", async () => {
+    for (const valor of [undefined, "", "TRUE", "1", " true", "false"]) {
+      const { servico, registrarCienciasPendentes } = montarServico({ env: { NFE_DISTRIBUICAO_ATIVA: valor } });
+      const r = await servico.executar("manual");
+      expect(registrarCienciasPendentes).not.toHaveBeenCalled();
+      expect(r).toMatchObject({ executou: true, resultado: { nfe: null, erros: [] } });
+    }
+  });
+
+  it("ligada: ordem ADN, NF-e, ciencia, vinculo e nfe.ciencias recebe o resumo", async () => {
+    const { servico, importar, consultar, registrarCienciasPendentes, processarPendentes } = montarServico({ env: LIGADA });
+    const ordem: string[] = [];
+    importar.mockImplementation(async () => (ordem.push("adn"), RESUMO_ADN));
+    consultar.mockImplementation(async () => (ordem.push("nfe"), RESUMO_NFE));
+    registrarCienciasPendentes.mockImplementation(async () => (ordem.push("ciencia"), RESUMO_CIENCIAS));
+    processarPendentes.mockImplementation(async () => (ordem.push("vinculo"), RESUMO_VINCULO));
+    const r = await servico.executar("job");
+    expect(ordem).toEqual(["adn", "nfe", "ciencia", "vinculo"]);
+    expect(r).toEqual({
+      executou: true,
+      resultado: { adn: RESUMO_ADN, vinculo: RESUMO_VINCULO, nfe: { ...RESUMO_NFE, ciencias: RESUMO_CIENCIAS }, erros: [] },
+    });
+  });
+
+  it("a ciencia roda mesmo quando a consulta de NF-e devolveu aguarde", async () => {
+    const { servico, registrarCienciasPendentes } = montarServico({ env: LIGADA, nfe: async () => ({ ...RESUMO_NFE, status: "aguarde" }) });
+    const r = await servico.executar("manual");
+    expect(registrarCienciasPendentes).toHaveBeenCalledTimes(1);
+    expect(r).toMatchObject({ resultado: { erros: [], nfe: { status: "aguarde", ciencias: RESUMO_CIENCIAS } } });
+  });
+
+  it("excecao da ciencia entra em erros como ciencia, sem derrubar ADN, NF-e nem vinculo; log truncado e sem PEM", async () => {
+    const { servico, logger } = montarServico({
+      env: LIGADA,
+      ciencia: async () => {
+        throw new Error("x".repeat(500) + "-----BEGIN PRIVATE KEY----- abc");
+      },
+    });
+    const r = await servico.executar("manual");
+    expect(r).toEqual({
+      executou: true,
+      resultado: { adn: RESUMO_ADN, vinculo: RESUMO_VINCULO, nfe: { ...RESUMO_NFE, ciencias: null }, erros: ["ciencia"] },
+    });
+    const avisos = logger.warn.mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(avisos.some((m: string) => m.includes("ciencia"))).toBe(true);
+    expect(avisos.every((m: string) => m.length <= 400)).toBe(true);
+    expect(JSON.stringify([...logger.log.mock.calls, ...logger.warn.mock.calls])).not.toContain("-----BEGIN");
+  });
+
+  it("consulta de NF-e com excecao (nfe nulo): a ciencia ainda e tentada e so vai para o log", async () => {
+    const { servico, registrarCienciasPendentes, logger } = montarServico({
+      env: LIGADA,
+      nfe: async () => {
+        throw new Error("sefaz caiu");
+      },
+    });
+    const r = await servico.executar("manual");
+    expect(registrarCienciasPendentes).toHaveBeenCalledTimes(1);
+    expect(r).toEqual({ executou: true, resultado: { adn: RESUMO_ADN, vinculo: RESUMO_VINCULO, nfe: null, erros: ["nfe"] } });
+    const logs = JSON.stringify(logger.log.mock.calls);
+    expect(logs).toContain("ciencias=");
   });
 });

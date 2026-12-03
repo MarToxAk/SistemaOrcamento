@@ -14,6 +14,7 @@ import { PrismaService } from "../../database/prisma.service";
 import { comTravaAdvisory } from "../../pesquisa/pesquisa-trava";
 import { NfeDistribuicaoService, ResumoNfe } from "./nfe-distribuicao.service";
 import { AmbienteNfe, fonteNfe, lerAmbienteNfe, origemNfe } from "./nfe-distribuicao.util";
+import { NfeManifestacaoService, ResumoCiencias } from "./nfe-manifestacao.service";
 import { FONTE_ADN, NfseAdnImportacaoService, ResumoImportacaoAdn } from "./nfse-adn-importacao.service";
 import { NfseVinculoService, ResumoVinculo } from "./nfse-vinculo.service";
 
@@ -26,12 +27,15 @@ const MAX_ERRO = 300;
 
 export type OrigemBuscaReceita = "manual" | "job";
 
+/** Resumo da consulta de NF-e mais a ciencia da operacao (plano 60-10); ciencias e nulo se a ciencia falhou. */
+export type ResumoNfeComCiencias = ResumoNfe & { ciencias: ResumoCiencias | null };
+
 export interface ResultadoBuscaReceita {
   adn: ResumoImportacaoAdn | null;
   vinculo: ResumoVinculo | null;
   /** Preenchido so com NFE_DISTRIBUICAO_ATIVA === "true" (plano 60-09); nulo quando desligada ou em erro. */
-  nfe: ResumoNfe | null;
-  erros: Array<"adn" | "nfe" | "vinculo">;
+  nfe: ResumoNfeComCiencias | null;
+  erros: Array<"adn" | "nfe" | "ciencia" | "vinculo">;
 }
 
 export type ExecucaoReceita =
@@ -86,6 +90,7 @@ export class DfeReceitaService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly nfe: NfeDistribuicaoService,
+    private readonly ciencia: NfeManifestacaoService,
   ) {}
 
   async executar(origem: OrigemBuscaReceita): Promise<ExecucaoReceita> {
@@ -110,13 +115,25 @@ export class DfeReceitaService {
       this.logger.warn(`Busca na Receita (${origem}): importacao do ADN falhou: ${mensagem(err)}`);
     }
 
+    // Ciencia da operacao (plano 60-10): mesma flag da consulta de NF-e; roda mesmo com a consulta em
+    // "aguarde" ou com falha (podem existir resumos pendentes de execucoes anteriores).
+    let ciencias: ResumoCiencias | null = null;
     if (this.config.get<string>("NFE_DISTRIBUICAO_ATIVA") === "true") {
+      let nfe: ResumoNfe | null = null;
       try {
-        resultado.nfe = await this.nfe.consultar();
+        nfe = await this.nfe.consultar();
       } catch (err) {
         resultado.erros.push("nfe");
         this.logger.warn(`Busca na Receita (${origem}): consulta de NF-e falhou: ${mensagem(err)}`);
       }
+
+      try {
+        ciencias = await this.ciencia.registrarCienciasPendentes();
+      } catch (err) {
+        resultado.erros.push("ciencia");
+        this.logger.warn(`Busca na Receita (${origem}): ciencia de NF-e falhou: ${mensagem(err)}`);
+      }
+      if (nfe) resultado.nfe = { ...nfe, ciencias };
     }
 
     try {
@@ -130,7 +147,8 @@ export class DfeReceitaService {
     }
 
     this.logger.log(
-      `Busca na Receita (${origem}): adn=${resultado.adn ? "ok" : "falhou"} nfe=${resultado.nfe ? resultado.nfe.status : "nao"} vinculo=${resultado.vinculo ? "ok" : "falhou"} ` +
+      `Busca na Receita (${origem}): adn=${resultado.adn ? "ok" : "falhou"} nfe=${resultado.nfe ? resultado.nfe.status : "nao"} ` +
+        `ciencias=${ciencias ? `${ciencias.status}:${ciencias.enviadas + ciencias.duplicadas}/${ciencias.rejeitadas}` : "nao"} vinculo=${resultado.vinculo ? "ok" : "falhou"} ` +
         `erros=${resultado.erros.length}.`,
     );
     return resultado;
