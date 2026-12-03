@@ -152,6 +152,8 @@ services:
       NFSE_NACIONAL_AMBIENTE: ${NFSE_NACIONAL_AMBIENTE}
       # Senha de liberacao da emissao de NFS-e sem pagamento integral (D-09). Padrao VAZIO = liberacao desligada.
       NFSE_OVERRIDE_PASSWORD: ${NFSE_OVERRIDE_PASSWORD:-}
+      # Busca diaria (04:10) das notas emitidas na Receita via ADN (Fase 60): somente o texto true liga; a busca e idempotente e so le a Receita.
+      NFSE_ADN_SYNC_ATIVA: ${NFSE_ADN_SYNC_ATIVA:-true}
       EMPRESA_NOME: ${EMPRESA_NOME}
       EMPRESA_CNPJ: ${EMPRESA_CNPJ}
       EMPRESA_ENDERECO: ${EMPRESA_ENDERECO}
