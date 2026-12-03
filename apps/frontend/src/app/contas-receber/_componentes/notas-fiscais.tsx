@@ -14,6 +14,8 @@ import {
   NOTAS_POR_PAGINA,
   baixarArquivo,
   chaveNota,
+  clienteIdentificado,
+  ehNotaDaReceita,
   filtrarNotasExibicao,
   formatarDataEmissao,
   montarPayloadZip,
@@ -46,6 +48,8 @@ interface NotasFiscaisProps {
   mostrarCliente?: boolean;
   /** Acoes extras na coluna Acoes de cada NFS-e (ex.: Remover Anexo na aba do cliente). */
   acoesExtrasNfse?: (nota: NotaNfseLista, recarregar: () => void) => ReactNode;
+  /** Mudar este numero recarrega a lista (ex.: depois de "Buscar notas na Receita"). */
+  recarregarChave?: number;
 }
 
 interface MensagemStatus {
@@ -79,6 +83,7 @@ export default function NotasFiscais({
   onMudarOrdenacao,
   mostrarCliente = true,
   acoesExtrasNfse,
+  recarregarChave = 0,
 }: NotasFiscaisProps) {
   const [dados, setDados] = useState<RespostaNotas | null>(null);
   const [carregando, setCarregando] = useState(true);
@@ -127,7 +132,8 @@ export default function NotasFiscais({
         if (minha === requisicao.current) setCarregando(false);
       }
     },
-    [idclienteAthos, de, ate, numero],
+    // recarregarChave so existe para refazer a consulta quando o pai pede.
+    [idclienteAthos, de, ate, numero, recarregarChave],
   );
 
   useEffect(() => {
@@ -430,11 +436,22 @@ export default function NotasFiscais({
                             <td>
                               {seletor(chaveNfse(nota), `Selecionar ${rotuloNota}`)}
                             </td>
-                            <td className="small text-nowrap">{nota.numero ?? "—"}</td>
+                            <td className="small text-nowrap">
+                              {nota.numero ?? "—"}
+                              {ehNotaDaReceita(nota) && (
+                                <span className="pa-pill pa-pill-info ms-1" title="Importada da Receita (NFS-e Nacional)">
+                                  Receita
+                                </span>
+                              )}
+                              {nota.cancelada && <span className="pa-pill pa-pill-danger ms-1">Cancelada</span>}
+                            </td>
                             {mostrarCliente && (
                               <td className="pa-td-cliente">
-                                <span className="pa-id-badge">#{nota.idclienteAthos}</span>
-                                <span className="text-truncate" title={nota.nomeCliente}>
+                                {clienteIdentificado(nota) && <span className="pa-id-badge">#{nota.idclienteAthos}</span>}
+                                <span
+                                  className="text-truncate"
+                                  title={clienteIdentificado(nota) ? nota.nomeCliente : "Cliente não identificado no Athos"}
+                                >
                                   {nota.nomeCliente}
                                 </span>
                               </td>
