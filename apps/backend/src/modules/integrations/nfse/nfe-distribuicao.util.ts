@@ -217,8 +217,18 @@ export type DocumentoNfe =
 
 const TIPO_EVENTO_CANCELAMENTO = "110111";
 
+/**
+ * Chave de acesso da NF-e: 44 posicoes. Desde 07/2026 (NT 2014.002 v1.40) as 12 primeiras posicoes do CNPJ
+ * do emitente podem ter letras maiusculas; o resto da chave, inclusive os 2 DV do CNPJ, continua numerico.
+ */
+export function chaveNfeValida(chave: string): boolean {
+  return /^\d{6}[A-Z0-9]{12}\d{26}$/.test(chave);
+}
+
 function documentoDe(xml: string): string | null {
-  return soDigitosOuNull(tag(xml, "CNPJ")) ?? soDigitosOuNull(tag(xml, "CPF"));
+  const cnpj = tag(xml, "CNPJ");
+  if (cnpj && /^[A-Z0-9]{12}\d{2}$/.test(cnpj)) return cnpj;
+  return soDigitosOuNull(tag(xml, "CPF"));
 }
 
 function numeroDecimal(texto: string | null): number | null {
@@ -244,11 +254,14 @@ export function classificarDocumentoNfe(xml: string, schema: string, cnpjAlvo: s
 
   if (/^resNFe/i.test(nomeSchema)) {
     const chave = tag(xml, "chNFe") ?? "";
-    if (!/^\d{44}$/.test(chave)) return { tipo: "invalido" };
+    if (!chaveNfeValida(chave)) return { tipo: "invalido" };
     const emitente = documentoDe(xml);
     const nome = tag(xml, "xNome");
     return {
       tipo: "resumo",
+      // O resNFe nao traz o destinatario, e nao precisa: o Ambiente Nacional so distribui "Resumo de NF-e" ao
+      // destinatario (NT 2014.002 v1.40, tabela de distribuicao: emitente, transportador e terceiros = Nao).
+      // Transportador e autXML recebem a NF-e completa, e ali o destinatario e conferido.
       entrada: emitente !== alvo,
       chave,
       emitenteDocumento: emitente,
@@ -261,9 +274,9 @@ export function classificarDocumentoNfe(xml: string, schema: string, cnpjAlvo: s
   }
 
   if (/^procNFe|^nfeProc/i.test(nomeSchema)) {
-    const idInf = /Id="NFe(\d*)"/.exec(xml);
+    const idInf = /Id="NFe([A-Z0-9]*)"/.exec(xml);
     const chave = idInf ? idInf[1] : (tag(xml, "chNFe") ?? "");
-    if (!/^\d{44}$/.test(chave)) return { tipo: "invalido" };
+    if (!chaveNfeValida(chave)) return { tipo: "invalido" };
     const blocoEmit = tag(xml, "emit") ?? "";
     const blocoDest = tag(xml, "dest") ?? "";
     const emitente = documentoDe(blocoEmit);
@@ -284,7 +297,7 @@ export function classificarDocumentoNfe(xml: string, schema: string, cnpjAlvo: s
 
   if (/^resEvento|^procEventoNFe/i.test(nomeSchema)) {
     const chave = tag(xml, "chNFe") ?? "";
-    if (!/^\d{44}$/.test(chave)) return { tipo: "invalido" };
+    if (!chaveNfeValida(chave)) return { tipo: "invalido" };
     return { tipo: "evento", cancelamento: tag(xml, "tpEvento") === TIPO_EVENTO_CANCELAMENTO, chave };
   }
 

@@ -21,6 +21,7 @@ import { FONTE_SEFAZ_NFE, FONTE_SEFAZ_NFE_HOM, MAX_LOTES_NFE, NfeDistribuicaoSer
 import {
   LIMITE_DOCZIP_BYTES,
   cabecalhosSoap,
+  chaveNfeValida,
   classificarDocumentoNfe,
   descompactarDocZip,
   fonteNfe,
@@ -217,6 +218,31 @@ describe("classificarDocumentoNfe", () => {
   it("procNFe com destinatario diferente ou emitente igual ao alvo nao e entrada", () => {
     expect(classificarDocumentoNfe(procNFe({ dest: "11222333000181" }), "procNFe_v4.00.xsd", ALVO)).toMatchObject({ tipo: "completa", entrada: false });
     expect(classificarDocumentoNfe(procNFe({ emit: ALVO, dest: ALVO }), "procNFe_v4.00.xsd", ALVO)).toMatchObject({ entrada: false });
+  });
+
+  it("fornecedor com CNPJ alfanumerico: resumo, completa e cancelamento sao lidos, nunca invalidos", () => {
+    const emit = "12ABC34501DE35";
+    const chave = `352608${emit}550010000005731763559432`;
+    expect(chave).toHaveLength(44);
+    const esperado = { entrada: true, chave, emitenteDocumento: emit, numero: "573", serie: "001" };
+    expect(classificarDocumentoNfe(resNFe({ chave, emit }), "resNFe_v1.01.xsd", ALVO)).toMatchObject({ tipo: "resumo", ...esperado });
+    expect(classificarDocumentoNfe(procNFe({ chave, emit }), "procNFe_v4.00.xsd", ALVO)).toMatchObject({ tipo: "completa", ...esperado });
+    const evento = `<resEvento><chNFe>${chave}</chNFe><tpEvento>110111</tpEvento></resEvento>`;
+    expect(classificarDocumentoNfe(evento, "resEvento_v1.01.xsd", ALVO)).toEqual({ tipo: "evento", cancelamento: true, chave });
+  });
+
+  it("letra so e aceita na raiz/ordem do CNPJ; fora dali, minuscula ou marcacao XML e invalida", () => {
+    const validas = [CHAVE, "35260812ABC34501DE35550010000005731763559432"];
+    const invalidas = [
+      "A5260812ABC34501DE35550010000005731763559432",
+      "35260812ABC34501DEA5550010000005731763559432",
+      "35260812ABC34501DE3555001000000573176355943Z",
+      "35260812abc34501DE35550010000005731763559432",
+      "35260812<BC34501DE35550010000005731763559432",
+      "",
+    ];
+    for (const c of validas) expect(chaveNfeValida(c)).toBe(true);
+    for (const c of invalidas) expect(chaveNfeValida(c)).toBe(false);
   });
 
   it("evento 110111 e cancelamento; outros tpEvento nao", () => {

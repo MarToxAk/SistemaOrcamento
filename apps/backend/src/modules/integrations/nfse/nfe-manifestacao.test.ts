@@ -403,6 +403,15 @@ describe("NfeManifestacaoService.registrarCienciasPendentes", () => {
       expect(r).toMatchObject({ ignoradas: 1, enviadas: 1 });
     });
 
+    it("fornecedor com CNPJ alfanumerico recebe a ciencia com a chave exata", async () => {
+      const alfa = { id: 9, chaveAcesso: chaveDe(9, "12ABC34501DE35"), cienciaStatus: "pendente", cienciaTentativas: 0 };
+      const { servico } = montar({ candidatas: [alfa] });
+      post.mockResolvedValue(resposta(128, 135));
+      const r = await servico.registrarCienciasPendentes();
+      expect(corpoDoPost()).toContain(`<chNFe>${alfa.chaveAcesso}</chNFe>`);
+      expect(r).toMatchObject({ enviadas: 1, ignoradas: 0 });
+    });
+
     it("chave malformada nao gera evento: sem_necessidade e ignorada", async () => {
       const { servico, update } = montar({ candidatas: [{ id: 1, chaveAcesso: "123", cienciaStatus: "pendente", cienciaTentativas: 0 }] });
       const r = await servico.registrarCienciasPendentes();

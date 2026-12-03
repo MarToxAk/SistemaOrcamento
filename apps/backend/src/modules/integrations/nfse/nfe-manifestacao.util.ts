@@ -19,6 +19,8 @@
  */
 import { SignedXml } from "xml-crypto";
 
+import { chaveNfeValida } from "./nfe-distribuicao.util";
+
 export type VersaoSoapEvento = "1.1" | "1.2";
 
 export const TIPO_EVENTO_CIENCIA = "210210";
@@ -79,7 +81,7 @@ export function idEventoCiencia(chave: string): string {
 
 /** XML nao assinado (envEvento com um unico evento 210210). */
 export function montarEventoCiencia(p: ParamsEventoCiencia): string {
-  if (!/^\d{44}$/.test(p.chave)) throw new Error("Chave de acesso invalida para o evento de ciencia");
+  if (!chaveNfeValida(p.chave)) throw new Error("Chave de acesso invalida para o evento de ciencia");
   if (!/^\d{14}$/.test(p.cnpj)) throw new Error("CNPJ invalido para o evento de ciencia");
   if (p.tpAmb !== 1 && p.tpAmb !== 2) throw new Error("tpAmb invalido para o evento de ciencia");
   const idLote = String(p.idLote);
@@ -198,7 +200,7 @@ export function interpretarRetEnvEvento(xmlSoap: string): RetEnvEvento | null {
     eventos.push({
       cStat: inteiro(tag(inf, "cStat")),
       xMotivo: tag(inf, "xMotivo"),
-      chave: chave && /^\d{44}$/.test(chave) ? chave : null,
+      chave: chave && chaveNfeValida(chave) ? chave : null,
     });
   }
   return { cStatLote, xMotivoLote: tag(cabecalho, "xMotivo"), eventos };
