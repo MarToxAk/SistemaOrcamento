@@ -1,6 +1,7 @@
 // Checagem executavel das funcoes puras da revisao de vinculos e do status da busca na Receita (Fase 60, plano 60-06).
 // Requer Node >= 22.18 (type stripping de .ts). Uso: node apps/frontend/scripts/checar-receita.mjs
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 const [maior, menor] = process.versions.node.split(".").map(Number);
 if (maior < 22 || (maior === 22 && menor < 18)) {
@@ -321,6 +322,46 @@ caso("linhaStatusBusca mostra a NF-e so quando ha bloco nfe", () => {
   );
   assert.ok(falhou.includes(" A última consulta de NF-e falhou."));
   assert.ok(!falhou.includes("SEGREDO-NFE"));
+});
+
+// ---------- rotas (checagem estatica, T-60-25/T-60-26) ----------
+
+const ROTAS = {
+  status: "../src/app/api/cobranca/notas/buscar-receita/status/route.ts",
+  listar: "../src/app/api/cobranca/notas/sugestoes-vinculo/route.ts",
+  acao: "../src/app/api/cobranca/notas/sugestoes-vinculo/[id]/[acao]/route.ts",
+};
+
+function lerRota(chave) {
+  return readFileSync(new URL(ROTAS[chave], import.meta.url), "utf8");
+}
+
+for (const chave of Object.keys(ROTAS)) {
+  caso(`rota ${chave}: requireAdminSession antes do primeiro backendFetch`, () => {
+    const src = lerRota(chave);
+    const auth = src.indexOf("requireAdminSession(req)");
+    const chamada = src.indexOf("backendFetch(");
+    assert.ok(auth >= 0, "sem requireAdminSession(req)");
+    assert.ok(chamada >= 0, "sem backendFetch");
+    assert.ok(auth < chamada, "requireAdminSession deve vir antes de backendFetch");
+  });
+
+  caso(`rota ${chave}: nenhum corpo da requisicao e repassado ao backend`, () => {
+    const src = lerRota(chave);
+    assert.ok(!/req\.(json|text|formData|arrayBuffer)\s*\(/.test(src), "repassa corpo da requisicao");
+  });
+}
+
+caso("rota acao: lista branca fechada de acoes e id so com digitos", () => {
+  const src = lerRota("acao");
+  assert.ok(/\["confirmar",\s*"rejeitar",\s*"desfazer"\]/.test(src), "lista de acoes fora do padrao");
+  assert.ok(src.includes("/^\\d{1,10}$/"), "regex de id ausente");
+  assert.ok(src.includes('method: "POST"'));
+});
+
+caso("rota listar: so repassa status pendente ou automatica", () => {
+  const src = lerRota("listar");
+  assert.ok(src.includes('"pendente"') && src.includes('"automatica"'));
 });
 
 console.log("Todas as checagens de receita passaram.");
