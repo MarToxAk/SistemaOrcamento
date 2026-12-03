@@ -14,6 +14,23 @@ declare module "nfse-node/danfse" {
       incluirCanhoto?: boolean;
     },
   ): Promise<Buffer>;
+  /** Fase 60: dados lidos do XML (subconjunto usado pelo wrapper do DANFSe; o restante passa adiante intacto). */
+  export interface NfseLegivel {
+    competencia: Date;
+    dataHoraEmissaoNfse: Date;
+    dataHoraEmissaoDps: Date;
+    [k: string]: unknown;
+  }
+  export function lerNfse(xml: string): NfseLegivel;
+  export function desenharDanfse(
+    dados: NfseLegivel,
+    opcoes?: {
+      situacaoEspecial?: "Cancelada" | "Substituida";
+      resolverMunicipio?: (cod: string) => { nome: string; uf: string } | undefined;
+      logomarca?: Buffer;
+      incluirCanhoto?: boolean;
+    },
+  ): Promise<Buffer>;
 }
 declare module "nfse-node/cliente" {
   export interface DocumentoDistribuicao {

@@ -3,7 +3,7 @@ import { ConfigService } from "@nestjs/config";
 
 import { PrismaService } from "../../database/prisma.service";
 import { carregarCertNfseNacional } from "./nfse-nacional-cert.util";
-import { parseNfseXml } from "./nfse-xml-parser.util";
+import { extrairEventoNfse, parseNfseXml } from "./nfse-xml-parser.util";
 
 // ---------------------------------------------------------------------------
 // Importacao das NFS-e do ADN (Fase 60): le a Distribuicao de DF-e do ambiente
@@ -18,6 +18,15 @@ export const TAMANHO_MAXIMO_XML_BYTES = 5 * 1024 * 1024;
 const MAX_LOTES = 100;
 const JANELA_MATCH_NUMERO_MS = 2 * 24 * 60 * 60 * 1000;
 const LIMITE_ERRO = 300;
+const LIMITE_EVENTOS_PENDENTES = 1000;
+
+/** Tipos de evento do nfse-node (TipoEventoDistribuicao) que cancelam a NFS-e. */
+export const TIPOS_EVENTO_CANCELAMENTO: ReadonlySet<string> = new Set([
+  "CANCELAMENTO",
+  "CANCELAMENTO_POR_SUBSTITUICAO",
+  "CANCELAMENTO_DEFERIDO_ANALISE_FISCAL",
+  "CANCELAMENTO_POR_OFICIO",
+]);
 
 /** Mensagem de erro segura para persistir: sem PEM e truncada. */
 function mensagemSegura(err: unknown): string {
@@ -36,6 +45,7 @@ interface DocumentoDistribuicao {
   nsu?: number;
   chaveAcesso?: string;
   tipoDocumento: string;
+  tipoEvento?: string;
   xml?: string;
 }
 
@@ -47,6 +57,18 @@ export interface ResumoImportacaoAdn {
   prestadorJaExistentes: number;
   invalidos: number;
   outrosDocumentos: number;
+  /** Eventos de cancelamento gravados em NfseEventoAdn. */
+  eventosCancelamento: number;
+  /** Eventos que nao sao cancelamento (confirmacao, rejeicao etc.). */
+  eventosIgnorados: number;
+  /** Eventos de cancelamento sem chave valida de 50 digitos (ou sem NSU). */
+  eventosInvalidos: number;
+  /** Notas que receberam canceladaEm nesta execucao. */
+  canceladasAplicadas: number;
+  /** Vinculos NfseEmitidaTitulo removidos ao cancelar. */
+  titulosLiberados: number;
+  /** Eventos de cancelamento ainda sem nota correspondente ao fim da execucao. */
+  eventosPendentes: number;
   ultimoNsu: number;
   parouPor: "E2220" | "SEM_DOCUMENTOS" | "LIMITE_LOTES" | "SEM_PROGRESSO";
 }
@@ -86,6 +108,12 @@ export class NfseAdnImportacaoService {
       prestadorJaExistentes: 0,
       invalidos: 0,
       outrosDocumentos: 0,
+      eventosCancelamento: 0,
+      eventosIgnorados: 0,
+      eventosInvalidos: 0,
+      canceladasAplicadas: 0,
+      titulosLiberados: 0,
+      eventosPendentes: 0,
       ultimoNsu: cursorAtual,
       parouPor: "LIMITE_LOTES",
     };
@@ -116,6 +144,8 @@ export class NfseAdnImportacaoService {
           resumo.documentos++;
           await this.processarDocumento(doc, alvo, resumo);
         }
+        // Eventos pendentes (inclusive de execucoes anteriores) casam com notas recem importadas.
+        await this.aplicarCancelamentosPendentes(resumo);
 
         const maiorNsu = docs.reduce((max, d) => Math.max(max, d.nsu ?? 0), 0);
         const novoCursor = lote?.ultimoNsu != null && lote.ultimoNsu > maiorNsu ? lote.ultimoNsu : maiorNsu;
@@ -136,6 +166,9 @@ export class NfseAdnImportacaoService {
       throw err;
     }
 
+    await this.aplicarCancelamentosPendentes(resumo);
+    resumo.eventosPendentes = await this.prisma.nfseEventoAdn.count({ where: { aplicadoEm: null } });
+
     await this.prisma.dfeSincronizacao.upsert({
       where: { fonte: FONTE_ADN },
       create: { fonte: FONTE_ADN, ultimaExecucaoEm: new Date(), ultimoErro: null, ultimoResumo: { ...resumo } },
@@ -144,7 +177,8 @@ export class NfseAdnImportacaoService {
 
     this.logger.log(
       `Importacao ADN: ${resumo.lotes} lote(s), ${resumo.documentos} documento(s), ${resumo.prestadorCriadas} criada(s), ` +
-        `${resumo.prestadorAtualizadas} atualizada(s), parou por ${resumo.parouPor}`,
+        `${resumo.prestadorAtualizadas} atualizada(s), ${resumo.canceladasAplicadas} cancelada(s), ` +
+        `${resumo.eventosPendentes} evento(s) pendente(s), parou por ${resumo.parouPor}`,
     );
     return resumo;
   }
@@ -163,7 +197,72 @@ export class NfseAdnImportacaoService {
     }
   }
 
+  /**
+   * Evento do ADN: so cancelamento interessa. Grava a trilha em NfseEventoAdn (idempotente por NSU);
+   * a aplicacao na nota e feita por aplicarCancelamentosPendentes.
+   */
+  private async tratarEvento(doc: DocumentoDistribuicao, resumo: ResumoImportacaoAdn): Promise<void> {
+    const extraido = extrairEventoNfse(doc.xml ?? "");
+    const ehCancelamento = doc.tipoEvento ? TIPOS_EVENTO_CANCELAMENTO.has(doc.tipoEvento) : extraido.ehCancelamentoXml;
+    if (!ehCancelamento) {
+      resumo.eventosIgnorados++;
+      return;
+    }
+    const chave = extraido.chaveNfse ?? (doc.chaveAcesso && /^\d{50}$/.test(doc.chaveAcesso) ? doc.chaveAcesso : null);
+    if (!chave || doc.nsu == null) {
+      resumo.eventosInvalidos++;
+      return;
+    }
+    await this.prisma.nfseEventoAdn.upsert({
+      where: { nsu: BigInt(doc.nsu) },
+      create: {
+        nsu: BigInt(doc.nsu),
+        chaveNfse: chave,
+        tipoEvento: doc.tipoEvento ?? "CANCELAMENTO",
+        dataEvento: extraido.dataEvento,
+      },
+      update: {},
+    });
+    resumo.eventosCancelamento++;
+  }
+
+  /**
+   * Aplica os eventos de cancelamento ainda pendentes: marca canceladaEm (so nas notas ainda nao
+   * canceladas), remove os vinculos com titulos (o titulo volta a contar como "Sem nota") e marca o
+   * evento como aplicado. Nunca apaga NfseEmitida. Evento sem nota correspondente continua pendente.
+   */
+  private async aplicarCancelamentosPendentes(resumo: ResumoImportacaoAdn): Promise<void> {
+    const pendentes = await this.prisma.nfseEventoAdn.findMany({
+      where: { aplicadoEm: null },
+      orderBy: { nsu: "asc" },
+      take: LIMITE_EVENTOS_PENDENTES,
+    });
+    for (const evento of pendentes) {
+      const notas = await this.prisma.nfseEmitida.findMany({ where: { chaveAcesso: evento.chaveNfse } });
+      if (notas.length === 0) continue;
+
+      const quando = evento.dataEvento ?? new Date();
+      const idsNotas = notas.map((n) => n.id);
+      const ainda = notas.filter((n) => n.canceladaEm == null);
+      let liberados = 0;
+      await this.prisma.$transaction(async (tx) => {
+        for (const nota of ainda) {
+          await tx.nfseEmitida.update({ where: { id: nota.id }, data: { canceladaEm: quando } });
+        }
+        const removidos = await tx.nfseEmitidaTitulo.deleteMany({ where: { nfseEmitidaId: { in: idsNotas } } });
+        liberados = removidos.count;
+        await tx.nfseEventoAdn.update({ where: { nsu: evento.nsu }, data: { aplicadoEm: new Date() } });
+      });
+      resumo.canceladasAplicadas += ainda.length;
+      resumo.titulosLiberados += liberados;
+    }
+  }
+
   private async processarDocumento(doc: DocumentoDistribuicao, alvo: string, resumo: ResumoImportacaoAdn): Promise<void> {
+    if (doc.tipoDocumento === "EVENTO") {
+      await this.tratarEvento(doc, resumo);
+      return;
+    }
     if (doc.tipoDocumento !== "NFSE") {
       resumo.outrosDocumentos++;
       return;

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { parseNfseXml } from "./nfse-xml-parser.util";
+import { extrairEventoNfse, parseNfseXml } from "./nfse-xml-parser.util";
 
 const fixture = fs.readFileSync(path.join(__dirname, "__fixtures__", "nfse-nacional-239.xml"), "utf8");
 
@@ -45,5 +45,49 @@ describe("parseNfseXml - emitente e tomador (Fase 60)", () => {
     expect(p.emitenteNome).toBeNull();
     expect(p.tomadorDocumento).toBeNull();
     expect(p.tomadorNome).toBeNull();
+  });
+});
+
+describe("extrairEventoNfse (Fase 60)", () => {
+  const CHAVE = "35204001262391927000157000000000023926082610841077";
+
+  function xmlEvento(opcoes: { chave?: string; dhEvento?: string; dhProc?: string; cancelamento?: boolean } = {}): string {
+    const { chave = CHAVE, dhEvento, dhProc, cancelamento = true } = opcoes;
+    return (
+      "<evento><infEvento>" +
+      (dhProc ? `<dhProc>${dhProc}</dhProc>` : "") +
+      "<pedRegEvento><infPedReg>" +
+      (dhEvento ? `<dhEvento>${dhEvento}</dhEvento>` : "") +
+      (chave ? `<chNFSe>${chave}</chNFSe>` : "") +
+      (cancelamento ? "<e101101><xDesc>Cancelamento de NFS-e</xDesc><cMotivo>1</cMotivo></e101101>" : "<e105102><xDesc>Confirmacao</xDesc></e105102>") +
+      "</infPedReg></pedRegEvento></infEvento></evento>"
+    );
+  }
+
+  it("le chave, dhEvento e marcador de cancelamento", () => {
+    const e = extrairEventoNfse(xmlEvento({ dhEvento: "2026-11-30T10:00:00-03:00" }));
+    expect(e.chaveNfse).toBe(CHAVE);
+    expect(e.dataEvento?.toISOString()).toBe(new Date("2026-11-30T10:00:00-03:00").toISOString());
+    expect(e.ehCancelamentoXml).toBe(true);
+  });
+
+  it("sem dhEvento usa dhProc; sem nenhum devolve data nula", () => {
+    const comProc = extrairEventoNfse(xmlEvento({ dhProc: "2026-12-01T12:00:00Z" }));
+    expect(comProc.dataEvento?.toISOString()).toBe("2026-12-01T12:00:00.000Z");
+    expect(extrairEventoNfse(xmlEvento()).dataEvento).toBeNull();
+  });
+
+  it("chNFSe ausente ou com tamanho diferente de 50 digitos devolve chave nula", () => {
+    expect(extrairEventoNfse(xmlEvento({ chave: "" })).chaveNfse).toBeNull();
+    expect(extrairEventoNfse(xmlEvento({ chave: CHAVE.slice(1) })).chaveNfse).toBeNull();
+    expect(extrairEventoNfse(xmlEvento({ chave: CHAVE + "1" })).chaveNfse).toBeNull();
+    expect(extrairEventoNfse(xmlEvento({ chave: "A".repeat(50) })).chaveNfse).toBeNull();
+  });
+
+  it("evento sem e101101 nao e cancelamento; texto vazio ou invalido nunca lanca", () => {
+    expect(extrairEventoNfse(xmlEvento({ cancelamento: false })).ehCancelamentoXml).toBe(false);
+    for (const lixo of ["", "nao e xml", "<a><b>"]) {
+      expect(extrairEventoNfse(lixo)).toEqual({ chaveNfse: null, dataEvento: null, ehCancelamentoXml: false });
+    }
   });
 });
