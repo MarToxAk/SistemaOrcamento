@@ -69,3 +69,57 @@ describe("NFSE_ADN_SYNC_ATIVA: codigo x deploy (Fase 60, plano 60-05)", () => {
     }
   });
 });
+
+describe("NFE_DISTRIBUICAO_*: codigo x deploy (Fase 60, plano 60-09)", () => {
+  const PADROES: Array<[string, string]> = [
+    ["NFE_DISTRIBUICAO_ATIVA", "false"],
+    ["NFE_DISTRIBUICAO_AMBIENTE", "homologacao"],
+    ["NFE_DISTRIBUICAO_CA_PEM", ""],
+    ["NFE_DISTRIBUICAO_SOAP_VERSAO", "1.2"],
+  ];
+  const escapar = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  for (const arquivo of COMPOSES) {
+    it.each(PADROES)(`${arquivo}: %s com padrao %p em exatamente uma linha`, (nome, padrao) => {
+      const regex = new RegExp(`^\\s+${nome}:\\s+\\$\\{${nome}:-${escapar(padrao)}\\}\\s*$`, "gm");
+      const texto = ler(arquivo);
+      expect(contar(texto, regex)).toBe(1);
+      expect(contar(texto, new RegExp(nome, "g"))).toBe(2); // chave + referencia ${...}
+    });
+  }
+
+  it("stack.env.example tem exatamente uma linha por variavel com o padrao seguro", () => {
+    const texto = ler("deploy/stack.env.example");
+    for (const [nome, padrao] of PADROES) {
+      expect(contar(texto, new RegExp(`^${nome}=${escapar(padrao)}\\s*$`, "gm"))).toBe(1);
+      expect(contar(texto, new RegExp(`^${nome}=`, "gm"))).toBe(1);
+    }
+  });
+
+  it("stack.env.example documenta o outro consumidor do NSU, a janela de 90 dias e o gate de homologacao", () => {
+    const linhas = ler("deploy/stack.env.example").split("\n");
+    const bloco = (nome: string) => {
+      const i = linhas.findIndex((l) => l.startsWith(`${nome}=`));
+      expect(linhas[i - 1]).toMatch(/^#/);
+      let ini = i;
+      while (ini > 0 && linhas[ini - 1].startsWith("#")) ini--;
+      return linhas.slice(ini, i).join("\n").toLowerCase();
+    };
+    const ativa = bloco("NFE_DISTRIBUICAO_ATIVA");
+    expect(ativa).toContain("nsu");
+    expect(ativa).toContain("90 dias");
+    const ambiente = bloco("NFE_DISTRIBUICAO_AMBIENTE");
+    expect(ambiente).toContain("homologacao");
+    expect(ambiente).toContain("producao");
+    expect(ambiente).toContain("ciencia da operacao");
+    expect(ambiente).toContain("60-10");
+  });
+
+  it("nenhum PEM ou segredo nos arquivos de deploy e o .env.example local nao liga a consulta", () => {
+    for (const arquivo of [...COMPOSES, "deploy/stack.env.example"]) {
+      expect(ler(arquivo)).not.toContain("-----BEGIN");
+    }
+    expect(ler(".env.example")).not.toMatch(/^NFE_DISTRIBUICAO_ATIVA=true/m);
+    expect(ler(".env.example")).not.toMatch(/^NFE_DISTRIBUICAO_AMBIENTE=producao/m);
+  });
+});

@@ -5,6 +5,21 @@ import { DfeReceitaJob } from "./dfe-receita.job";
 import { CHAVE_TRAVA_DFE_RECEITA, DfeReceitaService, FONTE_VINCULO } from "./dfe-receita.service";
 
 const RESUMO_ADN = { lotes: 1, documentos: 3, prestadorCriadas: 2, prestadorAtualizadas: 1, ultimoNsu: 7 };
+const RESUMO_NFE = {
+  status: "ok",
+  ambiente: "homologacao",
+  parouPor: "sem_mais",
+  lotes: 1,
+  documentos: 2,
+  entradasCriadas: 2,
+  entradasCompletadas: 0,
+  resumosPendentesCiencia: 2,
+  eventosCancelamento: 0,
+  ignorados: 0,
+  invalidos: 0,
+  ultimoNsu: "2",
+  esperaAte: "2026-12-03T13:00:00.000Z",
+};
 const RESUMO_VINCULO = { avaliadas: 3, vinculadas: 1, sugestoes: 2, clientesIdentificados: 2, semCliente: 1, erros: 0 };
 
 function prismaComTrava(valor: unknown = true) {
@@ -28,6 +43,8 @@ function montarServico(
     env?: Record<string, string | undefined>;
     linhas?: Record<string, unknown>;
     pendentes?: number;
+    nfe?: () => Promise<unknown>;
+    cienciasHom?: number;
   } = {},
 ) {
   const importar = jest.fn(opcoes.adn ?? (async () => RESUMO_ADN));
@@ -35,10 +52,13 @@ function montarServico(
   const upsert = jest.fn(async () => ({}));
   const findUnique = jest.fn(async ({ where }: { where: { fonte: string } }) => opcoes.linhas?.[where.fonte] ?? null);
   const count = jest.fn(async () => opcoes.pendentes ?? 0);
+  const consultar = jest.fn(opcoes.nfe ?? (async () => RESUMO_NFE));
+  const countNota = jest.fn(async (_args: unknown) => opcoes.cienciasHom ?? 0);
   const prisma = {
     ...(opcoes.prisma ?? prismaComTrava()),
     dfeSincronizacao: { upsert, findUnique },
     nfseSugestaoVinculo: { count },
+    notaEntrada: { count: countNota },
   };
   const env = opcoes.env ?? {};
   const config = { get: jest.fn((chave: string) => env[chave]) };
@@ -47,10 +67,11 @@ function montarServico(
     { processarPendentes } as never,
     prisma as never,
     config as never,
+    { consultar } as never,
   );
   const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
   (servico as any).logger = logger;
-  return { servico, importar, processarPendentes, upsert, findUnique, count, logger, prisma };
+  return { servico, importar, processarPendentes, upsert, findUnique, count, logger, prisma, consultar, countNota };
 }
 
 describe("DfeReceitaService.executar", () => {
@@ -290,5 +311,107 @@ describe("DfeReceitaJob", () => {
   it("@Cron 10 4 * * * em America/Sao_Paulo com nome dfe-receita", () => {
     const opcoes = Reflect.getMetadata("SCHEDULE_CRON_OPTIONS", DfeReceitaJob.prototype.executar);
     expect(opcoes).toMatchObject({ name: "dfe-receita", timeZone: "America/Sao_Paulo", cronTime: "10 4 * * *" });
+  });
+});
+
+describe("DfeReceitaService: etapa de NF-e (Fase 60, plano 60-09)", () => {
+  it("flag desligada (ausente ou diferente de true): nao chama o servico de NF-e, nfe nulo", async () => {
+    for (const valor of [undefined, "", "TRUE", "1", " true", "false"]) {
+      const { servico, consultar } = montarServico({ env: { NFE_DISTRIBUICAO_ATIVA: valor } });
+      const r = await servico.executar("manual");
+      expect(consultar).not.toHaveBeenCalled();
+      expect(r).toEqual({ executou: true, resultado: { adn: RESUMO_ADN, vinculo: RESUMO_VINCULO, nfe: null, erros: [] } });
+    }
+  });
+
+  it("ligada: ordem ADN, NF-e, vinculo e resultado.nfe recebe o resumo", async () => {
+    const { servico, importar, consultar, processarPendentes } = montarServico({ env: { NFE_DISTRIBUICAO_ATIVA: "true" } });
+    const ordem: string[] = [];
+    importar.mockImplementation(async () => (ordem.push("adn"), RESUMO_ADN));
+    consultar.mockImplementation(async () => (ordem.push("nfe"), RESUMO_NFE));
+    processarPendentes.mockImplementation(async () => (ordem.push("vinculo"), RESUMO_VINCULO));
+    const r = await servico.executar("job");
+    expect(ordem).toEqual(["adn", "nfe", "vinculo"]);
+    expect(r).toEqual({ executou: true, resultado: { adn: RESUMO_ADN, vinculo: RESUMO_VINCULO, nfe: RESUMO_NFE, erros: [] } });
+  });
+
+  it("excecao da NF-e entra em erros como nfe, nfe fica nulo e ADN e vinculo seguem", async () => {
+    const { servico, logger } = montarServico({
+      env: { NFE_DISTRIBUICAO_ATIVA: "true" },
+      nfe: async () => {
+        throw new Error("sefaz caiu -----BEGIN PRIVATE KEY----- abc");
+      },
+    });
+    const r = await servico.executar("manual");
+    expect(r).toEqual({ executou: true, resultado: { adn: RESUMO_ADN, vinculo: RESUMO_VINCULO, nfe: null, erros: ["nfe"] } });
+    const logs = JSON.stringify([...logger.log.mock.calls, ...logger.warn.mock.calls, ...logger.error.mock.calls]);
+    expect(logs).not.toContain("-----BEGIN");
+  });
+
+  it.each(["aguarde", "desligada"])("status %s da NF-e nao e erro", async (status) => {
+    const { servico } = montarServico({ env: { NFE_DISTRIBUICAO_ATIVA: "true" }, nfe: async () => ({ ...RESUMO_NFE, status }) });
+    const r = await servico.executar("manual");
+    expect(r).toMatchObject({ executou: true, resultado: { erros: [], nfe: { status } } });
+  });
+
+  it("falha do ADN com NF-e ligada ainda consulta a NF-e e roda o vinculo", async () => {
+    const { servico, consultar, processarPendentes } = montarServico({
+      env: { NFE_DISTRIBUICAO_ATIVA: "true" },
+      adn: async () => {
+        throw new Error("adn fora");
+      },
+    });
+    const r = await servico.executar("manual");
+    expect(consultar).toHaveBeenCalledTimes(1);
+    expect(processarPendentes).toHaveBeenCalledTimes(1);
+    expect(r).toMatchObject({ resultado: { adn: null, nfe: RESUMO_NFE, erros: ["adn"] } });
+  });
+
+  it("status().nfe e nulo com a flag desligada e nao consulta notaEntrada", async () => {
+    const { servico, countNota } = montarServico({ cienciasHom: 5 });
+    expect((await servico.status()).nfe).toBeNull();
+    expect(countNota).not.toHaveBeenCalled();
+  });
+
+  it("status().nfe ligada le a linha do ambiente atual (homologacao por padrao) e conta cienciasHomologacao", async () => {
+    const quando = new Date("2026-12-03T10:00:00.000Z");
+    const espera = new Date("2026-12-03T11:00:00.000Z");
+    const { servico, findUnique, countNota } = montarServico({
+      env: { NFE_DISTRIBUICAO_ATIVA: "true" },
+      cienciasHom: 2,
+      linhas: {
+        "sefaz-nfe-hom": { ultimoNsu: BigInt("9007199254740993"), esperaAte: espera, ultimaExecucaoEm: quando, ultimoErro: "x".repeat(400), ultimoResumo: RESUMO_NFE },
+        "sefaz-nfe": { ultimoNsu: BigInt(1), esperaAte: null, ultimaExecucaoEm: null, ultimoErro: "producao", ultimoResumo: null },
+      },
+    });
+    const s = await servico.status();
+    expect(findUnique).toHaveBeenCalledWith({ where: { fonte: "sefaz-nfe-hom" } });
+    expect(findUnique).not.toHaveBeenCalledWith({ where: { fonte: "sefaz-nfe" } });
+    expect(s.nfe).toEqual({
+      ambiente: "homologacao",
+      ultimaExecucaoEm: quando.toISOString(),
+      esperaAte: espera.toISOString(),
+      ultimoErro: "x".repeat(300),
+      resumo: RESUMO_NFE,
+      cienciasHomologacao: 2,
+    });
+    expect(countNota).toHaveBeenCalledWith({ where: { origem: "sefaz-hom", cienciaStatus: "enviada" } });
+    expect(() => JSON.stringify(s)).not.toThrow();
+  });
+
+  it("status().nfe com NFE_DISTRIBUICAO_AMBIENTE=producao le a linha sefaz-nfe", async () => {
+    const { servico, findUnique } = montarServico({
+      env: { NFE_DISTRIBUICAO_ATIVA: "true", NFE_DISTRIBUICAO_AMBIENTE: "producao" },
+      linhas: { "sefaz-nfe": { ultimoNsu: BigInt(3), esperaAte: null, ultimaExecucaoEm: null, ultimoErro: null, ultimoResumo: null } },
+    });
+    const s = await servico.status();
+    expect(findUnique).toHaveBeenCalledWith({ where: { fonte: "sefaz-nfe" } });
+    expect(s.nfe).toMatchObject({ ambiente: "producao", esperaAte: null, resumo: null });
+  });
+
+  it("status().nfe com linha ausente devolve nulos mas ambiente preenchido", async () => {
+    const { servico } = montarServico({ env: { NFE_DISTRIBUICAO_ATIVA: "true" } });
+    const s = await servico.status();
+    expect(s.nfe).toEqual({ ambiente: "homologacao", ultimaExecucaoEm: null, esperaAte: null, ultimoErro: null, resumo: null, cienciasHomologacao: 0 });
   });
 });

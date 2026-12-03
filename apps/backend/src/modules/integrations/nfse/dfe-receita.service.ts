@@ -12,6 +12,8 @@ import { ConfigService } from "@nestjs/config";
 
 import { PrismaService } from "../../database/prisma.service";
 import { comTravaAdvisory } from "../../pesquisa/pesquisa-trava";
+import { NfeDistribuicaoService, ResumoNfe } from "./nfe-distribuicao.service";
+import { AmbienteNfe, fonteNfe, lerAmbienteNfe, origemNfe } from "./nfe-distribuicao.util";
 import { FONTE_ADN, NfseAdnImportacaoService, ResumoImportacaoAdn } from "./nfse-adn-importacao.service";
 import { NfseVinculoService, ResumoVinculo } from "./nfse-vinculo.service";
 
@@ -27,9 +29,9 @@ export type OrigemBuscaReceita = "manual" | "job";
 export interface ResultadoBuscaReceita {
   adn: ResumoImportacaoAdn | null;
   vinculo: ResumoVinculo | null;
-  /** O plano 60-09 troca este tipo ao ligar a SEFAZ. */
-  nfe: null;
-  erros: Array<"adn" | "vinculo">;
+  /** Preenchido so com NFE_DISTRIBUICAO_ATIVA === "true" (plano 60-09); nulo quando desligada ou em erro. */
+  nfe: ResumoNfe | null;
+  erros: Array<"adn" | "nfe" | "vinculo">;
 }
 
 export type ExecucaoReceita =
@@ -42,17 +44,26 @@ export interface EstadoFonteReceita {
   resumo: unknown;
 }
 
+/** Estado da consulta de NF-e no ambiente atual (consumido pela UI do plano 60-06). */
+export interface StatusNfe extends EstadoFonteReceita {
+  ambiente: AmbienteNfe;
+  esperaAte: string | null;
+  /** Notas de homologacao com ciencia enviada: evidencia do gate antes de producao (plano 60-10). */
+  cienciasHomologacao: number;
+}
+
 export interface StatusBuscaReceita {
   emAndamento: boolean;
   jobAtivo: boolean;
   adn: (EstadoFonteReceita & { ultimoNsu: string }) | null;
   vinculo: EstadoFonteReceita | null;
-  nfe: null;
+  nfe: StatusNfe | null;
   sugestoesPendentes: number;
 }
 
 type LinhaSincronizacao = {
   ultimoNsu?: bigint | number | null;
+  esperaAte?: Date | null;
   ultimaExecucaoEm?: Date | null;
   ultimoErro?: string | null;
   ultimoResumo?: unknown;
@@ -74,6 +85,7 @@ export class DfeReceitaService {
     private readonly vinculo: NfseVinculoService,
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly nfe: NfeDistribuicaoService,
   ) {}
 
   async executar(origem: OrigemBuscaReceita): Promise<ExecucaoReceita> {
@@ -98,6 +110,15 @@ export class DfeReceitaService {
       this.logger.warn(`Busca na Receita (${origem}): importacao do ADN falhou: ${mensagem(err)}`);
     }
 
+    if (this.config.get<string>("NFE_DISTRIBUICAO_ATIVA") === "true") {
+      try {
+        resultado.nfe = await this.nfe.consultar();
+      } catch (err) {
+        resultado.erros.push("nfe");
+        this.logger.warn(`Busca na Receita (${origem}): consulta de NF-e falhou: ${mensagem(err)}`);
+      }
+    }
+
     try {
       resultado.vinculo = await this.vinculo.processarPendentes({ limite: LIMITE_VINCULO });
       await this.gravarVinculo(resultado.vinculo, null);
@@ -109,7 +130,7 @@ export class DfeReceitaService {
     }
 
     this.logger.log(
-      `Busca na Receita (${origem}): adn=${resultado.adn ? "ok" : "falhou"} vinculo=${resultado.vinculo ? "ok" : "falhou"} ` +
+      `Busca na Receita (${origem}): adn=${resultado.adn ? "ok" : "falhou"} nfe=${resultado.nfe ? resultado.nfe.status : "nao"} vinculo=${resultado.vinculo ? "ok" : "falhou"} ` +
         `erros=${resultado.erros.length}.`,
     );
     return resultado;
@@ -145,8 +166,24 @@ export class DfeReceitaService {
         ? { ...this.estado(linhaAdn as LinhaSincronizacao), ultimoNsu: String(linhaAdn.ultimoNsu ?? 0) }
         : null,
       vinculo: linhaVinculo ? this.estado(linhaVinculo as LinhaSincronizacao) : null,
-      nfe: null,
+      nfe: await this.statusNfe(),
       sugestoesPendentes,
+    };
+  }
+
+  private async statusNfe(): Promise<StatusNfe | null> {
+    if (this.config.get<string>("NFE_DISTRIBUICAO_ATIVA") !== "true") return null;
+    const ambiente = lerAmbienteNfe(this.config.get<string>("NFE_DISTRIBUICAO_AMBIENTE"));
+    const [linha, cienciasHomologacao] = await Promise.all([
+      this.prisma.dfeSincronizacao.findUnique({ where: { fonte: fonteNfe(ambiente) } }),
+      this.prisma.notaEntrada.count({ where: { origem: origemNfe("homologacao"), cienciaStatus: "enviada" } }),
+    ]);
+    const dados = linha as LinhaSincronizacao | null;
+    return {
+      ambiente,
+      ...(dados ? this.estado(dados) : { ultimaExecucaoEm: null, ultimoErro: null, resumo: null }),
+      esperaAte: dados?.esperaAte ? dados.esperaAte.toISOString() : null,
+      cienciasHomologacao,
     };
   }
 
