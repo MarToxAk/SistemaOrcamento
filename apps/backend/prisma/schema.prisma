@@ -369,8 +369,16 @@ model NfseEmitida {
   criadoEm       DateTime            @default(now())
   idvenda        Int?                // D-07: venda Athos que originou a NFS-e
   titulos        NfseEmitidaTitulo[]
+  /// Fase 60: 'sistema' (emitida pelo sistema) | 'adn' (recuperada do Ambiente de Dados Nacional).
+  origem         String              @default("sistema")
+  /// Fase 60: preenchido quando o ADN informa o evento de cancelamento da nota.
+  canceladaEm    DateTime?
+  /// Fase 60: documento (so digitos) e nome do tomador lidos do XML; idclienteAthos 0 = cliente nao identificado.
+  tomadorDocumento String?
+  tomadorNome      String?
 
   @@index([idvenda])                 // D-23: busca eficiente de duplicidade por venda
+  @@index([chaveAcesso])             // Fase 60: dedupe/match por chave de acesso
 }
 
 model NfseEmitidaTitulo {
@@ -390,6 +398,18 @@ model NfseDfeSync {
   id           Int      @id @default(1)
   ultimoNsu    Int      @default(0)
   atualizadoEm DateTime @updatedAt
+}
+
+/// Fase 60: cursor por fonte da Distribuicao de DF-e (ex.: 'adn-nfse'), separado do NfseDfeSync id=1.
+/// ultimoNsu e BigInt: o NSU do ADN nao tem teto documentado.
+model DfeSincronizacao {
+  fonte            String    @id
+  ultimoNsu        BigInt    @default(0)
+  esperaAte        DateTime?
+  ultimaExecucaoEm DateTime?
+  ultimoErro       String?
+  ultimoResumo     Json?
+  atualizadoEm     DateTime  @updatedAt
 }
 
 enum PdfTemplateKind {

@@ -7,6 +7,40 @@ export interface ParsedNfse {
   chaveAcesso: string | null;
   dataEmissao: Date | null;
   valorServico: number | null;
+  /** Fase 60: CNPJ/CPF (so digitos) do bloco emit de infNFSe. */
+  emitenteDocumento: string | null;
+  emitenteNome: string | null;
+  /** Fase 60: CNPJ/CPF (so digitos) e nome do primeiro bloco toma da DPS. */
+  tomadorDocumento: string | null;
+  tomadorNome: string | null;
+}
+
+function decodeXmlEntities(value: string): string {
+  return value
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function extractBlock(xml: string, tag: string): string | null {
+  const match = xml.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`));
+  return match ? match[1] : null;
+}
+
+function extractDocumento(block: string | null): string | null {
+  if (!block) return null;
+  const raw = extractTag(block, "CNPJ") ?? extractTag(block, "CPF");
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, "");
+  return digits.length > 0 ? digits : null;
+}
+
+function extractNome(block: string | null): string | null {
+  if (!block) return null;
+  const raw = extractTag(block, "xNome");
+  return raw ? decodeXmlEntities(raw) : null;
 }
 
 function extractTag(xml: string, tag: string): string | null {
@@ -31,10 +65,17 @@ export function parseNfseXml(xml: string): ParsedNfse {
   const vServRaw = extractTag(xml, "vServ") ?? extractTag(xml, "vLiq");
   const valorServico = vServRaw ? Number(vServRaw.replace(",", ".")) : null;
 
+  const emit = extractBlock(xml, "emit");
+  const toma = extractBlock(xml, "toma");
+
   return {
     numeroNfse,
     chaveAcesso,
     dataEmissao: dataEmissao && !Number.isNaN(dataEmissao.getTime()) ? dataEmissao : null,
     valorServico: valorServico != null && !Number.isNaN(valorServico) ? valorServico : null,
+    emitenteDocumento: extractDocumento(emit),
+    emitenteNome: extractNome(emit),
+    tomadorDocumento: extractDocumento(toma),
+    tomadorNome: extractNome(toma),
   };
 }
