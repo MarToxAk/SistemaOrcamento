@@ -97,6 +97,10 @@ model Quote {
   paymentFailedAt    DateTime?
   paymentFailureReason String?
   paymentNote        String?
+  /// Venda automatica do PIX no caixa do Athos: null (nao avaliado), pendente, lancada, falha ou ignorada
+  athosVendaStatus   String?
+  athosVendaErro     String?
+  athosVendaEm       DateTime?
   validity           String?
   deliveryDate       DateTime?
   paymentTerms       String?

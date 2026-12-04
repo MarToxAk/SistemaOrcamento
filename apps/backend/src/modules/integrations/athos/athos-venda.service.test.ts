@@ -73,6 +73,7 @@ function tipo(sql: string): string {
   if (/^UPDATE orcamento SET statusorcamento/i.test(s)) return "UPD_ORC";
   if (/^INSERT INTO relacao_orcamento_venda/i.test(s)) return "INS_REL";
   if (/^UPDATE venda SET sfSAT/i.test(s)) return "UPD_NFCE";
+  if (/^UPDATE senha_pdv/i.test(s)) return "UPD_SENHA";
   return `OUTRO:${s}`;
 }
 
@@ -117,6 +118,8 @@ async function falha(p: Promise<unknown>): Promise<VendaAthosError> {
   }
   throw new Error("deveria ter falhado");
 }
+
+const INPUT_SEM_FORMA = { ...INPUT, idformapagamento: undefined };
 
 describe("AthosVendaService", () => {
   const envOriginal = { ...process.env };
@@ -226,6 +229,54 @@ describe("AthosVendaService", () => {
       });
       const erro = await falha(servico.lancarVendaDeOrcamento(INPUT));
       expect(erro.codigo).toBe("ESQUEMA_DIVERGENTE");
+    });
+  });
+
+  describe("diferencas por loja", () => {
+    afterEach(() => {
+      delete process.env.ATHOS_VENDA_ID_FORMA_PAGAMENTO;
+      delete process.env.ATHOS_VENDA_EMITE_NFCE;
+      delete process.env.ATHOS_VENDA_SENHA_PDV;
+    });
+
+    it("Box: PIX na forma 3, sem NFC-e e avancando a senha do PDV logo apos a venda", async () => {
+      process.env.ATHOS_VENDA_ID_FORMA_PAGAMENTO = "3";
+      process.env.ATHOS_VENDA_EMITE_NFCE = "false";
+      process.env.ATHOS_VENDA_SENHA_PDV = "true";
+      await servico.lancarVendaDeOrcamento(INPUT_SEM_FORMA);
+      const t = tipos();
+      expect(t).not.toContain("UPD_NFCE");
+      expect(t[t.indexOf("INS_VENDA") + 1]).toBe("UPD_SENHA");
+      const pag = (mClient.query.mock.calls as Array<[string, unknown[]?]>).find((c) => tipo(c[0]) === "INS_PAG");
+      expect(pag?.[1]?.[1]).toBe(3);
+      expect((await falha(servico.lancarVendaDeOrcamento({ ...INPUT, idformapagamento: 5 }))).codigo).toBe(
+        "FORMA_PAGAMENTO_NAO_SUPORTADA",
+      );
+    });
+  });
+
+  describe("valor pago", () => {
+    it("aceita ate 2 centavos de diferenca e recusa acima disso sem escrever", async () => {
+      await expect(servico.lancarVendaDeOrcamento({ ...INPUT, valorEsperado: 218.48 })).resolves.toMatchObject({ idvenda: 37642 });
+      mClient.query.mockClear();
+      const erro = await falha(servico.lancarVendaDeOrcamento({ ...INPUT, valorEsperado: 218.47 }));
+      expect(erro.codigo).toBe("VALOR_DIVERGENTE");
+      for (const e of ESCRITAS) expect(tipos()).not.toContain(e);
+    });
+
+    it("desconto de 5% arredondado para cima cabe no limite de 5%", async () => {
+      // 5% de 151,10 = 7,555: o PIX desconta 7,56 (5,003%).
+      instalar({ limite: "5.000", itens: [item(1, 28, "1.000", "151.100")] });
+      await expect(servico.lancarVendaDeOrcamento({ ...INPUT, descontoCupom: 7.56 })).resolves.toMatchObject({ idvenda: 37642 });
+      expect((await falha(servico.lancarVendaDeOrcamento({ ...INPUT, descontoCupom: 7.6 }))).codigo).toBe("DESCONTO_ACIMA_DO_MAXIMO");
+    });
+  });
+
+  describe("caixa aberto", () => {
+    it("devolve o caixa e o terminal, ou null com todos fechados", async () => {
+      (mPool as unknown as { query: jest.Mock }).query = jest.fn().mockResolvedValueOnce({ rows: [{ idcaixamovimento: 81, idterminal: 1 }] }).mockResolvedValueOnce({ rows: [] });
+      await expect(servico.buscarCaixaAberto(1)).resolves.toEqual({ idcaixaMovimento: 81, idterminal: 1 });
+      await expect(servico.buscarCaixaAberto(1)).resolves.toBeNull();
     });
   });
 
