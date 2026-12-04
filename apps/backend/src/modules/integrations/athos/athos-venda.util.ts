@@ -18,8 +18,17 @@ import {
   ratear,
 } from "./athos-orcamento-calc.util";
 
-/** Unica forma de pagamento capturada: a vista (gera `recebimento_cartao` com status AVC). */
+/** Forma de pagamento padrao: PIX da papelaria (gera `recebimento_cartao` com status AVC). */
 export const FORMA_PAGAMENTO_AVISTA = 5;
+
+/**
+ * Id da forma PIX da loja. Os ids mudam de um Athos para outro (papelaria 5, Box 3), mas o PDV grava o
+ * PIX igual nos dois: pagamento sem condicao e um `recebimento_cartao` AVC. Valor invalido cai no padrao.
+ */
+export function formaPagamentoPix(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number((env.ATHOS_VENDA_ID_FORMA_PAGAMENTO ?? "").trim() || FORMA_PAGAMENTO_AVISTA);
+  return Number.isInteger(n) && n > 0 ? n : FORMA_PAGAMENTO_AVISTA;
+}
 
 export type VendaAthosCodigo =
   | "FORMA_PAGAMENTO_NAO_SUPORTADA"
@@ -31,6 +40,7 @@ export type VendaAthosCodigo =
   | "CAIXA_FECHADO"
   | "PRODUTO_NAO_VENDAVEL"
   | "DESCONTO_ACIMA_DO_MAXIMO"
+  | "VALOR_DIVERGENTE"
   | "ORCAMENTO_COM_DESCONTO_NAO_SUPORTADO"
   | "PERMISSAO_NEGADA"
   | "ESQUEMA_DIVERGENTE"
@@ -135,13 +145,13 @@ function mapear<T>(codigo: VendaAthosCodigo, mensagem: string, fn: () => T): T {
 
 /**
  * Monta os valores a gravar em `venda`, `venda_item`, `forma_pagamento_venda` e `recebimento_cartao`.
- * Recusa forma de pagamento diferente de 5, item invalido e desconto negativo ou maior que o total.
+ * Recusa forma de pagamento diferente da forma PIX da loja, item invalido e desconto negativo ou maior que o total.
  */
 export function montarVenda(entrada: MontarVendaEntrada): VendaMontadaCompleta {
-  if (entrada.idformapagamento !== FORMA_PAGAMENTO_AVISTA) {
+  if (entrada.idformapagamento !== formaPagamentoPix()) {
     throw new VendaAthosError(
       "FORMA_PAGAMENTO_NAO_SUPORTADA",
-      `Forma de pagamento ${entrada.idformapagamento} nao suportada: so a forma ${FORMA_PAGAMENTO_AVISTA} (a vista) foi capturada.`,
+      `Forma de pagamento ${entrada.idformapagamento} nao suportada: so a forma ${formaPagamentoPix()} (PIX) e aceita.`,
     );
   }
   if (entrada.itens.length === 0) {
@@ -205,7 +215,7 @@ export function montarVenda(entrada: MontarVendaEntrada): VendaMontadaCompleta {
     },
     itens,
     pagamento: {
-      idformapagamento: FORMA_PAGAMENTO_AVISTA,
+      idformapagamento: entrada.idformapagamento,
       valor: centavosParaTexto(liquidoC),
       valorRecebido: centavosParaTexto(liquidoC),
       idcondicaopagamento: 0,

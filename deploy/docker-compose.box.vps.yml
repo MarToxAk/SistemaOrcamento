@@ -111,8 +111,12 @@ services:
       # usa CHATWOOT_AI_URL/TOKEN/MODEL ja listados e qualquer falha mantem o texto original da tela de configuracao.
       PESQUISA_VARIACAO_IA: ${PESQUISA_VARIACAO_IA:-false}
       PESQUISA_VARIACAO_NIVEL: ${PESQUISA_VARIACAO_NIVEL:-forte}
-      # Fase 53: lancar a venda do orcamento no caixa do Athos. DESLIGADO por padrao (so simula).
+      # Lanca sozinho no caixa do Athos a venda do orcamento quitado por PIX (a cada 5 min, com caixa aberto). Somente o texto true liga.
       ATHOS_VENDA_AUTOMATICA: ${ATHOS_VENDA_AUTOMATICA:-false}
+      # Athos do Box: PIX e a forma 3, o PDV nao emite NFC-e e avanca o contador de senha a cada venda.
+      ATHOS_VENDA_ID_FORMA_PAGAMENTO: ${ATHOS_VENDA_ID_FORMA_PAGAMENTO:-3}
+      ATHOS_VENDA_EMITE_NFCE: ${ATHOS_VENDA_EMITE_NFCE:-false}
+      ATHOS_VENDA_SENHA_PDV: ${ATHOS_VENDA_SENHA_PDV:-true}
       # Retencao (anonimizacao de 12 meses): somente o texto "true" liga; depende do parecer juridico.
       PESQUISA_RETENCAO_ATIVA: ${PESQUISA_RETENCAO_ATIVA:-false}
       PESQUISA_RETENCAO_MESES: ${PESQUISA_RETENCAO_MESES:-12}

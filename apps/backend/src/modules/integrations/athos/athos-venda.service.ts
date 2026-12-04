@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { Pool, PoolClient } from "pg";
 
 import {
-  FORMA_PAGAMENTO_AVISTA,
+  formaPagamentoPix,
   montarVenda,
   type FiscalItem,
   type ItemVendaEntrada,
@@ -18,9 +18,11 @@ import {
  * - Desligado por padrao: so grava com `ATHOS_VENDA_AUTOMATICA=true` E `simular: false`.
  * - `simular: true` abre `BEGIN` + `SET TRANSACTION READ ONLY`: nada e escrito.
  * - Em NODE_ENV=test so aceita host local/mock; nunca alcanca o Athos de producao em testes.
- * - NAO emite nem cancela NFC-e: so marca `sfnfce = 1` para o emissor do Athos.
+ * - NAO emite nem cancela NFC-e: so marca `sfnfce = 1` para o emissor do Athos. Loja que nao emite NFC-e
+ *   (Box) usa `ATHOS_VENDA_EMITE_NFCE=false` e a venda fica com `sfnfce` nulo, como as do PDV dela.
  * - NAO replica os `update orcamento ... in (110540769)` / `(5682)` das capturas (ids sem explicacao).
- * - `senhapdv` usa a mesma expressao do PDV; o `update senha_pdv` NAO e feito ate validar no athos-teste.
+ * - `senhapdv` usa a mesma expressao do PDV. O contador `senha_pdv` so avanca com `ATHOS_VENDA_SENHA_PDV=true`:
+ *   no Box o PDV soma 1 a cada venda (sem trigger); na papelaria a senha nao e usada.
  */
 
 const HOSTS_PERMITIDOS_EM_TESTE = ["localhost", "127.0.0.1", "athos-mock.invalid"];
@@ -35,6 +37,8 @@ export interface LancarVendaInput {
   /** Desconto total do cupom em R$ (padrao 0). */
   descontoCupom?: number | string;
   idformapagamento?: number;
+  /** Valor realmente pago (R$). Se a venda montada diferir em mais de R$ 0,02, nada e gravado. */
+  valorEsperado?: number;
   /** true = nao escreve nada. */
   simular?: boolean;
   /** YYYY-MM-DD, injetavel nos testes. */
@@ -86,6 +90,13 @@ const SQL_LER_RELACAO = `SELECT idvenda FROM relacao_orcamento_venda WHERE idorc
 
 const SQL_LER_CAIXA = `SELECT idcaixamovimento FROM caixa_movimento WHERE idcaixamovimento = $1 AND status = 'ABE'`;
 
+/** Caixa aberto da loja; com mais de um aberto, prefere o do terminal configurado e depois o mais recente. */
+const SQL_CAIXA_ABERTO = `SELECT idcaixamovimento, idterminal FROM caixa_movimento
+ WHERE status = 'ABE' AND idterminal IS NOT NULL
+ ORDER BY (idterminal = $1) DESC, idcaixamovimento DESC LIMIT 1`;
+
+const SQL_AVANCAR_SENHA = `UPDATE senha_pdv SET senha = senha + 1`;
+
 const SQL_LER_ITENS = `SELECT i.sequenciaitem, i.idproduto, i.quantidadeitem, i.valoritem, i.orcamentodesconto,
        p.statusproduto, COALESCE(p.vendeproduto, true) AS vende, COALESCE(p.controlaestoque, false) AS controlaestoque,
        COALESCE(p.custorealunitario, 0) AS custo, p.origem, p.tributacao, p.codigocsosn AS csosn,
@@ -134,6 +145,9 @@ const SQL_INSERIR_RELACAO = `INSERT INTO relacao_orcamento_venda(idOrcamento, id
 
 /** `sfnfce = 1` = pendente de NFC-e; o emissor do Athos le a venda e emite. */
 const SQL_MARCAR_NFCE = `UPDATE venda SET sfSAT = NULL, sfNFCe = 1 WHERE idVenda = $1 AND idTerminal = $2`;
+
+/** Folga entre o valor pago e o da venda: a mesma tolerancia de quitacao do orcamento. */
+const TOLERANCIA_VALOR_CENTAVOS = 2;
 
 function inteiroPositivo(v: unknown): v is number {
   return typeof v === "number" && Number.isInteger(v) && v > 0;
@@ -217,13 +231,27 @@ export class AthosVendaService implements OnModuleDestroy {
     }
   }
 
+  /** Caixa aberto agora no Athos, ou null com todos fechados. So leitura. */
+  async buscarCaixaAberto(idterminalPreferido: number): Promise<{ idcaixaMovimento: number; idterminal: number } | null> {
+    this.assertHostPermitido();
+    try {
+      const r = await this.getPool().query<{ idcaixamovimento: number; idterminal: number }>(SQL_CAIXA_ABERTO, [
+        idterminalPreferido,
+      ]);
+      const linha = r.rows[0];
+      return linha ? { idcaixaMovimento: Number(linha.idcaixamovimento), idterminal: Number(linha.idterminal) } : null;
+    } catch (err) {
+      throw this.mapearErroPg(err);
+    }
+  }
+
   /**
    * Lanca a venda do orcamento. Em `simular`, le tudo, calcula e devolve o que seria gravado.
    * Qualquer falha faz ROLLBACK; nunca grava parcialmente.
    */
   async lancarVendaDeOrcamento(input: LancarVendaInput): Promise<LancarVendaResultado> {
     const simular = input.simular === true;
-    const idformapagamento = input.idformapagamento ?? FORMA_PAGAMENTO_AVISTA;
+    const idformapagamento = input.idformapagamento ?? formaPagamentoPix();
 
     // ---- validacao de entrada pura (nenhuma conexao aberta) -----------------
     for (const [nome, v] of [
@@ -234,10 +262,10 @@ export class AthosVendaService implements OnModuleDestroy {
     ] as const) {
       if (!inteiroPositivo(v)) throw new VendaAthosError("ITEM_INVALIDO", `${nome} deve ser um inteiro positivo.`);
     }
-    if (idformapagamento !== FORMA_PAGAMENTO_AVISTA) {
+    if (idformapagamento !== formaPagamentoPix()) {
       throw new VendaAthosError(
         "FORMA_PAGAMENTO_NAO_SUPORTADA",
-        `Forma de pagamento ${idformapagamento} nao suportada: so a forma ${FORMA_PAGAMENTO_AVISTA} (a vista) foi capturada.`,
+        `Forma de pagamento ${idformapagamento} nao suportada: so a forma ${formaPagamentoPix()} (PIX) e aceita.`,
       );
     }
     if (!simular && process.env.ATHOS_VENDA_AUTOMATICA !== "true") {
@@ -339,10 +367,22 @@ export class AthosVendaService implements OnModuleDestroy {
         },
       });
 
-      // Limite global de desconto (conf_vendas.permitedescontode, em %).
+      if (input.valorEsperado !== undefined) {
+        const diferenca = Math.abs(Math.round(Number(valores.venda.valor) * 100) - Math.round(input.valorEsperado * 100));
+        if (!(diferenca <= TOLERANCIA_VALOR_CENTAVOS)) {
+          throw new VendaAthosError(
+            "VALOR_DIVERGENTE",
+            `O orcamento no Athos soma R$ ${valores.venda.valor}, mas o valor pago foi R$ ${input.valorEsperado.toFixed(2)}.`,
+          );
+        }
+      }
+
+      // Limite global de desconto (conf_vendas.permitedescontode, em %), com 1 centavo de folga: o desconto
+      // de 5% do PIX arredondado em centavos pode passar do limite de 5% por milesimos.
       const lim = await client.query<{ permitedescontode: string | number | null }>(SQL_LER_LIMITE_DESCONTO);
       const limite = lim.rows[0]?.permitedescontode;
-      if (limite !== null && limite !== undefined && Number(valores.venda.desconto) > Number(limite)) {
+      const descontoMaximo = (Number(valores.venda.valorBruto) * Number(limite ?? 0)) / 100 + 0.01;
+      if (limite !== null && limite !== undefined && Number(valores.venda.descontoRS) > descontoMaximo + 1e-9) {
         throw new VendaAthosError(
           "DESCONTO_ACIMA_DO_MAXIMO",
           `Desconto de ${valores.venda.desconto}% acima do maximo permitido (${limite}%).`,
@@ -351,9 +391,12 @@ export class AthosVendaService implements OnModuleDestroy {
 
       // ---- fase 2: escrita (ou plano, na simulacao) ---------------------------
       const registrar = (rotulo: string) => comandos.push(rotulo);
+      const emiteNfce = process.env.ATHOS_VENDA_EMITE_NFCE !== "false";
+      const avancaSenha = process.env.ATHOS_VENDA_SENHA_PDV === "true";
 
       if (simular) {
         registrar("INSERT venda");
+        if (avancaSenha) registrar("UPDATE senha_pdv");
         for (const it of valores.itens) registrar(`INSERT venda_item #${it.sequenciaitem}`);
         registrar("INSERT forma_pagamento_venda");
         registrar("INSERT recebimento_cartao");
@@ -363,7 +406,7 @@ export class AthosVendaService implements OnModuleDestroy {
         }
         registrar("UPDATE orcamento statusorcamento");
         registrar("INSERT relacao_orcamento_venda");
-        registrar("UPDATE venda sfnfce");
+        if (emiteNfce) registrar("UPDATE venda sfnfce");
         await client.query("ROLLBACK");
         return { simulado: true, valores, comandos };
       }
@@ -380,6 +423,10 @@ export class AthosVendaService implements OnModuleDestroy {
       ]);
       const idvenda = Number(venda.rows[0].idvenda);
       registrar("INSERT venda");
+      if (avancaSenha) {
+        await client.query(SQL_AVANCAR_SENHA);
+        registrar("UPDATE senha_pdv");
+      }
 
       for (const it of valores.itens) {
         await client.query(SQL_INSERIR_ITEM, [
@@ -437,8 +484,10 @@ export class AthosVendaService implements OnModuleDestroy {
       registrar("UPDATE orcamento statusorcamento");
       await client.query(SQL_INSERIR_RELACAO, [input.idorcamento, idvenda]);
       registrar("INSERT relacao_orcamento_venda");
-      await client.query(SQL_MARCAR_NFCE, [idvenda, input.idterminal]);
-      registrar("UPDATE venda sfnfce");
+      if (emiteNfce) {
+        await client.query(SQL_MARCAR_NFCE, [idvenda, input.idterminal]);
+        registrar("UPDATE venda sfnfce");
+      }
 
       await client.query("COMMIT");
       this.logger.log(`Venda Athos ${idvenda} lancada do orcamento ${input.idorcamento}.`);
