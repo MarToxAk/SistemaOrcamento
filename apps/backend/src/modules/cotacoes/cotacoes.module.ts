@@ -1,5 +1,8 @@
 import { Module } from "@nestjs/common";
 
+import { CotacaoImportacaoController } from "./cotacao-importacao.controller";
+import { CotacaoImportacaoService } from "./cotacao-importacao.service";
+import { CotacaoRevisaoService } from "./cotacao-revisao.service";
 import { CotacoesController } from "./cotacoes.controller";
 import { CotacoesService } from "./cotacoes.service";
 
@@ -9,8 +12,8 @@ import { CotacoesService } from "./cotacoes.service";
  * para que nao haja ciclo.
  */
 @Module({
-  controllers: [CotacoesController],
-  providers: [CotacoesService],
-  exports: [CotacoesService],
+  controllers: [CotacoesController, CotacaoImportacaoController],
+  providers: [CotacoesService, CotacaoImportacaoService, CotacaoRevisaoService],
+  exports: [CotacoesService, CotacaoImportacaoService, CotacaoRevisaoService],
 })
 export class CotacoesModule {}
