@@ -23,12 +23,18 @@ import {
   ESPERA_MINIMA_S,
   LIMITE_WHATSAPP_POR_HORA,
   nomeAnexoCotacao,
+  nomeAnexoPedido,
   planejarCanais,
 } from "./cotacao-envio.util";
 import type { CanalEnvio, PlanoCanal } from "./cotacao-envio.util";
 import { CotacaoImportacaoService } from "./cotacao-importacao.service";
 import { CotacaoLinkService } from "./cotacao-link.service";
-import { montarAssuntoCotacao, montarMensagemCotacao } from "./cotacao-mensagem.util";
+import {
+  montarAssuntoCotacao,
+  montarAssuntoPedido,
+  montarMensagemCotacao,
+  montarMensagemPedido,
+} from "./cotacao-mensagem.util";
 import { formatarNumeroCotacao, formatarNumeroPedido } from "./cotacao-numero.util";
 import { CotacaoPedidoPdfService } from "./cotacao-pedido-pdf.service";
 import { CotacaoError } from "./cotacoes.errors";
@@ -376,6 +382,83 @@ export class CotacaoEnvioService {
       avisoAnexoFalha: "planilha_nao_enviada",
     };
     return this.despachar(pacote, plano);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Envio do pedido de compra (D-15)
+  // ---------------------------------------------------------------------------------------------
+
+  /** Envia o pedido de compra ao fornecedor vencedor, com o PDF anexo, pelos mesmos canais da cotacao. */
+  async enviarPedido(pedidoId: string, opcoes: EnviarOpcoes): Promise<{ resultados: ResultadoEnvio[] }> {
+    this.exigirConfirmacao(opcoes);
+
+    // 404 PEDIDO_NAO_ENCONTRADO e 409 TRANSICAO_INVALIDA (cancelado) vem daqui.
+    const pedido = await this.pedidos.obterParaEnvio(pedidoId);
+
+    const cotacao = (await this.prisma.cotacao.findUnique({
+      where: { id: pedido.cotacaoId },
+      select: { id: true, status: true },
+    })) as { id: string; status: string } | null;
+    if (!cotacao) throw new CotacaoError("COTACAO_NAO_ENCONTRADA", "Cotacao nao encontrada.", HttpStatus.NOT_FOUND);
+    if (cotacao.status !== "ABERTA" && cotacao.status !== "FECHADA") {
+      throw new CotacaoError(
+        "COTACAO_NAO_EDITAVEL",
+        "Nao e possivel enviar o pedido de uma cotacao cancelada ou ainda em rascunho.",
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    // O destinatario e a linha do fornecedor do pedido, nunca o corpo da requisicao (T-61-57).
+    const fornecedor = await this.carregarFornecedor(pedido.cotacaoId, pedido.fornecedorId);
+    const jaEnviados = await this.canaisJaEnviados({
+      cotacaoFornecedorId: fornecedor.id,
+      tipo: "pedido",
+      pedidoCompraId: pedido.id,
+    });
+    const plano = this.planejar(opcoes, fornecedor, jaEnviados);
+
+    return this.semConcorrencia(`pedido|${pedido.id}`, async () => {
+      this.reservarWhatsapp(plano);
+
+      const avisos: string[] = [];
+      let anexo: PacoteEnvio["anexo"] = null;
+      try {
+        anexo = {
+          conteudo: await this.pedidoPdf.obterPdf(pedido.id),
+          nome: nomeAnexoPedido(pedido.numero),
+          contentType: "application/pdf",
+        };
+      } catch {
+        avisos.push("pdf_indisponivel");
+      }
+
+      const lojaNome = pedido.lojaNome || this.lojaNome();
+      const pacote: PacoteEnvio = {
+        tipo: "pedido",
+        cotacaoId: pedido.cotacaoId,
+        fornecedor,
+        pedidoCompraId: pedido.id,
+        texto: montarMensagemPedido({
+          lojaNome,
+          numeroPedido: pedido.numero,
+          fornecedorNome: pedido.fornecedorNome,
+          itens: pedido.itens.map((i) => ({
+            nome: i.nome,
+            // ja vem formatado em pt-BR ("2,5"); volta a numero para a mesma formatacao do builder
+            quantidade: Number(i.quantidade.replace(/\./g, "").replace(",", ".")),
+            unidade: i.unidade,
+            precoUnitario: i.precoUnitario,
+            totalLinha: i.total,
+          })),
+          total: pedido.total,
+        }),
+        assunto: montarAssuntoPedido({ lojaNome, numeroPedido: pedido.numero }),
+        anexo,
+        avisos,
+        avisoAnexoFalha: "pdf_nao_enviado",
+      };
+      return this.despachar(pacote, plano);
+    });
   }
 
   // ---------------------------------------------------------------------------------------------
