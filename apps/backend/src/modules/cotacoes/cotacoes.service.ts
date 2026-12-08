@@ -4,7 +4,7 @@ import { CotacaoStatus, Prisma } from "@prisma/client";
 import { PrismaService } from "../database/prisma.service";
 import { formatarNumeroCotacao, parseNumeroCotacao } from "./cotacao-numero.util";
 import { CotacaoError } from "./cotacoes.errors";
-import type { CriarCotacaoDto, ListarCotacoesQueryDto } from "./dto/cotacoes.dto";
+import type { AtualizarCotacaoDto, CriarCotacaoDto, ListarCotacoesQueryDto } from "./dto/cotacoes.dto";
 
 const INT4_MAX = 2147483647;
 const TAMANHO_PADRAO = 20;
@@ -177,6 +177,132 @@ export class CotacoesService {
       throw new CotacaoError("COTACAO_NAO_ENCONTRADA", "Cotacao nao encontrada.", 404);
     }
     return this.serializar(cotacao);
+  }
+
+  /**
+   * Ciclo de vida (D-23). Toda transicao e UM updateMany com o status esperado (e as demais pre-condicoes) no where:
+   * quem perde a corrida, ou repete a transicao, nao altera nada (count 0) e recebe 409 TRANSICAO_INVALIDA (T-61-88).
+   * Pre-condicoes que dependem de filhos (itens, fornecedores, pedido de compra ativo) entram no mesmo where, nao
+   * numa leitura anterior, para que nao haja janela entre conferir e gravar.
+   */
+  async abrir(id: string): Promise<CotacaoDetalhe> {
+    const agora = new Date();
+    const r = await this.prisma.cotacao.updateMany({
+      where: { id, status: CotacaoStatus.RASCUNHO, itens: { some: {} }, fornecedores: { some: {} } },
+      data: { status: CotacaoStatus.ABERTA, abertaEm: agora },
+    });
+    if (r.count === 0) {
+      const atual = await this.lerParaDiagnostico(id);
+      if (atual.status === CotacaoStatus.RASCUNHO) {
+        if (atual._count.itens === 0) {
+          throw new CotacaoError("COTACAO_SEM_ITENS", "Adicione ao menos um item antes de abrir a cotacao.", 422);
+        }
+        if (atual._count.fornecedores === 0) {
+          throw new CotacaoError("COTACAO_SEM_FORNECEDORES", "Adicione ao menos um fornecedor antes de abrir a cotacao.", 422);
+        }
+      }
+      throw this.transicaoInvalida("abrir", atual.status);
+    }
+    this.logger.log(`Cotacao aberta id=${id}`);
+    return this.obter(id);
+  }
+
+  async fechar(id: string): Promise<CotacaoDetalhe> {
+    const r = await this.prisma.cotacao.updateMany({
+      where: { id, status: CotacaoStatus.ABERTA },
+      data: { status: CotacaoStatus.FECHADA, fechadaEm: new Date() },
+    });
+    if (r.count === 0) {
+      const atual = await this.lerParaDiagnostico(id);
+      throw this.transicaoInvalida("fechar", atual.status);
+    }
+    this.logger.log(`Cotacao fechada id=${id}`);
+    return this.obter(id);
+  }
+
+  /** FECHADA volta a ABERTA, mas so sem pedido de compra ativo (o pedido nasceu dos precos fechados). */
+  async reabrir(id: string): Promise<CotacaoDetalhe> {
+    const r = await this.prisma.cotacao.updateMany({
+      where: { id, status: CotacaoStatus.FECHADA, pedidos: { none: { canceladoEm: null } } },
+      data: { status: CotacaoStatus.ABERTA, fechadaEm: null },
+    });
+    if (r.count === 0) {
+      const atual = await this.lerParaDiagnostico(id);
+      if (atual.status === CotacaoStatus.FECHADA && atual.pedidosAtivos > 0) {
+        throw new CotacaoError("COTACAO_COM_PEDIDO", "Existe pedido de compra ativo: cancele o pedido antes de reabrir a cotacao.", 409);
+      }
+      throw this.transicaoInvalida("reabrir", atual.status);
+    }
+    this.logger.log(`Cotacao reaberta id=${id}`);
+    return this.obter(id);
+  }
+
+  /** Cancela de qualquer estado nao terminal sem pedido ativo e revoga os links de fornecedor ainda ativos (T-61-90). */
+  async cancelar(id: string): Promise<CotacaoDetalhe> {
+    const agora = new Date();
+    const revogados = await this.prisma.$transaction(async (tx) => {
+      const r = await tx.cotacao.updateMany({
+        where: {
+          id,
+          status: { in: [CotacaoStatus.RASCUNHO, CotacaoStatus.ABERTA, CotacaoStatus.FECHADA] },
+          pedidos: { none: { canceladoEm: null } },
+        },
+        data: { status: CotacaoStatus.CANCELADA, canceladaEm: agora },
+      });
+      if (r.count === 0) return null;
+      const links = await tx.cotacaoFornecedor.updateMany({
+        where: { cotacaoId: id, linkToken: { not: null }, linkRevogadoEm: null },
+        data: { linkRevogadoEm: agora },
+      });
+      return links.count;
+    });
+    if (revogados === null) {
+      const atual = await this.lerParaDiagnostico(id);
+      if (atual.status !== CotacaoStatus.CANCELADA && atual.pedidosAtivos > 0) {
+        throw new CotacaoError("COTACAO_COM_PEDIDO", "Existe pedido de compra ativo: cancele o pedido antes de cancelar a cotacao.", 409);
+      }
+      throw this.transicaoInvalida("cancelar", atual.status);
+    }
+    this.logger.log(`Cotacao cancelada id=${id} linksRevogados=${revogados}`);
+    return this.obter(id);
+  }
+
+  /** Titulo e observacao so enquanto RASCUNHO ou ABERTA; texto vazio limpa o campo. */
+  async atualizarCabecalho(id: string, dto: AtualizarCotacaoDto): Promise<CotacaoDetalhe> {
+    const data: Prisma.CotacaoUpdateManyMutationInput = {};
+    if (dto.titulo !== undefined) data.titulo = dto.titulo || null;
+    if (dto.observacao !== undefined) data.observacao = dto.observacao || null;
+    if (Object.keys(data).length === 0) {
+      throw new CotacaoError("VALOR_INVALIDO", "Informe o titulo ou a observacao.", 400);
+    }
+    const r = await this.prisma.cotacao.updateMany({
+      where: { id, status: { in: [CotacaoStatus.RASCUNHO, CotacaoStatus.ABERTA] } },
+      data,
+    });
+    if (r.count === 0) {
+      await this.lerParaDiagnostico(id);
+      throw new CotacaoError("COTACAO_NAO_EDITAVEL", "So cotacoes em rascunho ou abertas permitem editar o cabecalho.", 409);
+    }
+    return this.obter(id);
+  }
+
+  /** Leitura posterior a um updateMany sem efeito: 404 se nao existe; senao o estado que explica a recusa. */
+  private async lerParaDiagnostico(id: string) {
+    const c = await this.prisma.cotacao.findUnique({
+      where: { id },
+      select: { status: true, _count: { select: { itens: true, fornecedores: true } } },
+    });
+    if (!c) throw new CotacaoError("COTACAO_NAO_ENCONTRADA", "Cotacao nao encontrada.", 404);
+    const pedidosAtivos = await this.prisma.pedidoCompra.count({ where: { cotacaoId: id, canceladoEm: null } });
+    return { status: c.status as CotacaoStatus, _count: c._count, pedidosAtivos };
+  }
+
+  private transicaoInvalida(acao: string, status: CotacaoStatus): CotacaoError {
+    return new CotacaoError(
+      "TRANSICAO_INVALIDA",
+      `Nao e possivel ${acao} a cotacao no status ${status}. Atualize a pagina e tente novamente.`,
+      409,
+    );
   }
 
   private serializar(c: CotacaoComFilhos): CotacaoDetalhe {
