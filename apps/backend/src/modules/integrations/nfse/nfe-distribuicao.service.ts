@@ -12,7 +12,7 @@
  * dias da SEFAZ aceita (decisao 3a). Erros e logs nunca carregam o objeto de erro do axios, chave, PEM,
  * XML, chave de acesso ou nome: so contagens e err.code.
  */
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import axios from "axios";
 import https from "node:https";
@@ -35,6 +35,7 @@ import {
   tpAmbNfe,
   urlDistribuicao,
 } from "./nfe-distribuicao.util";
+import { NfeItensService } from "./nfe-itens.service";
 import { carregarCertNfseNacional, lerPemOpcional } from "./nfse-nacional-cert.util";
 
 export const FONTE_SEFAZ_NFE = "sefaz-nfe";
@@ -105,6 +106,7 @@ export class NfeDistribuicaoService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    @Optional() private readonly itens?: NfeItensService,
   ) {}
 
   async consultar(): Promise<ResumoNfe> {
@@ -350,6 +352,7 @@ export class NfeDistribuicaoService {
         },
       });
       resumo.entradasCriadas += 1;
+      await this.sincronizarItensSemFalhar(c.chave, origem);
       return;
     }
     if (!existente.xmlCompleto) {
@@ -362,6 +365,21 @@ export class NfeDistribuicaoService {
         },
       });
       resumo.entradasCompletadas += 1;
+      await this.sincronizarItensSemFalhar(c.chave, origem);
+    }
+  }
+
+  /**
+   * Fase 61 (D-08): depois de gravar uma nota completa de producao, grava seus itens. Colaborador opcional e
+   * isolado: nunca altera o resumo nem propaga erro para a distribuicao (log so com o nome do erro).
+   */
+  private async sincronizarItensSemFalhar(chave: string, origem: string): Promise<void> {
+    if (origem !== "sefaz" || !this.itens) return;
+    try {
+      await this.itens.sincronizarPorChave(chave);
+    } catch (err) {
+      const nome = (err as { name?: unknown } | null)?.name;
+      this.logger.warn(`Distribuicao NF-e: itens da nota nao gravados (${typeof nome === "string" ? nome.slice(0, 60) : "Error"}).`);
     }
   }
 
