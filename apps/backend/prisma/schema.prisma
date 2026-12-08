@@ -478,6 +478,8 @@ model NotaEntrada {
   cienciaUltimoErro String?
   criadoEm          DateTime  @default(now())
   atualizadoEm      DateTime  @updatedAt
+  /// Fase 61 (D-08): itens (det) da NF-e de compra, usados no ultimo preco pago e no casamento de produtos.
+  itens             NotaEntradaItem[]
 
   @@index([dataEmissao])
   @@index([tipo])
@@ -826,4 +828,259 @@ model PropostaConfig {
   titular          String
   documentoTitular String
   atualizadoEm     DateTime @updatedAt
+}
+
+/// Fase 61 (D-01): ciclo de vida da cotacao. RASCUNHO (montagem), ABERTA (enviada aos fornecedores),
+/// FECHADA (pedidos gerados) e CANCELADA.
+enum CotacaoStatus {
+  RASCUNHO
+  ABERTA
+  FECHADA
+  CANCELADA
+}
+
+/// Fase 61 (D-06): situacao de uma resposta de fornecedor ou preco de concorrente importado.
+/// PENDENTE = lida mas ainda nao conferida; ACEITA = entra na comparacao; DESCARTADA = ignorada.
+enum CotacaoRespostaSituacao {
+  PENDENTE
+  ACEITA
+  DESCARTADA
+}
+
+/// Fase 61 (D-01, D-23): cotacao de precos com fornecedores. Numero proprio C-NNNN vindo da sequence
+/// Cotacao_numeroCotacao_seq. contadorItem e contadorFornecedor geram os codigos estaveis I01 e F01 do CSV
+/// (D-04) e nunca voltam, mesmo apos remover itens ou fornecedores. Sem FK para o Athos.
+model Cotacao {
+  id                 String              @id @default(uuid())
+  numeroCotacao      Int                 @unique
+  status             CotacaoStatus       @default(RASCUNHO)
+  titulo             String?
+  observacao         String?             @db.Text
+  contadorItem       Int                 @default(0)
+  contadorFornecedor Int                 @default(0)
+  abertaEm           DateTime?
+  fechadaEm          DateTime?
+  canceladaEm        DateTime?
+  criadoEm           DateTime            @default(now())
+  atualizadoEm       DateTime            @updatedAt
+  itens              CotacaoItem[]
+  fornecedores       CotacaoFornecedor[]
+  importacoes        CotacaoImportacao[]
+  pedidos            PedidoCompra[]
+  envios             CotacaoEnvio[]
+
+  @@index([status, atualizadoEm])
+}
+
+/// Fase 61 (D-02, D-04, D-07): item da cotacao. idprodutoAthos e nomeAthos sao snapshot do cadastro do Athos
+/// (sem FK); nulo = item avulso. codigo "I01" e estavel no CSV de ida e volta.
+model CotacaoItem {
+  id               String                       @id @default(uuid())
+  cotacaoId        String
+  codigo           String
+  sequencia        Int
+  idprodutoAthos   Int?
+  nomeAthos        String?
+  nome             String
+  unidade          String?
+  quantidade       Decimal                      @db.Decimal(12, 3)
+  permiteFracionar Boolean                      @default(true)
+  codigoBarra      String?
+  observacao       String?
+  criadoEm         DateTime                     @default(now())
+  atualizadoEm     DateTime                     @updatedAt
+  cotacao          Cotacao                      @relation(fields: [cotacaoId], references: [id], onDelete: Cascade)
+  respostas        CotacaoResposta[]
+  concorrentes     PrecoReferenciaConcorrente[]
+
+  @@unique([cotacaoId, codigo])
+  @@index([idprodutoAthos])
+}
+
+/// Fase 61 (D-04, D-11, D-12): fornecedor convidado na cotacao. codigo "F01" e estavel no CSV. registroId aponta
+/// para FornecedorRegistro (sem FK, o registro e complemento) e idfornecedorAthos para o Athos (sem FK).
+/// linkToken e o token opaco do link publico (D-12).
+model CotacaoFornecedor {
+  id                     String            @id @default(uuid())
+  cotacaoId              String
+  codigo                 String
+  registroId             String?
+  idfornecedorAthos      Int?
+  documento              String?
+  nome                   String
+  whatsapp               String?
+  email                  String?
+  observacao             String?
+  linkToken              String?           @unique
+  linkExpiraEm           DateTime?
+  linkRevogadoEm         DateTime?
+  linkUltimoAcessoEm     DateTime?
+  chatwootConversationId Int?
+  criadoEm               DateTime          @default(now())
+  atualizadoEm           DateTime          @updatedAt
+  cotacao                Cotacao           @relation(fields: [cotacaoId], references: [id], onDelete: Cascade)
+  respostas              CotacaoResposta[]
+  pedidos                PedidoCompra[]
+  envios                 CotacaoEnvio[]
+
+  @@unique([cotacaoId, codigo])
+  @@index([documento])
+}
+
+/// Fase 61 (D-04, D-06): preco respondido por um fornecedor para um item (uma linha por item x fornecedor).
+/// origem: CSV | XLSX | LINK | MANUAL.
+model CotacaoResposta {
+  id                  String                  @id @default(uuid())
+  cotacaoItemId       String
+  cotacaoFornecedorId String
+  precoUnitario       Decimal                 @db.Decimal(12, 4)
+  prazoDias           Int?
+  observacao          String?                 @db.VarChar(500)
+  situacao            CotacaoRespostaSituacao @default(PENDENTE)
+  origem              String
+  importacaoId        String?
+  criadoEm            DateTime                @default(now())
+  atualizadoEm        DateTime                @updatedAt
+  item                CotacaoItem             @relation(fields: [cotacaoItemId], references: [id], onDelete: Cascade)
+  fornecedor          CotacaoFornecedor       @relation(fields: [cotacaoFornecedorId], references: [id], onDelete: Cascade)
+
+  @@unique([cotacaoItemId, cotacaoFornecedorId])
+  @@index([cotacaoFornecedorId])
+}
+
+/// Fase 61 (D-06): auditoria de cada importacao de planilha. tipo: fornecedor | concorrente; formato: csv | xlsx.
+/// Guarda so o nome do arquivo e o sha256 (nunca o conteudo).
+model CotacaoImportacao {
+  id             String   @id @default(uuid())
+  cotacaoId      String
+  tipo           String
+  formato        String
+  arquivoNome    String
+  sha256         String
+  linhasLidas    Int
+  linhasGravadas Int
+  erros          Json     @default("[]")
+  avisos         Json     @default("[]")
+  criadoEm       DateTime @default(now())
+  cotacao        Cotacao  @relation(fields: [cotacaoId], references: [id], onDelete: Cascade)
+
+  @@index([cotacaoId, criadoEm])
+}
+
+/// Fase 61 (D-05, D-06): preco de VENDA de concorrente (Kalunga, Mercado Livre...) usado so como referencia,
+/// nunca como custo de compra. Um preco por item e fonte.
+model PrecoReferenciaConcorrente {
+  id            String                  @id @default(uuid())
+  cotacaoItemId String
+  importacaoId  String?
+  fonte         String
+  preco         Decimal                 @db.Decimal(12, 4)
+  url           String?
+  dataConsulta  DateTime?
+  observacao    String?
+  situacao      CotacaoRespostaSituacao @default(PENDENTE)
+  criadoEm      DateTime                @default(now())
+  atualizadoEm  DateTime                @updatedAt
+  item          CotacaoItem             @relation(fields: [cotacaoItemId], references: [id], onDelete: Cascade)
+
+  @@unique([cotacaoItemId, fonte])
+}
+
+/// Fase 61 (D-11): complemento do cadastro de fornecedor do Athos (WhatsApp, e-mail, observacao) guardado no
+/// Sistema, sem escrever no Athos. documento = CNPJ/CPF so com caracteres do documento.
+model FornecedorRegistro {
+  id                String   @id @default(uuid())
+  documento         String?  @unique
+  idfornecedorAthos Int?     @unique
+  nome              String
+  whatsapp          String?
+  email             String?
+  observacao        String?
+  origem            String   @default("manual")
+  criadoEm          DateTime @default(now())
+  atualizadoEm      DateTime @updatedAt
+}
+
+/// Fase 61 (D-10): codigo do produto no fornecedor (cProd da NF-e) para o produto do Athos, aprendido no
+/// casamento manual. Sem FK para o Athos.
+model ProdutoFornecedorReferencia {
+  id               String   @id @default(uuid())
+  documento        String
+  codigoFornecedor String
+  idprodutoAthos   Int
+  criadoEm         DateTime @default(now())
+  atualizadoEm     DateTime @updatedAt
+
+  @@unique([documento, codigoFornecedor])
+  @@index([idprodutoAthos])
+}
+
+/// Fase 61 (D-08, D-10): item (det) de NF-e de compra. gtin = cEAN/cEANTrib validos (so digitos);
+/// idprodutoAthos e casamento (gtin | codigo | manual | nulo) preenchidos no casamento com o Athos.
+model NotaEntradaItem {
+  id             String      @id @default(uuid())
+  notaEntradaId  Int
+  nItem          Int
+  cProd          String
+  cEAN           String?
+  cEANTrib       String?
+  gtin           String?
+  xProd          String
+  ncm            String?
+  cfop           String?
+  uCom           String?
+  qCom           Decimal     @db.Decimal(16, 4)
+  vUnCom         Decimal     @db.Decimal(20, 10)
+  vProd          Decimal     @db.Decimal(14, 2)
+  vDesc          Decimal?    @db.Decimal(14, 2)
+  idprodutoAthos Int?
+  casamento      String?
+  criadoEm       DateTime    @default(now())
+  nota           NotaEntrada @relation(fields: [notaEntradaId], references: [id], onDelete: Cascade)
+
+  @@unique([notaEntradaId, nItem])
+  @@index([gtin])
+  @@index([cProd])
+  @@index([idprodutoAthos])
+}
+
+/// Fase 61 (D-15, D-23): pedido de compra PC-NNNN (sequence PedidoCompra_numeroPedido_seq) gerado a partir das
+/// escolhas da cotacao. itens e snapshot congelam o que foi pedido (preco, quantidade, fornecedor).
+model PedidoCompra {
+  id                  String            @id @default(uuid())
+  cotacaoId           String
+  cotacaoFornecedorId String
+  numeroPedido        Int               @unique
+  total               Decimal           @db.Decimal(14, 2)
+  itens               Json
+  snapshot            Json
+  pdfObjectName       String?
+  canceladoEm         DateTime?
+  criadoEm            DateTime          @default(now())
+  atualizadoEm        DateTime          @updatedAt
+  cotacao             Cotacao           @relation(fields: [cotacaoId], references: [id])
+  fornecedor          CotacaoFornecedor @relation(fields: [cotacaoFornecedorId], references: [id])
+
+  @@index([cotacaoId])
+  @@index([cotacaoFornecedorId])
+}
+
+/// Fase 61 (D-13): registro de cada envio ao fornecedor (cotacao ou pedido) por canal. Nunca guarda texto
+/// da mensagem, telefone nem token; erroCodigo e um codigo curto.
+model CotacaoEnvio {
+  id                     String             @id @default(uuid())
+  cotacaoId              String
+  cotacaoFornecedorId    String?
+  pedidoCompraId         String?
+  tipo                   String
+  canal                  String
+  status                 String
+  erroCodigo             String?
+  chatwootConversationId Int?
+  criadoEm               DateTime           @default(now())
+  cotacao                Cotacao            @relation(fields: [cotacaoId], references: [id], onDelete: Cascade)
+  fornecedor             CotacaoFornecedor? @relation(fields: [cotacaoFornecedorId], references: [id], onDelete: SetNull)
+
+  @@index([cotacaoId])
+  @@index([cotacaoFornecedorId, tipo, canal])
 }
