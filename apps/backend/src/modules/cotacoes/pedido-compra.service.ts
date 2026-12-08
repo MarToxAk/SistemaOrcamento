@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Prisma } from "@prisma/client";
 
@@ -9,6 +9,7 @@ import type { ComparacaoCotacao } from "./cotacao-comparacao.util";
 import { centavosParaDecimal, formatarCentavosBRL, formatarPrecoBRL, somarCentavos, totalLinhaCentavos } from "./cotacao-dinheiro.util";
 import { formatarQuantidade } from "./cotacao-mensagem.util";
 import { formatarNumeroCotacao, formatarNumeroPedido } from "./cotacao-numero.util";
+import { CotacaoPedidoPdfService } from "./cotacao-pedido-pdf.service";
 import { CotacaoError } from "./cotacoes.errors";
 import type { GerarPedidosDto } from "./dto/cotacao-pedido.dto";
 
@@ -116,6 +117,7 @@ export class PedidoCompraService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    @Optional() private readonly pdf?: CotacaoPedidoPdfService,
   ) {}
 
   /**
@@ -246,11 +248,26 @@ export class PedidoCompraService {
     });
 
     this.logger.log(`Cotacao ${cotacaoId}: ${gerados.criados.length} pedido(s) de compra gerado(s)`);
+    // PDF depois do commit, em segundo plano e em fila (um Chromium por vez): a resposta nao espera o render e uma
+    // falha de PDF nunca a derruba; o download regera o PDF quando o objeto nao existe (plano 61-19).
+    void this.gerarPdfs(gerados.criados.map((p) => p.id));
     return {
       pedidos: gerados.criados.map((p) => this.resumir(p)),
       itensSemOferta: gerados.itensSemOferta,
       jaEmPedido: gerados.jaEmPedido,
     };
+  }
+
+  /** Gera e guarda o PDF de cada pedido, em sequencia. Nunca lanca. */
+  private async gerarPdfs(ids: string[]): Promise<void> {
+    if (!this.pdf) return;
+    for (const id of ids) {
+      try {
+        await this.pdf.gerarEArmazenar(id);
+      } catch (erro) {
+        this.logger.warn(`PDF do pedido ${id} nao gerado (${erro instanceof Error ? erro.name : "ErroDesconhecido"})`);
+      }
+    }
   }
 
   async listar(cotacaoId: string): Promise<PedidoResumo[]> {
