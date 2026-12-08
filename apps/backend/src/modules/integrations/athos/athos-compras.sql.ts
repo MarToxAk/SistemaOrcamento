@@ -46,6 +46,7 @@ export const SQL_ULTIMAS_COMPRAS = `SELECT u.idproduto, u.valorunitario, u.unida
           JOIN entrada e ON e.identrada = ei.identrada
          WHERE ei.idproduto = ANY($1::int[])
            AND COALESCE(e.cancelada, false) = false
+           AND COALESCE(e.dataemissao, e.dataentrada) IS NOT NULL
            AND ei.valorunitario > 0) u
   LEFT JOIN produto p ON p.idproduto = u.idproduto
  WHERE u.rn = 1`;

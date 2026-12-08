@@ -1126,6 +1126,14 @@ export class AthosOrcamentoService implements OnModuleDestroy {
     }
   }
 
+  /**
+   * Porta de leitura para outros modulos (Fase 61, COT-12): unica forma de consultar o Athos fora deste servico.
+   * Apenas delega para a transacao READ ONLY com statement_timeout, ROLLBACK e trava de host.
+   */
+  async lerSomenteLeituraAthos<T>(leitura: (client: PoolClient) => Promise<T>): Promise<T> {
+    return this.lerSomenteLeitura(leitura);
+  }
+
   /** Busca produtos vendaveis por descricao/referencia/codigo de barras (e idproduto exato se q for numerico). */
   async buscarProdutos(q: string, limit?: number): Promise<ProdutoOrcamentoResultado[]> {
     const texto = String(q ?? "").trim();
