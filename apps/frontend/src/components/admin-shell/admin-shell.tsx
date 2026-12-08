@@ -22,6 +22,7 @@ export const PA_NAV_ITEMS: PaNavItem[] = [
     ],
   },
   { href: "/notas-entrada", label: "Notas de Entrada", icon: "box-arrow-in-down" },
+  { href: "/cotacoes", label: "Cotações", icon: "cart-check" },
   { href: "/orcamento", label: "Orçamentos", icon: "file-earmark-text" },
   { href: "/propostas", label: "Propostas", icon: "file-earmark-ruled" },
   { href: "/status", label: "Produção", icon: "kanban" },

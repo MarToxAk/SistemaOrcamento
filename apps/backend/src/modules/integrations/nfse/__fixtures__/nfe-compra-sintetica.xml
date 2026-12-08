@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SINTETICO: NF-e de compra inventada para testes (CNPJ, chave e nomes ficticios). Nao contem dado real. -->
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+<NFe xmlns="http://www.portalfiscal.inf.br/nfe">
+<infNFe Id="NFe35261111222333000181550010000001231000001237" versao="4.00">
+<ide><cUF>35</cUF><natOp>VENDA DE MERCADORIA</natOp><mod>55</mod><serie>1</serie><nNF>123</nNF><dhEmi>2026-11-20T10:15:00-03:00</dhEmi><tpNF>1</tpNF><tpAmb>1</tpAmb></ide>
+<emit><CNPJ>11222333000181</CNPJ><xNome>FORNECEDOR TESTE LTDA</xNome><IE>111222333444</IE><CRT>3</CRT></emit>
+<dest><CNPJ>99888777000166</CNPJ><xNome>DESTINATARIO TESTE LTDA</xNome></dest>
+<det nItem="1">
+<prod><cProd>CAN-001</cProd><cEAN>7891234567895</cEAN><xProd>CANETA ESFEROGRAFICA AZUL</xProd><NCM>96081000</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>10.0000</qCom><vUnCom>2.5000000000</vUnCom><vProd>25.00</vProd><cEANTrib>7891234567895</cEANTrib><uTrib>UN</uTrib><qTrib>10.0000</qTrib><vUnTrib>2.5000000000</vUnTrib><indTot>1</indTot></prod>
+<imposto><ICMS><ICMS00><orig>0</orig><CST>00</CST><vBC>25.00</vBC><vProd>9999.99</vProd></ICMS00></ICMS><PIS><PISOutr><CST>99</CST><vBC>25.00</vBC></PISOutr></PIS></imposto>
+</det>
+<det nItem="2">
+<prod><cProd>PAP-002</cProd><cEAN>SEM GTIN</cEAN><xProd>PAPEL A4 &amp; ENVELOPE</xProd><NCM>48025610</NCM><CFOP>5102</CFOP><uCom>PCT</uCom><qCom>5.0000</qCom><vUnCom>19.9000000000</vUnCom><vProd>99.50</vProd><vDesc>5.00</vDesc><cEANTrib>SEM GTIN</cEANTrib><uTrib>PCT</uTrib><qTrib>5.0000</qTrib><vUnTrib>19.9000000000</vUnTrib><indTot>1</indTot></prod>
+<imposto><ICMS><ICMS00><orig>0</orig><CST>00</CST><vBC>94.50</vBC><vProd>8888.88</vProd><cEAN>1234567890123</cEAN></ICMS00></ICMS></imposto>
+</det>
+<det nItem="3">
+<prod><cProd>ABC-100</cProd><cEAN>SEM GTIN</cEAN><xProd>CAIXA ORGANIZADORA</xProd><NCM>39231090</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>4.0000</qCom><vUnCom>12.5000000000</vUnCom><vProd>50.00</vProd><cEANTrib>SEM GTIN</cEANTrib><uTrib>UN</uTrib><qTrib>4.0000</qTrib><vUnTrib>12.5000000000</vUnTrib><indTot>1</indTot></prod>
+<imposto><ICMS><ICMS00><orig>0</orig><CST>00</CST><vBC>50.00</vBC></ICMS00></ICMS></imposto>
+</det>
+<det nItem="4">
+<prod><cProd>ABC-100</cProd><cEAN>SEM GTIN</cEAN><xProd>CAIXA ORGANIZADORA GRANDE</xProd><NCM>39231090</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>2.0000</qCom><vUnCom>13.2000000000</vUnCom><vProd>26.40</vProd><cEANTrib>SEM GTIN</cEANTrib><uTrib>UN</uTrib><qTrib>2.0000</qTrib><vUnTrib>13.2000000000</vUnTrib><indTot>1</indTot></prod>
+<imposto><ICMS><ICMS00><orig>0</orig><CST>00</CST><vBC>26.40</vBC></ICMS00></ICMS></imposto>
+</det>
+<total><ICMSTot><vBC>195.90</vBC><vProd>200.90</vProd><vDesc>5.00</vDesc><vNF>195.90</vNF></ICMSTot></total>
+</infNFe>
+</NFe>
+<protNFe versao="4.00"><infProt><tpAmb>1</tpAmb><chNFe>35261111222333000181550010000001231000001237</chNFe><cStat>100</cStat><xMotivo>Autorizado o uso da NF-e</xMotivo></infProt></protNFe>
+</nfeProc>

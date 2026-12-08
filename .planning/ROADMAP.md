@@ -53,6 +53,7 @@ Detalhes completos de cada milestone arquivados em `.planning/milestones/v{X.Y}-
 - [ ] **Phase 58: Padronizacao visual de todas as paginas do frontend**
 - [ ] **Phase 59: Contas a Receber: notas fiscais vinculadas (NF-e Athos + NFS-e)**
 - [ ] **Phase 60: Recuperar notas emitidas na Receita (NFS-e Nacional ADN e NF-e)**
+- [ ] **Phase 61: Cotacao de precos com fornecedores e concorrentes**
 
 ### Phase Details
 
@@ -577,6 +578,36 @@ Plans:
 - [ ] 60-08-PLAN.md — Pagina Notas de Entrada com filtros, situacao e download de XML/PDF (Wave 5)
 - [ ] 60-09-PLAN.md — NF-e de compra via NFeDistribuicaoDFe (SEFAZ AN), cursor e espera 137/656 persistidos, atras da flag NFE_DISTRIBUICAO_ATIVA=false (Wave 5)
 - [ ] 60-10-PLAN.md — Ciencia da Operacao (210210) automatica, one-way, atras da mesma flag, e gate final da fase (Wave 6)
+
+### Phase 61: Cotacao de precos com fornecedores e concorrentes
+
+**Goal:** O operador (papelaria e Box) monta uma cotacao com lista de itens e envia a varios fornecedores pelo Chatwoot (WhatsApp) e por e-mail. O sistema NAO chama IA: exporta um CSV modelo (mesmo padrao do CSV da proposta, Fase 58) que o operador entrega a uma IA externa junto com as respostas dos fornecedores (mensagem, planilha, PDF, foto) e importa de volta o CSV preenchido, gerando a tabela item x fornecedor para revisao. Precos de concorrentes e sites (Kalunga, Mercado Livre, Amazon) entram pelo mesmo caminho: CSV exportado, preenchido por IA externa e importado, so como referencia do preco de venda. Cada item da cotacao e associado ao produto do Athos como na proposta (busca no Athos; item avulso permitido). Ao lado de cada item aparece o ultimo custo pago no Athos e de qual fornecedor, com alerta quando a cotacao vier mais cara. O sistema compara item a item, sugere a compra mais barata (total por fornecedor e compra otimizada por item) e gera o pedido de compra (PDF/mensagem) para cada fornecedor vencedor, sem lancar no Athos. Decisoes do usuario: 2026-12-05 rodada 1 (1c fornecedores e concorrentes, 2d formatos misturados, 4a ultimo custo do Athos, 5b pedido de compra sem Athos, 6 papelaria e Box); 2026-12-05 rodada 2 (IA fora do sistema via CSV exporta/importa como na proposta; concorrentes tambem via CSV; associacao ao item do Athos como na proposta). Nao usar codigo do repositorio Cotai (sem licenca).
+**Requirements**: COT-01, COT-02, COT-03, COT-04, COT-05, COT-06, COT-07, COT-08, COT-09, COT-10, COT-11, COT-12, COT-13
+**Depends on:** Phase 58, Phase 60
+**Plans:** 21 plans
+
+Plans:
+- [ ] 61-01-PLAN.md — Modelo de dados da fase (migration unica e idempotente), numeracao C-NNNN/PC-NNNN, erros e fixture Prisma
+- [ ] 61-02-PLAN.md — Leitura somente-leitura de compras e fornecedores do Athos (lint PG 9.0 e sem escrita, IT no clone)
+- [ ] 61-03-PLAN.md — Canais por loja (COTACAO_* nos dois compose), contato/conversa no Chatwoot, mensagens e e-mail comercial@
+- [ ] 61-04-PLAN.md — Proxy admin com lista fechada de rotas, lista de cotacoes e entrada no menu
+- [ ] 61-05-PLAN.md — Gramatica de preco, CSV modelo com instrucoes para IA externa, importacao e tabela de revisao
+- [ ] 61-06-PLAN.md — Itens (busca no Athos ou avulso) e fornecedores (cadastro completado sem escrever no Athos)
+- [ ] 61-07-PLAN.md — Planilha .xlsx (exceljs 4.4.0 apos confirmacao humana) e precos de concorrentes por CSV
+- [ ] 61-08-PLAN.md — Link publico do fornecedor (token, erro generico, limites) e pagina publica /cotacao/[token]
+- [ ] 61-09-PLAN.md — Itens das NF-e de compra (parser por regex, NotaEntradaItem, gancho opcional na distribuicao)
+- [ ] 61-10-PLAN.md — Comparacao (matematica em inteiros) e pedidos de compra PC-NNNN com snapshot
+- [ ] 61-11-PLAN.md — Telas: layout da cotacao (ciclo de vida e etapas) e painel de itens
+- [ ] 61-12-PLAN.md — Ultimo preco pago (Athos e NF-e), alertas, casamento por GTIN/memoria e sugestao de fornecedores
+- [ ] 61-13-PLAN.md — Envio por WhatsApp (caixa dedicada) e e-mail, com confirmacao, ritmo e registro; envio do pedido
+- [ ] 61-14-PLAN.md — Telas: auxiliares de arquivo e preco, pagina de concorrentes
+- [ ] 61-15-PLAN.md — Telas: comparacao e pedidos, envio e historico
+- [ ] 61-16-PLAN.md — Endurecimento, contrato rotas x proxy, perfis papelaria e Box, teste real nos canais, roteiro de ativacao e gate da fase
+- [ ] 61-17-PLAN.md — Tracer admin (criar e ler cotacao) e modulos reservados por plano de funcionalidade
+- [ ] 61-18-PLAN.md — Ciclo de vida da cotacao, ligacao dos controllers no modulo e guarda permanente contra escrita no Athos
+- [ ] 61-19-PLAN.md — PDF do pedido de compra (template proprio, armazenamento e download)
+- [ ] 61-20-PLAN.md — Telas: painel de fornecedores, links publicos e sugestoes
+- [ ] 61-21-PLAN.md — Telas: respostas (importar, revisar com alertas, confirmar NF-e)
 
 ---
 
