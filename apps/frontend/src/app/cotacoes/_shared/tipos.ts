@@ -48,3 +48,100 @@ export const STATUS_PILL: Record<CotacaoStatus, "secondary" | "warning" | "succe
   FECHADA: "success",
   CANCELADA: "danger",
 };
+
+/** Item da cotacao como o servidor devolve (codigos I01..). Quantidade chega como texto com 3 casas. */
+export interface ItemCotacao {
+  id: string;
+  codigo: string;
+  sequencia: number;
+  idprodutoAthos: number | null;
+  nomeAthos: string | null;
+  nome: string;
+  unidade: string | null;
+  quantidade: string;
+  permiteFracionar: boolean;
+  codigoBarra: string | null;
+  observacao: string | null;
+  /** Presente nas respostas das rotas de item; no detalhe da cotacao use `idprodutoAthos === null`. */
+  avulso?: boolean;
+}
+
+/** Fornecedor da cotacao SEM token: so o estado e a validade do link. */
+export interface FornecedorCotacao {
+  id: string;
+  codigo: string;
+  registroId: string | null;
+  idfornecedorAthos: number | null;
+  documento: string | null;
+  nome: string;
+  whatsapp: string | null;
+  email: string | null;
+  observacao: string | null;
+  linkAtivo: boolean;
+  linkExpiraEm: string | null;
+}
+
+export interface CotacaoDetalhe {
+  id: string;
+  numeroCotacao: number;
+  numero: string;
+  status: CotacaoStatus;
+  titulo: string | null;
+  observacao: string | null;
+  abertaEm: string | null;
+  fechadaEm: string | null;
+  canceladaEm: string | null;
+  criadoEm: string;
+  atualizadoEm: string;
+  itens: ItemCotacao[];
+  fornecedores: FornecedorCotacao[];
+}
+
+/** Resultado da busca de produto do Athos para a cotacao (so preco de venda; custo nunca vem). */
+export interface ProdutoBuscaCotacao {
+  idproduto: number;
+  descricao: string;
+  referencia: string | null;
+  codigoBarra: string | null;
+  unidade: string | null;
+  permiteFracionar: boolean;
+  preco: string | null;
+}
+
+export type OrigemFornecedor = "registro" | "athos" | "sefaz";
+
+/** Resultado da busca de fornecedores (cadastro proprio, Athos, SEFAZ). */
+export interface FornecedorBusca {
+  origem: OrigemFornecedor;
+  registroId?: string;
+  idfornecedorAthos?: number;
+  documento: string | null;
+  nome: string;
+  whatsapp: string | null;
+  email: string | null;
+  jaNoRegistro: boolean;
+}
+
+/** Fornecedor sugerido pelo historico de compras dos itens da cotacao. */
+export interface SugestaoFornecedor {
+  chave: string;
+  origem: OrigemFornecedor;
+  registroId: string | null;
+  documento: string | null;
+  nome: string | null;
+  idfornecedorAthos: number | null;
+  whatsapp: string | null;
+  email: string | null;
+  compras: number;
+  ultimaCompra: string | null;
+  itens: string[];
+  itensCobertos: number;
+  totalItens: number;
+  jaNaCotacao: boolean;
+}
+
+/** Link publico gerado para um fornecedor (a URL e mostrada ao operador; nunca guardada na tela). */
+export interface LinkGerado {
+  url: string;
+  expiraEm: string;
+}
