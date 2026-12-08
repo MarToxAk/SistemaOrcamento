@@ -13,6 +13,7 @@ import { InternalAuthGuard } from "../security/internal-auth.guard";
 import { criarPrismaCotacaoFake } from "./__fixtures__/prisma-cotacao.fake";
 import { CotacaoComparacaoService } from "./cotacao-comparacao.service";
 import { CotacaoPedidoController } from "./cotacao-pedido.controller";
+import { CotacaoPedidoPdfService } from "./cotacao-pedido-pdf.service";
 import { PedidoCompraService } from "./pedido-compra.service";
 
 const CHAVE_INTERNA = "chave-interna-teste-61-10";
@@ -46,6 +47,8 @@ describe("Comparacao e pedidos de compra (HTTP, plano 61-10)", () => {
   let fake: ReturnType<typeof criarPrismaCotacaoFake>;
   let pedidosService: PedidoCompraService;
   let configEmpresa: Record<string, string>;
+  // Servico do PDF substituido (plano 61-19): nenhum Chromium nem bucket neste teste.
+  const pdfStub = { gerarEArmazenar: jest.fn(), obterPdf: jest.fn() };
   const envAnterior: Record<string, string | undefined> = {};
   let cotacaoId = "";
   const itemId: Record<string, string> = {};
@@ -149,6 +152,7 @@ describe("Comparacao e pedidos de compra (HTTP, plano 61-10)", () => {
       providers: [
         CotacaoComparacaoService,
         PedidoCompraService,
+        { provide: CotacaoPedidoPdfService, useValue: pdfStub },
         { provide: PrismaService, useValue: prisma },
         { provide: ConfigService, useValue: { get: (k: string) => (k.startsWith("EMPRESA_") ? configEmpresa[k] : process.env[k]) } },
         { provide: APP_GUARD, useClass: InternalAuthGuard },
@@ -163,6 +167,8 @@ describe("Comparacao e pedidos de compra (HTTP, plano 61-10)", () => {
   });
 
   beforeEach(async () => {
+    pdfStub.gerarEArmazenar.mockReset().mockResolvedValue({ armazenado: true });
+    pdfStub.obterPdf.mockReset().mockResolvedValue(Buffer.from("%PDF-1.4 stub"));
     configEmpresa = { ...EMPRESA };
     await semear();
   });
@@ -183,6 +189,8 @@ describe("Comparacao e pedidos de compra (HTTP, plano 61-10)", () => {
     expect((await chamar("GET", `/cotacoes/${id}/pedidos`, undefined, so)).status).toBe(401);
     expect((await chamar("POST", `/cotacoes/${id}/pedidos`, { modo: "otimizada" }, so)).status).toBe(401);
     expect((await chamar("POST", `/cotacoes/pedidos/${id}/cancelar`, undefined, so)).status).toBe(401);
+    expect((await chamar("GET", `/cotacoes/pedidos/${id}/pdf`, undefined, so)).status).toBe(401);
+    expect(pdfStub.obterPdf).not.toHaveBeenCalled();
     expect(alvo).toHaveLength(0);
   });
 
@@ -518,5 +526,76 @@ describe("Comparacao e pedidos de compra (HTTP, plano 61-10)", () => {
     const envio = await pedidosService.obterParaEnvio(f02.id);
     expect(envio.itens[1]).toMatchObject({ nome: "Grampo 26/6", quantidade: "2,5", total: "R$ 10,00" });
     await expect(pedidosService.obterParaEnvio("00000000-0000-4000-8000-000000000000")).rejects.toMatchObject({ status: 404 });
+  });
+
+  async function baixarPdf(caminho: string, chaves: { interna?: string; admin?: string } = { interna: CHAVE_INTERNA, admin: CHAVE_ADMIN }) {
+    const h: Record<string, string> = {};
+    if (chaves.interna) h["x-internal-api-key"] = chaves.interna;
+    if (chaves.admin) h["x-admin-api-key"] = chaves.admin;
+    const res = await fetch(`${base}/api${caminho}`, { headers: h });
+    return { status: res.status, headers: res.headers, corpo: Buffer.from(await res.arrayBuffer()) };
+  }
+
+  async function esperarChamadas(n: number) {
+    for (let i = 0; i < 100 && pdfStub.gerarEArmazenar.mock.calls.length < n; i++) {
+      await new Promise((resolver) => setTimeout(resolver, 10));
+    }
+  }
+
+  it("PDF: GET /cotacoes/pedidos/:pedidoId/pdf responde application/pdf como anexo PC-0001.pdf", async () => {
+    const gerado = await chamar("POST", `/cotacoes/${cotacaoId}/pedidos`, { modo: "otimizada" });
+    const id = gerado.json.pedidos[0].id as string;
+    const r = await baixarPdf(`/cotacoes/pedidos/${id}/pdf`);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toContain("application/pdf");
+    expect(r.headers.get("content-disposition")).toBe('attachment; filename="PC-0001.pdf"');
+    expect(r.corpo.subarray(0, 4).toString("latin1")).toBe("%PDF");
+    expect(pdfStub.obterPdf).toHaveBeenCalledWith(id);
+  });
+
+  it("PDF: pedido cancelado ainda baixa; desconhecido e 404 PEDIDO_NAO_ENCONTRADO; id invalido e 400", async () => {
+    const gerado = await chamar("POST", `/cotacoes/${cotacaoId}/pedidos`, { modo: "otimizada" });
+    const id = gerado.json.pedidos[1].id as string;
+    await chamar("POST", `/cotacoes/pedidos/${id}/cancelar`);
+    const cancelado = await baixarPdf(`/cotacoes/pedidos/${id}/pdf`);
+    expect(cancelado.status).toBe(200);
+    expect(cancelado.headers.get("content-disposition")).toBe('attachment; filename="PC-0002.pdf"');
+
+    const nao = await baixarPdf("/cotacoes/pedidos/00000000-0000-4000-8000-000000000000/pdf");
+    expect(nao.status).toBe(404);
+    expect(JSON.parse(nao.corpo.toString()).codigo).toBe("PEDIDO_NAO_ENCONTRADO");
+    expect((await baixarPdf("/cotacoes/pedidos/abc/pdf")).status).toBe(400);
+  });
+
+  it("PDF: sem a chave admin o download responde 401 mesmo com a chave interna", async () => {
+    const gerado = await chamar("POST", `/cotacoes/${cotacaoId}/pedidos`, { modo: "otimizada" });
+    const id = gerado.json.pedidos[0].id as string;
+    expect((await baixarPdf(`/cotacoes/pedidos/${id}/pdf`, { interna: CHAVE_INTERNA })).status).toBe(401);
+  });
+
+  it("gerar chama gerarEArmazenar para cada pedido criado, depois do commit", async () => {
+    const r = await chamar("POST", `/cotacoes/${cotacaoId}/pedidos`, { modo: "otimizada" });
+    expect(r.status).toBe(201);
+    await esperarChamadas(2);
+    expect(pdfStub.gerarEArmazenar.mock.calls.map((c) => c[0])).toEqual(r.json.pedidos.map((p: any) => p.id));
+    // os pedidos ja estavam gravados quando o PDF foi pedido
+    expect(fake._tabelas.pedidoCompra).toHaveLength(2);
+  });
+
+  it("falha do PDF (rejeicao ou excecao) nunca derruba a geracao: pedidos devolvidos e gravados", async () => {
+    pdfStub.gerarEArmazenar.mockRejectedValue(new Error("chromium caiu"));
+    const r = await chamar("POST", `/cotacoes/${cotacaoId}/pedidos`, { modo: "otimizada" });
+    expect(r.status).toBe(201);
+    expect(r.json.pedidos).toHaveLength(2);
+    await esperarChamadas(2); // a falha do primeiro nao impede o segundo
+    expect(pdfStub.gerarEArmazenar).toHaveBeenCalledTimes(2);
+    expect(fake._tabelas.pedidoCompra).toHaveLength(2);
+  });
+
+  it("geracao rejeitada (sem respostas aceitas) nao pede PDF nenhum", async () => {
+    await semear({ respostas: false });
+    const r = await chamar("POST", `/cotacoes/${cotacaoId}/pedidos`, { modo: "otimizada" });
+    expect(r.status).toBe(422);
+    expect(pdfStub.gerarEArmazenar).not.toHaveBeenCalled();
   });
 });
