@@ -1,8 +1,14 @@
 "use client";
 
+import FornecedoresPainel from "../_componentes/fornecedores-painel";
 import ItensPainel from "../_componentes/itens-painel";
 
-/** Etapa 1 da cotacao: itens (o plano 61-20 acrescenta o painel de fornecedores abaixo). */
+/** Etapa 1 da cotacao: itens e fornecedores. */
 export default function EtapaItensEFornecedores() {
-  return <ItensPainel />;
+  return (
+    <>
+      <ItensPainel />
+      <FornecedoresPainel />
+    </>
+  );
 }
