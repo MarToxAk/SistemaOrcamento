@@ -219,9 +219,9 @@ describe("formatarDhEvento / urlRecepcaoEvento", () => {
 
   it("URLs por ambiente; qualquer outro texto cai em homologacao", () => {
     expect(urlRecepcaoEvento("producao")).toBe("https://www.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx");
-    expect(urlRecepcaoEvento("homologacao")).toBe("https://hom.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx");
+    expect(urlRecepcaoEvento("homologacao")).toBe("https://hom1.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx");
     for (const v of ["", "PRODUCAO", "production", " producao"]) {
-      expect(urlRecepcaoEvento(v)).toBe("https://hom.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx");
+      expect(urlRecepcaoEvento(v)).toBe("https://hom1.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx");
     }
   });
 });
@@ -230,7 +230,7 @@ describe("formatarDhEvento / urlRecepcaoEvento", () => {
 // NfeManifestacaoService
 // ---------------------------------------------------------------------------
 
-const URL_HOM = "https://hom.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx";
+const URL_HOM = "https://hom1.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx";
 const URL_PROD = "https://www.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx";
 const AGORA = new Date("2026-12-03T13:05:09.000Z").getTime();
 const CORPO_CHAVE_PRIVADA = cert.keyPem.replace(/-----[A-Z ]+-----|\s/g, "");

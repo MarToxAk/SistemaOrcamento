@@ -3,7 +3,7 @@
  *
  * Superficie externa usada (e so ela): UM servico SOAP, NFeDistribuicaoDFe, operacao
  * nfeDistDFeInteresse, consulta por distNSU. Producao: www1.nfe.fazenda.gov.br; homologacao:
- * hom.nfe.fazenda.gov.br (servico 1.00, leiaute distDFeInt 1.01). Nada neste arquivo faz rede.
+ * hom1.nfe.fazenda.gov.br (servico 1.00, leiaute distDFeInt 1.01). Nada neste arquivo faz rede.
  *
  * Gate de homologacao antes de producao: o ambiente vem de NFE_DISTRIBUICAO_AMBIENTE e o padrao e
  * homologacao; so o texto exato "producao" escolhe producao (erro de digitacao cai em homologacao).
@@ -21,10 +21,12 @@ import * as zlib from "node:zlib";
 
 import type { AgentOptions } from "node:https";
 
+import { CAS_SEFAZ } from "./sefaz-ca.util";
+
 export const LIMITE_DOCZIP_BYTES = 5 * 1024 * 1024;
 
 const URL_PRODUCAO = "https://www1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx";
-const URL_HOMOLOGACAO = "https://hom.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx";
+const URL_HOMOLOGACAO = "https://hom1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx";
 
 const NS_WSDL = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe";
 const NS_NFE = "http://www.portalfiscal.inf.br/nfe";
@@ -314,7 +316,10 @@ export interface ParamsTls {
   caPem?: string | null;
 }
 
-/** Verificacao do servidor SEMPRE ligada (T-60-31); a cadeia ICP-Brasil e somada as raizes do Node. */
+/**
+ * Verificacao do servidor SEMPRE ligada (T-60-31). Confia nas raizes do Node, nas CAs publicas da SEFAZ
+ * (sefaz-ca.util.ts) e, se informada, na cadeia extra de NFE_DISTRIBUICAO_CA_PEM.
+ */
 export function montarOpcoesTls(p: ParamsTls): AgentOptions {
   const opcoes: AgentOptions = {
     cert: p.certPem,
@@ -322,6 +327,6 @@ export function montarOpcoesTls(p: ParamsTls): AgentOptions {
     rejectUnauthorized: true,
     minVersion: "TLSv1.2",
   };
-  if (p.caPem) opcoes.ca = [...tls.rootCertificates, p.caPem];
+  opcoes.ca = [...tls.rootCertificates, ...CAS_SEFAZ, ...(p.caPem ? [p.caPem] : [])];
   return opcoes;
 }

@@ -2,7 +2,7 @@
  * Fase 60 (plano 60-10): funcoes puras do evento Ciencia da Operacao (210210) da NF-e.
  *
  * Superficie externa usada (e so ela): UM servico SOAP, NFeRecepcaoEvento versao 4.00 do Ambiente
- * Nacional, evento unico 210210. Producao: www.nfe.fazenda.gov.br; homologacao: hom.nfe.fazenda.gov.br
+ * Nacional, evento unico 210210. Producao: www.nfe.fazenda.gov.br; homologacao: hom1.nfe.fazenda.gov.br
  * (portal da Fazenda SP, lido em 2026-12-03). Nada neste arquivo faz rede: so monta, assina e le texto.
  *
  * AVISO: o evento e IRREVERSIVEL na SEFAZ (fica registrado em nome da empresa). Por isso o servico que
@@ -27,7 +27,7 @@ export const TIPO_EVENTO_CIENCIA = "210210";
 export const DESCRICAO_CIENCIA = "Ciencia da Operacao";
 
 const URL_PRODUCAO = "https://www.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx";
-const URL_HOMOLOGACAO = "https://hom.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx";
+const URL_HOMOLOGACAO = "https://hom1.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx";
 
 const NS_NFE = "http://www.portalfiscal.inf.br/nfe";
 const NS_WSDL = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4";

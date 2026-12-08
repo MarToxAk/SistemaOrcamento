@@ -6,6 +6,7 @@
 import "reflect-metadata";
 
 import axios from "axios";
+import { X509Certificate } from "node:crypto";
 import * as tls from "node:tls";
 import * as zlib from "node:zlib";
 
@@ -16,6 +17,7 @@ jest.mock("./nfse-nacional-cert.util", () => ({
 }));
 
 import { carregarCertNfseNacional, lerPemOpcional } from "./nfse-nacional-cert.util";
+import { CA_ISRG_ROOT_YR, CAS_SEFAZ } from "./sefaz-ca.util";
 import { FONTE_SEFAZ_NFE, FONTE_SEFAZ_NFE_HOM, MAX_LOTES_NFE, NfeDistribuicaoService } from "./nfe-distribuicao.service";
 
 import {
@@ -263,20 +265,31 @@ describe("montarOpcoesTls", () => {
   it("sempre verifica o servidor e usa TLS >= 1.2", () => {
     const o = montarOpcoesTls({ certPem: "CERT", keyPem: "KEY" });
     expect(o).toMatchObject({ cert: "CERT", key: "KEY", rejectUnauthorized: true, minVersion: "TLSv1.2" });
-    expect(o.ca).toBeUndefined();
+    expect(o.ca).toEqual([...tls.rootCertificates, ...CAS_SEFAZ]);
   });
 
-  it("com caPem usa raizes do Node mais a cadeia informada", () => {
+  it("com caPem usa raizes do Node, as CAs da SEFAZ e a cadeia informada", () => {
     const o = montarOpcoesTls({ certPem: "C", keyPem: "K", caPem: "CA-PEM" });
     expect(o.rejectUnauthorized).toBe(true);
-    expect(o.ca).toEqual([...tls.rootCertificates, "CA-PEM"]);
+    expect(o.ca).toEqual([...tls.rootCertificates, ...CAS_SEFAZ, "CA-PEM"]);
+  });
+
+  it("CAs da SEFAZ sao certificados validos: ISRG Root YR e o intermediario SERPRO", () => {
+    const nomes = CAS_SEFAZ.map((pem) => new X509Certificate(pem).subject);
+    expect(nomes[0]).toContain("CN=Root YR");
+    expect(nomes[1]).toContain("CN=AC SERPRO AR46 OV TLS CA 2025");
+    const yr = new X509Certificate(CA_ISRG_ROOT_YR);
+    expect(yr.fingerprint256).toBe(
+      "E5:7B:7E:6F:15:0C:41:91:02:E8:D5:C0:55:72:9F:F9:67:B9:D1:A8:29:BF:00:CE:C8:9C:A6:04:EB:F4:A8:6F",
+    );
+    expect(yr.ca).toBe(true);
   });
 });
 
 describe("urlDistribuicao / ambiente", () => {
   it("URLs por ambiente", () => {
     expect(urlDistribuicao("producao")).toBe("https://www1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx");
-    expect(urlDistribuicao("homologacao")).toBe("https://hom.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx");
+    expect(urlDistribuicao("homologacao")).toBe("https://hom1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx");
   });
 
   it("so o texto exato producao vira producao", () => {
@@ -390,7 +403,7 @@ describe("NfeDistribuicaoService: flag e ambiente", () => {
       expect(r.ambiente).toBe("homologacao");
       expect(post).toHaveBeenCalledTimes(1);
       const [url, envelope, cfg] = post.mock.calls[0];
-      expect(url).toBe("https://hom.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx");
+      expect(url).toBe("https://hom1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx");
       expect(envelope).toContain("<tpAmb>2</tpAmb>");
       expect(cfg.httpsAgent.options.rejectUnauthorized).toBe(true);
       expect(dfeFind).toHaveBeenCalledWith({ where: { fonte: FONTE_SEFAZ_NFE_HOM } });
