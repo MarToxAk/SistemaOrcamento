@@ -23,6 +23,21 @@ export class CriarCotacaoDto {
   observacao?: string;
 }
 
+/** Edicao do cabecalho (so RASCUNHO ou ABERTA): texto vazio ou null limpa o campo; ao menos um campo. */
+export class AtualizarCotacaoDto {
+  @IsOptional()
+  @Transform(aparar)
+  @IsString()
+  @MaxLength(120)
+  titulo?: string | null;
+
+  @IsOptional()
+  @Transform(aparar)
+  @IsString()
+  @MaxLength(2000)
+  observacao?: string | null;
+}
+
 export class ListarCotacoesQueryDto {
   @IsOptional()
   @IsEnum(CotacaoStatus)
