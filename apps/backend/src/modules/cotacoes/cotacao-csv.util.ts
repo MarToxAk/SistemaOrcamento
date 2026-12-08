@@ -9,12 +9,12 @@ export const LIMITE_LINHAS_CSV = 200;
 /** Dobro do limite da proposta (20000) porque cada linha de cotacao tem nove colunas. Comentarios nao contam. */
 export const LIMITE_CARACTERES_CSV = 40000;
 
-const ERRO_VAZIO = "O CSV está vazio.";
+export const ERRO_VAZIO = "O CSV está vazio.";
 const ERRO_CABECALHO = "O CSV precisa de cabeçalho com as colunas fornecedor, item e preco_unitario.";
-const ERRO_SEM_LINHAS = "O CSV não tem linhas de respostas.";
-const ERRO_LINHAS = "O arquivo passa de 200 linhas. Divida o arquivo em partes menores.";
-const ERRO_CARACTERES = "O arquivo passa de 40.000 caracteres. Divida o arquivo em partes menores.";
-const erroAspas = (linha: number) =>
+export const ERRO_SEM_LINHAS = "O CSV não tem linhas de respostas.";
+export const ERRO_LINHAS = "O arquivo passa de 200 linhas. Divida o arquivo em partes menores.";
+export const ERRO_CARACTERES = "O arquivo passa de 40.000 caracteres. Divida o arquivo em partes menores.";
+export const erroAspas = (linha: number) =>
   `O CSV tem aspas sem fechamento (a partir da linha ${linha}). Feche as aspas e importe o arquivo de novo.`;
 
 /** Linha neutra extraida do arquivo, antes de qualquer regra de negocio. `linha` e a linha fisica (1-based). */
