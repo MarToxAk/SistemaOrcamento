@@ -4,6 +4,8 @@ import { PrismaService } from "../database/prisma.service";
 import { AthosComprasService } from "../integrations/athos/athos-compras.service";
 import { OrcamentoAthosError } from "../integrations/athos/athos-orcamento.service";
 import { normalizarGtin } from "../integrations/nfse/nfe-item-parser.util";
+import { NfeItensService } from "../integrations/nfse/nfe-itens.service";
+import type { CoberturaItensNfe, ResultadoSincronizacaoPendentes } from "../integrations/nfse/nfe-itens.service";
 import { decidirCasamento, itemCasaComLinha, palavrasCandidatas } from "./cotacao-casamento.util";
 import { diaBrasilia } from "./cotacao-ultimo-preco.util";
 import type { UltimoPrecoFonte } from "./cotacao-ultimo-preco.util";
@@ -195,6 +197,15 @@ export interface ResultadoCasamento {
   athosIndisponivel: boolean;
 }
 
+export interface ResultadoSincronizacaoTudo {
+  itens: ResultadoSincronizacaoPendentes;
+  casamento: ResultadoCasamento;
+  cobertura: CoberturaItensNfe;
+}
+
+/** Notas processadas por sincronizacao (T-61-54). */
+export const LIMITE_NOTAS_POR_SINCRONIZACAO = 200;
+
 export interface CandidatoNfe {
   notaEntradaItemId: string;
   emitenteNome: string | null;
@@ -221,7 +232,19 @@ export class CotacaoCasamentoService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly athos: AthosComprasService,
+    private readonly nfeItens: NfeItensService,
   ) {}
+
+  /**
+   * Le os itens das NF-e que ainda nao tem itens, casa as linhas sem produto e devolve a cobertura. Um Athos fora
+   * do ar nao derruba a rota: casamento.athosIndisponivel fica true.
+   */
+  async sincronizarTudo(opcoes: { reprocessar?: boolean } = {}): Promise<ResultadoSincronizacaoTudo> {
+    const itens = await this.nfeItens.sincronizarPendentes({ limite: LIMITE_NOTAS_POR_SINCRONIZACAO });
+    const casamento = await this.casarPendentes({ reprocessar: opcoes.reprocessar === true });
+    const cobertura = await this.nfeItens.cobertura();
+    return { itens, casamento, cobertura };
+  }
 
   /**
    * Casa as linhas de NF-e ainda sem produto pela escada D-10. Com o Athos fora do ar so a memoria deste sistema

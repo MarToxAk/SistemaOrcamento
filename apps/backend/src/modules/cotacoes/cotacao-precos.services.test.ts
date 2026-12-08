@@ -92,7 +92,7 @@ function montar(): Cenario {
     athos,
     nfeItens,
     precos: new CotacaoPrecosService(p, a, nfeItens as unknown as NfeItensService),
-    casamento: new CotacaoCasamentoService(p, a),
+    casamento: new CotacaoCasamentoService(p, a, nfeItens as unknown as NfeItensService),
     sugestao: new CotacaoSugestaoService(p, a),
   };
 }

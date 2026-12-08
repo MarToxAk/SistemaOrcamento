@@ -22,11 +22,10 @@ function meta(chave: string, alvo: object): unknown[] {
 }
 
 describe("modulos reservados da cotacao (61-17)", () => {
-  it.each(RESERVADOS.map((m) => [m.name, m] as const))("%s e um modulo Nest vazio (sem controllers nem providers)", (_nome, modulo) => {
-    // @Module aplicado: a classe carrega a metadata de modulo (as chaves existem, mesmo vazias)
+  it.each(RESERVADOS.map((m) => [m.name, m] as const))("%s e um modulo Nest (metadata de modulo presente)", (_nome, modulo) => {
+    // @Module aplicado: a classe carrega a metadata de modulo (as chaves existem, mesmo vazias). Os planos
+    // posteriores preenchem imports/controllers/providers, entao o conteudo nao e conferido aqui.
     expect(Reflect.getMetadataKeys(modulo)).toEqual(expect.arrayContaining(["imports", "controllers", "providers"]));
-    expect(meta("controllers", modulo)).toEqual([]);
-    expect(meta("providers", modulo)).toEqual([]);
   });
 
   it("AppModule importa CotacoesModule e os quatro modulos reservados", () => {
