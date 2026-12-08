@@ -15,6 +15,11 @@ import { NfseModule } from "./integrations/nfse/nfse.module";
 import { PdvModule } from "./integrations/pdv/pdv.module";
 import { PesquisaModule } from "./pesquisa/pesquisa.module";
 import { PropostasModule } from "./propostas/propostas.module";
+import { CotacoesModule } from "./cotacoes/cotacoes.module";
+import { CotacaoLinkModule } from "./cotacoes/cotacao-link.module";
+import { CotacaoPedidoModule } from "./cotacoes/cotacao-pedido.module";
+import { CotacaoPrecosModule } from "./cotacoes/cotacao-precos.module";
+import { CotacaoEnvioModule } from "./cotacoes/cotacao-envio.module";
 import { QuotesModule } from "./quotes/quotes.module";
 import { PdfTemplatesModule } from "./pdf-templates/pdf-templates.module";
 import { validateEnv } from "./common/env-validation";
@@ -55,6 +60,12 @@ import { CobrancaModule } from "./cobranca/cobranca.module";
     PdfTemplatesModule,
     PesquisaModule,
     PropostasModule,
+    CotacoesModule,
+    // Modulos reservados da Fase 61: cada plano posterior preenche so o seu (sem ciclo com CotacoesModule).
+    CotacaoLinkModule,
+    CotacaoPedidoModule,
+    CotacaoPrecosModule,
+    CotacaoEnvioModule,
   ],
   controllers: [HealthController],
   providers: [    {
