@@ -39,6 +39,7 @@ const ROTAS = [
     tipo: "publica",
     arquivos: ["pesquisa/[token]/page.tsx", "pesquisa/[token]/pesquisa-cliente.tsx"],
   },
+  { rota: "/cotacao/[token]", tipo: "publica", arquivos: ["cotacao/[token]/page.tsx", "cotacao/[token]/cotacao-fornecedor.tsx"] },
 
   { rota: "/configuracoes", tipo: "redirect", arquivos: ["configuracoes/page.tsx"], destino: "/configuracoes/templates" },
   { rota: "/orcamento/andamento", tipo: "redirect", arquivos: ["orcamento/andamento/page.tsx"], destino: "/status" },
