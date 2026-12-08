@@ -52,6 +52,22 @@ Requisitos do milestone v2.5. API REST de composicao de produtos (`produto_compo
 - **P56-A3**: Chatwoot sugere o cliente da conversa; operador confirma; nunca anexa sozinho
 - **P56-A4**: Builds do backend e frontend compilam e testes passam
 
+### Cotacao de precos com fornecedores e concorrentes (COT) — Fase 61
+
+- **COT-01**: O operador monta a cotacao (numero proprio C-NNNN) com itens ligados a produto do Athos pela busca ou avulsos; o nome do item e editavel so na cotacao e o Athos nunca e alterado; codigos de item estaveis (I01..)
+- **COT-02**: O sistema sugere fornecedores que ja venderam os itens (historico de compras do Athos e NF-e de compra), ordenados; o operador confirma ou edita a lista antes de enviar
+- **COT-03**: O cadastro de fornecedor vem do Athos, das NF-e da SEFAZ ou e digitado, e e completado no sistema (WhatsApp, e-mail, observacoes) sem escrever no Athos; codigos de fornecedor estaveis (F01..)
+- **COT-04**: O sistema exporta um CSV modelo (com instrucoes para IA externa e ids estaveis) e uma planilha .xlsx por fornecedor, e importa o arquivo preenchido (CSV ou .xlsx) com limites, validacao por linha e sem chamar IA
+- **COT-05**: Toda resposta importada, vinda do link ou digitada entra em PENDENTE numa tabela item x fornecedor para revisao; so ACEITA conta na comparacao, nos alertas e no pedido
+- **COT-06**: Ao lado de cada item aparece o ultimo preco pago e de qual fornecedor (o mais recente entre o Athos e o XML das NF-e, empate vale a NF-e); alerta quando o preco cotado for estritamente maior, na mesma unidade
+- **COT-07**: O item da NF-e e casado ao produto do Athos pelo codigo de barras e pela memoria do codigo do fornecedor, nunca por nome; ambiguo ou sem casamento fica para confirmacao manual
+- **COT-08**: A cotacao sai para cada fornecedor pela caixa dedicada do Chatwoot (WhatsApp) e/ou pelo e-mail comercial@, com a lista, o link e a planilha; canal sem configuracao fica desligado com motivo claro; todo envio e confirmado, espacado e registrado
+- **COT-09**: A comparacao mostra o total por fornecedor com cobertura, marca "nao comparavel" quando faltam itens e calcula a compra otimizada item a item, com aritmetica em inteiros
+- **COT-10**: O pedido de compra (numero PC-NNNN, PDF e mensagem) e gerado por fornecedor vencedor so com itens, quantidades, precos e dados da loja, e enviado pelo mesmo canal; nada e lancado no Athos
+- **COT-11**: Precos de concorrentes e sites (Kalunga, Mercado Livre, Amazon) entram por CSV preenchido por IA externa, passam por revisao, ficam separados dos fornecedores e servem so de referencia do preco de venda
+- **COT-12**: Nenhum caminho do modulo escreve no Athos (leitura somente-leitura, SQL compativel com Postgres 9.0.5) e papelaria e Box rodam o mesmo codigo, so o ambiente muda
+- **COT-13**: O fornecedor responde por um link publico sem cadastro (token aleatorio longo, erro generico para invalido, expirado ou fechado, limite de requisicoes) e pode corrigir ate a cotacao fechar
+
 ## v2 Requirements
 
 Reconhecidos, mas deferidos — fora do roadmap atual.
@@ -112,6 +128,19 @@ Reconhecidos, mas deferidos — fora do roadmap atual.
 | P57-S5 | Phase 57 | Pending |
 | P57-S6 | Phase 57 | Pending |
 | P57-S7 | Phase 57 | Pending |
+| COT-01 | Phase 61 | Pending |
+| COT-02 | Phase 61 | Pending |
+| COT-03 | Phase 61 | Pending |
+| COT-04 | Phase 61 | Pending |
+| COT-05 | Phase 61 | Pending |
+| COT-06 | Phase 61 | Pending |
+| COT-07 | Phase 61 | Pending |
+| COT-08 | Phase 61 | Pending |
+| COT-09 | Phase 61 | Pending |
+| COT-10 | Phase 61 | Pending |
+| COT-11 | Phase 61 | Pending |
+| COT-12 | Phase 61 | Pending |
+| COT-13 | Phase 61 | Pending |
 
 **Coverage:**
 - v1 requirements: 8 total
@@ -122,7 +151,9 @@ Reconhecidos, mas deferidos — fora do roadmap atual.
 |-------|-------------|-------|
 | Phase 39: Scaffold, Leitura e Spikes de Introspecao | COMP-07, COMP-08, COMP-01 | 3 |
 | Phase 40: Write CRUD | COMP-02, COMP-03, COMP-04, COMP-05, COMP-06 | 5 |
+| Phase 61: Cotacao de precos com fornecedores e concorrentes | COT-01, COT-02, COT-03, COT-04, COT-05, COT-06, COT-07, COT-08, COT-09, COT-10, COT-11, COT-12, COT-13 | 13 |
 
 ---
 *Requirements defined: 2026-06-29*
 *Last updated: 2026-06-29 — traceability preenchida pelo roadmapper (milestone v2.5, fases 39-40)*
+*Last updated: 2026-12-08 — requisitos COT-01..COT-13 da Fase 61 adicionados antes da execucao*
