@@ -15,6 +15,7 @@ import { NfseModule } from "./integrations/nfse/nfse.module";
 import { PdvModule } from "./integrations/pdv/pdv.module";
 import { PesquisaModule } from "./pesquisa/pesquisa.module";
 import { PropostasModule } from "./propostas/propostas.module";
+import { CotacoesModule } from "./cotacoes/cotacoes.module";
 import { QuotesModule } from "./quotes/quotes.module";
 import { PdfTemplatesModule } from "./pdf-templates/pdf-templates.module";
 import { validateEnv } from "./common/env-validation";
@@ -55,6 +56,7 @@ import { CobrancaModule } from "./cobranca/cobranca.module";
     PdfTemplatesModule,
     PesquisaModule,
     PropostasModule,
+    CotacoesModule,
   ],
   controllers: [HealthController],
   providers: [    {
