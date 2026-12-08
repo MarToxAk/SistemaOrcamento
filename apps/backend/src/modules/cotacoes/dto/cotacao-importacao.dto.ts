@@ -86,6 +86,14 @@ export class ModeloQueryDto {
   fornecedor?: string;
 }
 
+/** Modelo xlsx: o fornecedor e obrigatorio (um arquivo por fornecedor). */
+export class ModeloXlsxQueryDto {
+  @Transform(aparar)
+  @IsString()
+  @Matches(/^[Ff]\d{2,3}$/, { message: "fornecedor deve ter o formato F01" })
+  fornecedor!: string;
+}
+
 export class AtualizarRespostaDto {
   /** Texto na mesma gramatica do CSV ("12,50", "1.234,50", "12.50"). */
   @IsOptional()
@@ -154,4 +162,51 @@ export class LancarRespostaManualDto {
   @IsString()
   @MaxLength(500)
   observacao?: string | null;
+}
+
+/** Edicao de um preco de concorrente na revisao. Preco em texto (mesma gramatica do CSV); url so http ou https. */
+export class AtualizarConcorrenteDto {
+  @IsOptional()
+  @Transform(aparar)
+  @IsString()
+  @MaxLength(30)
+  preco?: string;
+
+  /** null ou vazio limpa a url. */
+  @IsOptional()
+  @Transform(aparar)
+  @IsString()
+  @MaxLength(500)
+  url?: string | null;
+
+  /** AAAA-MM-DD; null ou vazio limpa a data. */
+  @IsOptional()
+  @Transform(aparar)
+  @IsString()
+  @MaxLength(10)
+  dataConsulta?: string | null;
+
+  @IsOptional()
+  @Transform(aparar)
+  @IsString()
+  @MaxLength(500)
+  observacao?: string | null;
+
+  @IsOptional()
+  @IsIn(SITUACOES_RESPOSTA)
+  situacao?: (typeof SITUACOES_RESPOSTA)[number];
+}
+
+/** Informe `ids` OU `todasPendentes: true`. */
+export class AceitarConcorrentesDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @IsUUID("all", { each: true })
+  ids?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  todasPendentes?: boolean;
 }

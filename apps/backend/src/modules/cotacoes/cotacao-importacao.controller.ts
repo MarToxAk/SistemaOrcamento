@@ -5,15 +5,19 @@ import { Throttle } from "@nestjs/throttler";
 import { AdminOnly } from "../security/admin.decorator";
 import { THROTTLE_SENSITIVE } from "../security/throttle.config";
 import { CotacaoImportacaoService } from "./cotacao-importacao.service";
-import type { ResultadoImportacao } from "./cotacao-importacao.service";
+import { CONTENT_TYPE_XLSX } from "./cotacao-planilha.util";
+import type { ConcorrenteRevisao, ResultadoImportacao } from "./cotacao-importacao.service";
 import { CotacaoRevisaoService } from "./cotacao-revisao.service";
 import type { MatrizRespostas, RespostaRevisao } from "./cotacao-revisao.service";
 import {
+  AceitarConcorrentesDto,
   AceitarRespostasDto,
+  AtualizarConcorrenteDto,
   AtualizarRespostaDto,
   ImportarArquivoDto,
   LancarRespostaManualDto,
   ModeloQueryDto,
+  ModeloXlsxQueryDto,
 } from "./dto/cotacao-importacao.dto";
 
 // Resposta crua do Express: a lib de tipos nao e dependencia direta (mesmo padrao do controller de propostas).
@@ -48,9 +52,59 @@ export class CotacaoImportacaoController {
     res.send(modelo.conteudo);
   }
 
+  @Get(":id/modelo-xlsx")
+  @ApiOperation({ summary: "Baixa o .xlsx modelo de UM fornecedor (fornecedor obrigatorio)" })
+  async modeloXlsx(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Query() query: ModeloXlsxQueryDto,
+    @Res() res: ExpressResponse,
+  ): Promise<void> {
+    const modelo = await this.importacao.gerarModeloXlsx(id, query.fornecedor);
+    res.setHeader("Content-Type", CONTENT_TYPE_XLSX);
+    res.setHeader("Content-Disposition", `attachment; filename="${modelo.nomeArquivo}"`);
+    res.setHeader("Content-Length", modelo.conteudo.length);
+    res.send(modelo.conteudo);
+  }
+
+  @Get(":id/modelo-concorrentes")
+  @ApiOperation({ summary: "Baixa o CSV modelo de precos de concorrentes e sites (instrucoes para IA externa)" })
+  async modeloConcorrentes(@Param("id", new ParseUUIDPipe()) id: string, @Res() res: ExpressResponse): Promise<void> {
+    const modelo = await this.importacao.gerarModeloConcorrentes(id);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${modelo.nomeArquivo}"`);
+    res.setHeader("Content-Length", modelo.conteudo.length);
+    res.send(modelo.conteudo);
+  }
+
+  @Get(":id/concorrentes")
+  @ApiOperation({ summary: "Precos de concorrentes da cotacao (separados das respostas de fornecedores)" })
+  listarConcorrentes(@Param("id", new ParseUUIDPipe()) id: string): Promise<{ itens: ConcorrenteRevisao[] }> {
+    return this.importacao.listarConcorrentes(id);
+  }
+
+  @Post(":id/concorrentes/aceitar")
+  @HttpCode(200)
+  @ApiOperation({ summary: "Aceita precos de concorrentes pelos ids (ate 200) ou todos os pendentes" })
+  aceitarConcorrentes(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Body() dto: AceitarConcorrentesDto,
+  ): Promise<{ aceitas: number }> {
+    return this.importacao.aceitarConcorrentes(id, dto);
+  }
+
+  @Patch(":id/concorrentes/:concorrenteId")
+  @ApiOperation({ summary: "Edita preco, url, data, observacao ou situacao de um preco de concorrente" })
+  atualizarConcorrente(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Param("concorrenteId", new ParseUUIDPipe()) concorrenteId: string,
+    @Body() dto: AtualizarConcorrenteDto,
+  ): Promise<ConcorrenteRevisao> {
+    return this.importacao.atualizarConcorrente(id, concorrenteId, dto);
+  }
+
   @Post(":id/importar")
   @Throttle({ default: THROTTLE_SENSITIVE })
-  @ApiOperation({ summary: "Importa respostas de fornecedor (CSV); tudo entra PENDENTE para revisao" })
+  @ApiOperation({ summary: "Importa respostas de fornecedor (CSV ou xlsx) ou precos de concorrentes (CSV); tudo entra PENDENTE para revisao" })
   importar(@Param("id", new ParseUUIDPipe()) id: string, @Body() dto: ImportarArquivoDto): Promise<ResultadoImportacao> {
     return this.importacao.importar(id, dto);
   }
