@@ -255,11 +255,14 @@ describe("CotacaoImportacaoService.importar (fornecedor, csv)", () => {
     expect(prisma._tabelas.cotacaoResposta).toHaveLength(0);
   });
 
-  it("formato xlsx ou tipo concorrente e 422 FORMATO_NAO_SUPORTADO neste plano", async () => {
+  it("tipo concorrente com xlsx e 422 FORMATO_NAO_SUPORTADO; xlsx de fornecedor so aceita planilha valida (plano 61-07)", async () => {
     const { servico, cotacaoId } = await montar();
     await expect(
-      servico.importar(cotacaoId, { tipo: "fornecedor", formato: "xlsx", arquivoNome: "a.xlsx", conteudoBase64: "AAAA" }),
+      servico.importar(cotacaoId, { tipo: "concorrente", formato: "xlsx", arquivoNome: "a.xlsx", conteudoBase64: "AAAA" }),
     ).rejects.toMatchObject({ codigo: "FORMATO_NAO_SUPORTADO", status: 422 });
+    await expect(
+      servico.importar(cotacaoId, { tipo: "fornecedor", formato: "xlsx", arquivoNome: "a.xlsx", conteudoBase64: "AAAA" }),
+    ).rejects.toMatchObject({ codigo: "ARQUIVO_INVALIDO", status: 422 });
     await expect(servico.importar(cotacaoId, entradaCsv(csv("C-0007;F01;I01;x;1;UN;5,00;;"), { tipo: "concorrente" }))).rejects.toBeInstanceOf(CotacaoError);
   });
 

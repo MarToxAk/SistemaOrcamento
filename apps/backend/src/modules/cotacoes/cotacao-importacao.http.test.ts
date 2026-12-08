@@ -223,9 +223,9 @@ describe("Importacao e revisao de respostas (HTTP, 61-05)", () => {
       expect(r.json.codigo).toBe("ARQUIVO_INVALIDO");
     });
 
-    it("xlsx e concorrente ainda nao suportados neste plano: 422 FORMATO_NAO_SUPORTADO", async () => {
+    it("concorrente com xlsx e 422 FORMATO_NAO_SUPORTADO (o xlsx de fornecedor e do plano 61-07)", async () => {
       const c = await semear(7);
-      const x = await chamar("POST", `/cotacoes/${c.id}/importar`, { tipo: "fornecedor", formato: "xlsx", arquivoNome: "a.xlsx", conteudoBase64: "QUJD" });
+      const x = await chamar("POST", `/cotacoes/${c.id}/importar`, { tipo: "concorrente", formato: "xlsx", arquivoNome: "a.xlsx", conteudoBase64: "QUJD" });
       expect(x.status).toBe(422);
       expect(x.json.codigo).toBe("FORMATO_NAO_SUPORTADO");
     });
