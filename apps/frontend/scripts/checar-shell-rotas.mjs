@@ -56,6 +56,25 @@ const ROTAS = [
   { rota: "/cupons", tipo: "padrao", arquivos: ["cupons/page.tsx"] },
   { rota: "/notas-entrada", tipo: "padrao", arquivos: ["notas-entrada/page.tsx"] },
   { rota: "/cotacoes", tipo: "padrao", arquivos: ["cotacoes/page.tsx"] },
+  // Detalhe da cotacao (Fase 61): o layout compartilhado traz AdminShell; cada etapa tem a propria pagina.
+  // As quatro ultimas ficam vermelhas ate os planos 61-14, 61-15 e 61-21 criarem as paginas.
+  { rota: "/cotacoes/[id]", tipo: "padrao", arquivos: ["cotacoes/[id]/layout.tsx", "cotacoes/[id]/page.tsx"] },
+  {
+    rota: "/cotacoes/[id]/respostas",
+    tipo: "padrao",
+    arquivos: ["cotacoes/[id]/layout.tsx", "cotacoes/[id]/respostas/page.tsx"],
+  },
+  {
+    rota: "/cotacoes/[id]/concorrentes",
+    tipo: "padrao",
+    arquivos: ["cotacoes/[id]/layout.tsx", "cotacoes/[id]/concorrentes/page.tsx"],
+  },
+  {
+    rota: "/cotacoes/[id]/comparacao",
+    tipo: "padrao",
+    arquivos: ["cotacoes/[id]/layout.tsx", "cotacoes/[id]/comparacao/page.tsx"],
+  },
+  { rota: "/cotacoes/[id]/envio", tipo: "padrao", arquivos: ["cotacoes/[id]/layout.tsx", "cotacoes/[id]/envio/page.tsx"] },
 ];
 
 const RE_IMPORT_ADMIN = /from\s+["'][^"']*admin-shell(\/admin-shell)?["']/;
