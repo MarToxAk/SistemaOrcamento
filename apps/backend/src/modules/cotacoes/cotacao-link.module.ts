@@ -1,9 +1,18 @@
 import { Module } from "@nestjs/common";
 
+import { CotacaoLinkAdminController } from "./cotacao-link.admin.controller";
+import { CotacaoLinkPublicController } from "./cotacao-link.public.controller";
+import { CotacaoLinkService } from "./cotacao-link.service";
+import { CotacoesModule } from "./cotacoes.module";
+
 /**
- * Modulo reservado (Fase 61): link publico de fornecedor. Dono: plano 61-08, que adiciona aqui
- * `imports: [CotacoesModule]`, controllers e providers. Fica vazio no plano 61-17 para que planos da mesma
- * onda editem cada um apenas o seu arquivo de modulo. CotacoesModule nunca importa este modulo (sem ciclo).
+ * Link publico de fornecedor (Fase 61, plano 61-08, D-17). Importa CotacoesModule (nunca o contrario, sem ciclo) e
+ * exporta CotacaoLinkService: o plano 61-13 chama `garantirLink` ao enviar a cotacao.
  */
-@Module({ imports: [], controllers: [], providers: [] })
+@Module({
+  imports: [CotacoesModule],
+  controllers: [CotacaoLinkAdminController, CotacaoLinkPublicController],
+  providers: [CotacaoLinkService],
+  exports: [CotacaoLinkService],
+})
 export class CotacaoLinkModule {}
