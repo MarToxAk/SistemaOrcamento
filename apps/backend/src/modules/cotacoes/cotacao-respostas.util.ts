@@ -4,6 +4,7 @@
  * entao uma unica gramatica de preco e uma unica regra de chave valem para todos os canais.
  */
 import type { LinhaBruta } from "./cotacao-csv.util";
+import { chavePreco } from "./cotacao-dinheiro.util";
 import {
   codigoFornecedor,
   codigoItem,
@@ -78,7 +79,7 @@ export interface RespostaComparavel {
 export type DecisaoUpsert = "criar" | "manter" | "atualizar";
 
 function preco4(valor: string | number | { toString(): string }): string {
-  return Number(String(valor)).toFixed(4);
+  return chavePreco(valor);
 }
 
 function textoOuNulo(valor: string | null | undefined): string | null {

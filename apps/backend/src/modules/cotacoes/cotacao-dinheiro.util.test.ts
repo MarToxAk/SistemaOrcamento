@@ -1,5 +1,6 @@
 import {
   centavosParaDecimal,
+  chavePreco,
   formatarCentavosBRL,
   formatarPrecoBRL,
   paraEscala,
@@ -153,6 +154,26 @@ describe("cotacao-dinheiro.util (plano 61-10)", () => {
       ["0.1250", "0.125"],
     ])("precoCanonico(%s) = %s", (texto, esperado) => {
       expect(precoCanonico(texto)).toBe(esperado);
+    });
+  });
+  describe("chavePreco (comparacao exata, sem ponto flutuante)", () => {
+    it("12.5, 12.50 e 12.5000 dao a mesma chave; 12.5001 e 12.4999 sao diferentes", () => {
+      expect(chavePreco("12.5")).toBe(chavePreco("12.5000"));
+      expect(chavePreco(12.5)).toBe(chavePreco("12.50"));
+      expect(chavePreco({ toString: () => "12.5000" })).toBe(chavePreco("12.5"));
+      expect(chavePreco("12.5001")).not.toBe(chavePreco("12.5"));
+      expect(chavePreco("12.4999")).not.toBe(chavePreco("12.5"));
+    });
+
+    it("valor grande e centavo exato nao sofrem erro de float", () => {
+      expect(chavePreco("0.1")).not.toBe(chavePreco("0.1000000001"));
+      expect(chavePreco("12345678.9012")).toBe("123456789012");
+    });
+
+    it("texto que nao e decimal com ate 4 casas compara como texto e nunca lanca", () => {
+      expect(chavePreco("abc")).toBe("texto:abc");
+      expect(chavePreco("1.23456")).toBe("texto:1.23456");
+      expect(chavePreco("1e-7")).toBe("texto:1e-7");
     });
   });
 });

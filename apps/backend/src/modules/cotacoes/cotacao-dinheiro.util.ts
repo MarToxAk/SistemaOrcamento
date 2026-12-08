@@ -29,6 +29,16 @@ export function paraEscala(texto: string, casas: number): bigint {
   return BigInt(inteiro + fracao.padEnd(casas, "0"));
 }
 
+/**
+ * Chave EXATA para comparar dois precos sem ponto flutuante: o inteiro na escala de 4 casas ("12.5" e "12.5000"
+ * dao a mesma chave). Texto que nao e decimal com ate 4 casas compara como texto (nunca lanca).
+ */
+export function chavePreco(valor: unknown): string {
+  const t = String(valor).trim();
+  if (/^\d+(\.\d+)?$/.test(t) && (t.split(".")[1] ?? "").length <= CASAS_PRECO) return paraEscala(t, CASAS_PRECO).toString();
+  return `texto:${t}`;
+}
+
 /** Total da linha em centavos: preco (ate 4 casas) x quantidade (ate 3 casas), meio para cima. */
 export function totalLinhaCentavos(precoTexto: string, quantidadeTexto: string): bigint {
   const produto = paraEscala(precoTexto, CASAS_PRECO) * paraEscala(quantidadeTexto, CASAS_QUANTIDADE);

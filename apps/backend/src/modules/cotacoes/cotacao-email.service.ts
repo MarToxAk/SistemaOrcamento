@@ -91,8 +91,8 @@ export class CotacaoEmailService {
     } catch (err) {
       // somente o codigo/nome do erro: a mensagem do transporte pode conter o destinatario
       const codigo = (err as { code?: unknown } | null)?.code;
-      const nome = err instanceof Error ? err.name : "Erro";
-      this.logger.warn(`Falha ao enviar e-mail de cotacao (${typeof codigo === "string" ? codigo : nome})`);
+      const nomeErro = err instanceof Error ? err.name : "Erro";
+      this.logger.warn(`Falha ao enviar e-mail de cotacao (${typeof codigo === "string" ? codigo : nomeErro})`);
       throw new CotacaoError(
         "ENVIO_FALHOU",
         "Nao foi possivel enviar o e-mail ao fornecedor.",

@@ -11,6 +11,7 @@ import {
   urlHttpOuNula,
   validarLinhasConcorrentes,
 } from "./cotacao-concorrente.util";
+import { chavePreco } from "./cotacao-dinheiro.util";
 import { comBom, interpretarCsvRespostas, montarModeloRespostas } from "./cotacao-csv.util";
 import { lerPlanilhaRespostas, montarPlanilhaModelo } from "./cotacao-planilha.util";
 import { ehPrecoVazio, interpretarPreco } from "./cotacao-preco.util";
@@ -312,7 +313,7 @@ export class CotacaoImportacaoService {
           continue;
         }
         const igual =
-          Number(String(atual.preco)).toFixed(4) === Number(l.preco).toFixed(4) &&
+          chavePreco(atual.preco) === chavePreco(l.preco) &&
           (atual.url ?? null) === l.url &&
           ((atual.dataConsulta as Date | null)?.toISOString().slice(0, 10) ?? null) === l.dataConsulta &&
           (atual.observacao ?? null) === l.observacao;
