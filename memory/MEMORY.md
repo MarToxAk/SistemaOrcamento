@@ -24,4 +24,4 @@
 - [Fase 52 CSAT + recompensa](project_fase52_csat_recompensa.md) — decisoes tomadas (2026-11-22); fase criada no roadmap, proximo: /gsd-discuss-phase 52
 - [Proposta atacado/orgao publico](project_proposta_atacado_orgao_publico.md) — pedida 2026-11-27; desde 2026-11-28 montada sem Athos (itens avulsos, numero proprio, lancar no Athos opcional)
 - [Agentes em ingles](feedback_agentes_ingles.md) — subagentes trabalham/reportam em ingles (menos tokens); usuario segue em portugues
-- [Fase 61 cotacao de precos](project_fase61_cotacao_precos.md) — criada 2026-12-05; IA fora do sistema via CSV (como a proposta), associa item do Athos, pedido de compra sem lancar no Athos
+- [Fase 61 cotacao de precos](project_fase61_cotacao_precos.md) — IA fora do sistema via CSV; implementada na branch feat/fase-61-cotacao (2026-12-08), falta deploy e ativacao por loja (roteiro 61-ROTEIRO-ATIVACAO.md); nunca escreve no Athos
