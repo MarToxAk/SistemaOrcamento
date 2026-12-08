@@ -54,6 +54,7 @@ const ROTAS = [
   { rota: "/configuracoes/propostas", tipo: "padrao", arquivos: ["configuracoes/propostas/page.tsx"] },
   { rota: "/cupons", tipo: "padrao", arquivos: ["cupons/page.tsx"] },
   { rota: "/notas-entrada", tipo: "padrao", arquivos: ["notas-entrada/page.tsx"] },
+  { rota: "/cotacoes", tipo: "padrao", arquivos: ["cotacoes/page.tsx"] },
 ];
 
 const RE_IMPORT_ADMIN = /from\s+["'][^"']*admin-shell(\/admin-shell)?["']/;

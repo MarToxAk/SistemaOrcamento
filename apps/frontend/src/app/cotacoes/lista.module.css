@@ -1,0 +1,61 @@
+/* Resumo "N itens, M fornecedores": so aparece no cartao de tela pequena. */
+.soMovel { display: none; }
+
+/* Lista de cotacoes em tela pequena (Chatwoot ~400px, celular): cada cotacao vira um cartao. */
+@media (max-width: 576px) {
+  .soMovel { display: inline; }
+  .soDesktop { display: none; }
+  table.cartoes { min-width: 0; }
+  table.cartoes thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  table.cartoes,
+  table.cartoes tbody,
+  table.cartoes tr,
+  table.cartoes td {
+    display: block;
+    width: 100%;
+  }
+  table.cartoes tbody tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      "numero status"
+      "titulo titulo"
+      "contagem data"
+      "abrir abrir";
+    gap: 8px 12px;
+    padding: 16px;
+    border-bottom: 1px solid var(--pa-border, #e3e7ee);
+  }
+  table.cartoes tbody tr:last-child { border-bottom: none; }
+  table.cartoes tbody td {
+    border: none;
+    padding: 0;
+    text-align: left;
+    min-width: 0;
+    width: auto;
+  }
+  table.cartoes td.numero { grid-area: numero; font-weight: 600; }
+  table.cartoes td.status { grid-area: status; text-align: right !important; justify-self: end; }
+  table.cartoes td.titulo { grid-area: titulo; overflow-wrap: anywhere; }
+  table.cartoes td.contagem { grid-area: contagem; color: var(--pa-text-muted, #5f6d82); font-size: 0.8125rem; }
+  table.cartoes td.data { grid-area: data; text-align: right !important; color: var(--pa-text-muted, #5f6d82); font-size: 0.75rem; align-self: center; }
+  table.cartoes td.abrir { grid-area: abrir; text-align: left !important; display: flex; }
+  table.cartoes td.abrir a {
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    border: 1px solid var(--pa-border, #e3e7ee);
+    border-radius: 8px;
+  }
+  /* No cartao, Itens e Fornecedores aparecem juntos na area "contagem". */
+  table.cartoes td.fornecedores { display: none; }
+  .busca { max-width: none !important; margin-left: 0 !important; flex: 1 1 100%; }
+}
