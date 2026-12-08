@@ -7,7 +7,7 @@ import { PrismaService } from "../database/prisma.service";
 import { comBom, interpretarCsvRespostas, montarModeloRespostas } from "./cotacao-csv.util";
 import { codigoFornecedor, formatarNumeroCotacao, parseCodigoFornecedor } from "./cotacao-numero.util";
 import { gravarRespostas } from "./cotacao-respostas.writer";
-import { validarLinhas } from "./cotacao-respostas.util";
+import { montarContextoValidacao, validarLinhas } from "./cotacao-respostas.util";
 import type { ContextoValidacao, ErroLinha } from "./cotacao-respostas.util";
 import { CotacaoError } from "./cotacoes.errors";
 
@@ -134,13 +134,9 @@ export class CotacaoImportacaoService {
     return manipulador(cotacao, dto);
   }
 
-  /** Contexto de validacao montado SOMENTE com os itens e fornecedores desta cotacao (D-04, T-61-18). */
+  /** Contexto de validacao desta cotacao (para os manipuladores do plano 61-07). */
   montarContexto(cotacao: CotacaoParaImportar): ContextoValidacao {
-    return {
-      numeroCotacao: cotacao.numeroCotacao,
-      itens: new Map(cotacao.itens.map((i) => [i.codigo, { id: i.id }])),
-      fornecedores: new Map(cotacao.fornecedores.map((f) => [f.codigo, { id: f.id }])),
-    };
+    return montarContextoValidacao(cotacao);
   }
 
   private async importarFornecedorCsv(

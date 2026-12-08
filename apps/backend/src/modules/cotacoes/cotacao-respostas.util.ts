@@ -47,6 +47,19 @@ export interface ContextoValidacao {
   fornecedores: Map<string, { id: string }>;
 }
 
+/** Contexto montado SOMENTE com os itens e fornecedores da cotacao alvo (D-04, T-61-18). */
+export function montarContextoValidacao(cotacao: {
+  numeroCotacao: number;
+  itens: Array<{ id: string; codigo: string }>;
+  fornecedores: Array<{ id: string; codigo: string }>;
+}): ContextoValidacao {
+  return {
+    numeroCotacao: cotacao.numeroCotacao,
+    itens: new Map(cotacao.itens.map((i) => [i.codigo, { id: i.id }])),
+    fornecedores: new Map(cotacao.fornecedores.map((f) => [f.codigo, { id: f.id }])),
+  };
+}
+
 export interface ResultadoValidacao {
   validas: LinhaValida[];
   /** Ordenados por linha; no maximo LIMITE_ERROS_VALIDACAO. */
