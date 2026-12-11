@@ -21,6 +21,7 @@ import {
   AssociarProdutoItemDto,
   CreatePropostaDto,
   GerarPropostaDto,
+  ImportarOrcamentoAthosDto,
   LancarNoAthosDto,
   ListarPropostasQueryDto,
   SalvarConfigBancariaDto,
@@ -33,10 +34,12 @@ import { formatarNumeroProposta, numeroExibicaoProposta, parseNumeroProposta } f
 import type { EstadoAssinaturaServidor } from "./propostas-assinatura.util";
 import { PropostasPdfService } from "./propostas-pdf.service";
 import type { PdfSnapshotProposta, PropostaParaPdf } from "./propostas-pdf.util";
+import { precosUnitariosDoOrcamentoAthos } from "./propostas-importar-orcamento.util";
 import {
   CalcPropostaError,
   MAX_LINHAS_PROPOSTA,
   calcularItemProposta,
+  calcularLinhasProposta,
   calcularLinhasPropostaTolerante,
   calcularMargem,
   parseMargemMilli,
@@ -141,6 +144,23 @@ export type PropostaComItens = Proposta & { itens: PropostaItem[] };
 export type PropostaComPulados = PropostaDetalhe & {
   pulados: Array<{ id: string; sequencia: number; nome: string }>;
 };
+
+/** Resumo da importacao de um orcamento do Athos (quick 261211-eo9): sem senha do balcao nem totais do Athos. */
+export interface ResumoImportacaoOrcamento {
+  idorcamento: number;
+  itensImportados: number;
+  /** Itens que entraram como avulsos (sem vinculo com o produto do Athos), com o motivo. */
+  avulsos: Array<{
+    sequenciaOrcamento: number;
+    nome: string;
+    motivo: "PRODUTO_INDISPONIVEL" | "QUANTIDADE_FRACIONADA";
+  }>;
+  clienteDefinido: boolean;
+  orcamentoCancelado: boolean;
+}
+
+/** Resposta da importacao: o detalhe da proposta mais o resumo da importacao. */
+export type PropostaComImportacao = PropostaDetalhe & { importacao: ResumoImportacaoOrcamento };
 
 /** Linha da listagem: sem itens, custo ou margem. */
 export interface PropostaResumo {
@@ -962,6 +982,152 @@ export class PropostasService {
       );
     }
     return analise;
+  }
+
+  /**
+   * Importa os itens de um orcamento do Athos (por `idorcamento`) no FIM de um rascunho (quick 261211-eo9).
+   * Preco de cada item = valor final liquido do orcamento / quantidade, com teto no milesimo (desconto do item e do
+   * cabecalho ja embutidos no final; legado rateia o desconto): regra em `propostas-importar-orcamento.util.ts`.
+   * So LE o Athos (buscarOrcamento e obterProdutosProposta, READ ONLY); todas as leituras e validacoes vem antes da
+   * unica gravacao, entao qualquer recusa (409/404/422) nao escreve nada.
+   */
+  async importarOrcamentoAthos(id: string, dto: ImportarOrcamentoAthosDto): Promise<PropostaComImportacao> {
+    // 1. So rascunho, antes de qualquer chamada ao Athos.
+    const proposta = await this.carregarEditavel(id);
+
+    // 2. Orcamento do Athos (OrcamentoAthosError 404/503 propaga sem alteracao).
+    const orcamento = await this.athosOrcamento.buscarOrcamento(dto.numero);
+    if (orcamento.itens.length === 0) {
+      throw new PropostaError("SEM_ITENS", `O orcamento ${dto.numero} do Athos nao tem itens para importar.`, 422);
+    }
+
+    // 3. Limite de linhas, antes de ler produtos ou gravar.
+    if (proposta.itens.length + orcamento.itens.length > MAX_LINHAS_PROPOSTA) {
+      throw new PropostaError(
+        "LIMITE_ITENS",
+        `A proposta aceita no maximo ${MAX_LINHAS_PROPOSTA} itens: ela ja tem ${proposta.itens.length} e o orcamento ${dto.numero} traz ${orcamento.itens.length}.`,
+        422,
+      );
+    }
+
+    // 4. e 5. Preco unitario (milesimos) e linhas estritas (faixa de quantidade, preco e total por linha).
+    let precos: bigint[];
+    let qMillis: bigint[];
+    let totaisLinha: bigint[];
+    try {
+      precos = precosUnitariosDoOrcamentoAthos(orcamento);
+      qMillis = orcamento.itens.map((i) => paraMilli(i.quantidade));
+      totaisLinha = calcularLinhasProposta(qMillis.map((qMilli, i) => ({ qMilli, precoMilli: precos[i] }))).linhas.map(
+        (l) => l.totalC,
+      );
+    } catch (err) {
+      if (err instanceof CalcPropostaError || err instanceof CalcOrcamentoError) {
+        throw new PropostaError("VALOR_INVALIDO", `Orcamento ${dto.numero}: ${err.message}`, 422);
+      }
+      throw err;
+    }
+
+    // 6. Produtos do cadastro, uma unica leitura em lote.
+    const idsProduto = [...new Set(orcamento.itens.map((i) => i.idproduto))];
+    const produtos = new Map((await this.athosOrcamento.obterProdutosProposta(idsProduto)).map((p) => [p.idproduto, p]));
+
+    // 7. Itens a criar, com a sequencia continuando da maior existente.
+    const sequenciaBase = proposta.itens.reduce((max, i) => Math.max(max, i.sequencia), 0);
+    const avulsos: ResumoImportacaoOrcamento["avulsos"] = [];
+    const dados: Prisma.PropostaItemUncheckedCreateInput[] = orcamento.itens.map((it, indice) => {
+      const qMilli = qMillis[indice];
+      const comum = {
+        propostaId: id,
+        sequencia: sequenciaBase + indice + 1,
+        quantidade: milliParaTexto(qMilli),
+        ajusteTipo: "VALOR",
+        ajusteValor: milliParaTexto(precos[indice]),
+        precoUnitario: milliParaTexto(precos[indice]),
+        totalLinha: centavosParaTexto(totaisLinha[indice]),
+      };
+      const produto = produtos.get(it.idproduto);
+      if (produto && !produto.permiteFracionar && qMilli % 1000n !== 0n) {
+        avulsos.push({ sequenciaOrcamento: it.sequenciaitem, nome: this.nomeItemImportado(it), motivo: "QUANTIDADE_FRACIONADA" });
+      } else if (!produto) {
+        avulsos.push({ sequenciaOrcamento: it.sequenciaitem, nome: this.nomeItemImportado(it), motivo: "PRODUTO_INDISPONIVEL" });
+      }
+      if (produto && (produto.permiteFracionar || qMilli % 1000n === 0n)) {
+        let precoBaseMilli = 0n;
+        try {
+          if (produto.preco !== null && produto.preco !== undefined) precoBaseMilli = paraMilli(produto.preco);
+        } catch {
+          precoBaseMilli = 0n;
+        }
+        let custoMilli = 0n;
+        try {
+          custoMilli = paraMilli(produto.custoUnitario ?? "0");
+        } catch {
+          custoMilli = 0n;
+        }
+        return {
+          ...comum,
+          idproduto: produto.idproduto,
+          nomeAthos: produto.descricao,
+          nome: produto.descricao.slice(0, 200),
+          descricaoCurta: produto.descricaoCurta ?? null,
+          unidade: produto.unidade ?? null,
+          permiteFracionar: produto.permiteFracionar,
+          precoBase: milliParaTexto(precoBaseMilli),
+          custoUnitario: milliParaTexto(custoMilli),
+        };
+      }
+      return {
+        ...comum,
+        idproduto: null,
+        nomeAthos: null,
+        nome: this.nomeItemImportado(it),
+        descricaoCurta: null,
+        unidade: "UN",
+        permiteFracionar: true,
+        precoBase: "0.000",
+        custoUnitario: "0.000",
+      };
+    });
+
+    // 8. Cliente do orcamento: so quando a proposta nao tem cliente do Athos nem digitado.
+    const override = proposta.clienteOverride as Record<string, unknown> | null;
+    const razaoDigitada = typeof override?.razaoSocial === "string" ? override.razaoSocial.trim() : "";
+    const semCliente = (proposta.idclienteAthos === null || proposta.idclienteAthos === undefined) && razaoDigitada === "";
+    let dadosCliente: { idclienteAthos: number; clienteSnapshot: Prisma.InputJsonValue } | null = null;
+    if (semCliente && orcamento.idcliente !== null && orcamento.idcliente !== undefined) {
+      const cliente: ClientePropostaDetalhe | null = await this.athos.buscarClienteParaProposta(orcamento.idcliente);
+      if (cliente) {
+        dadosCliente = { idclienteAthos: orcamento.idcliente, clienteSnapshot: cliente as unknown as Prisma.InputJsonValue };
+      }
+    }
+
+    // 9. Total e gravacao unica em transacao com a proposta travada em RASCUNHO.
+    const total = this.totalCentavos([
+      ...proposta.itens,
+      ...dados.map((d) => ({ quantidade: d.quantidade, precoUnitario: d.precoUnitario })),
+    ]);
+    await this.gravarEmRascunho(id, (tx) => [
+      ...dados.map((data) => tx.propostaItem.create({ data })),
+      tx.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total), ...(dadosCliente ?? {}) } }),
+    ]);
+
+    // 10.
+    return {
+      ...(await this.obter(id)),
+      importacao: {
+        idorcamento: dto.numero,
+        itensImportados: dados.length,
+        avulsos,
+        clienteDefinido: dadosCliente !== null,
+        orcamentoCancelado: orcamento.cancelado === true,
+      },
+    };
+  }
+
+  /** Nome do item importado sem vinculo: descricao do orcamento (ate 200) ou "Produto <id>". */
+  private nomeItemImportado(it: { descricao: string; idproduto: number }): string {
+    const nome = (it.descricao ?? "").trim().slice(0, 200);
+    return nome !== "" ? nome : `Produto ${it.idproduto}`;
   }
 
   /** Item da proposta em RASCUNHO; item de outra proposta (ou inexistente) responde 404. */

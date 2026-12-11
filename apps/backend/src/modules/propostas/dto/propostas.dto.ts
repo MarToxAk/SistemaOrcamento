@@ -212,6 +212,17 @@ export class AssociarProdutoItemDto {
 }
 
 /**
+ * Importar um orcamento do Athos em uma proposta em RASCUNHO (quick 261211-eo9). `numero` e o `idorcamento` do Athos
+ * (o mesmo numero exibido como "orcamento n." nas propostas lancadas), NAO a senha do balcao.
+ */
+export class ImportarOrcamentoAthosDto {
+  @IsInt()
+  @Min(1)
+  @Max(INT4_MAX)
+  numero!: number;
+}
+
+/**
  * Aplicar a mesma margem % sobre o CUSTO de cada item com custo (Fase 56, substitui "Aplicar % em todos").
  * Maior que -100; margem 0 = preco igual ao custo (nao limpa o ajuste). Itens sem custo sao pulados.
  */
