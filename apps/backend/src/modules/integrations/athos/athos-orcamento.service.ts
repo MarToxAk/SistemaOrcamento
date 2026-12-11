@@ -1263,6 +1263,25 @@ export class AthosOrcamentoService implements OnModuleDestroy {
     return linhas.length === 0 ? null : this.mapearProdutoProposta(linhas[0]);
   }
 
+  /**
+   * Le varios produtos vendaveis de uma vez (quick 261211-eo9, importacao de orcamento): UMA consulta READ ONLY com
+   * `ANY($1::int[])`, mesma forma de `obterProdutoProposta`. Ids invalidos/repetidos sao descartados; sem ids
+   * validos nao abre conexao. Produto ausente, inativo ou nao vendido simplesmente nao volta (chamador trata
+   * como indisponivel). PostgreSQL 9.0.5: somente parametro, sem FILTER/LATERAL/jsonb.
+   */
+  async obterProdutosProposta(ids: number[]): Promise<ProdutoPropostaResultado[]> {
+    const validos = [
+      ...new Set((ids ?? []).filter((n) => Number.isSafeInteger(n) && n >= 1 && n <= MAX_INT4)),
+    ];
+    if (validos.length === 0) return [];
+    const sql = `${SQL_PROPOSTA_PRODUTOS_SELECT}\n   AND p.idproduto = ANY($1::int[])`;
+    const linhas = await this.lerSomenteLeitura(async (client) => {
+      const r = await client.query<Record<string, unknown>>(sql, [validos]);
+      return r.rows;
+    });
+    return linhas.map((l) => this.mapearProdutoProposta(l));
+  }
+
   /** Le cabecalho, itens e pagamentos de um orcamento do Athos. Inexistente = 404 ORCAMENTO_INEXISTENTE. */
   async buscarOrcamento(idorcamento: number): Promise<OrcamentoAthosDetalhe> {
     const naoExiste = () =>
