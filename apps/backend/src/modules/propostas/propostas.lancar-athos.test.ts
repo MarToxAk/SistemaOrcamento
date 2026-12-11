@@ -187,8 +187,19 @@ describe("PropostasService.lancarNoAthos - caminho feliz e PDF inalterado (P56-G
     for (const item of entrada.itens) {
       expect(Object.keys(item).sort()).toEqual(["custoUnitario", "idproduto", "precoUnitario", "quantidade"]);
     }
-    expect(entrada.itens[0]).toEqual({ idproduto: 1, quantidade: "2.000", precoUnitario: "3.50", custoUnitario: "1.000" });
-    expect(entrada.itens[1]).toEqual({ idproduto: 2, quantidade: "1.500", precoUnitario: "10.00", custoUnitario: "4.250" });
+    expect(entrada.itens[0]).toEqual({ idproduto: 1, quantidade: "2.000", precoUnitario: "3.500", custoUnitario: "1.000" });
+    expect(entrada.itens[1]).toEqual({ idproduto: 2, quantidade: "1.500", precoUnitario: "10.000", custoUnitario: "4.250" });
+  });
+
+  it("o preco unitario chega ao Athos em milesimos sem mudanca: 3.456 e 3.456 (nunca 34.56)", async () => {
+    const ctx = criarContexto();
+    const id = await propostaEnviada(ctx, { itens: [{ precoUnitario: "3.456", totalLinha: "6.91" }] });
+
+    await ctx.service.lancarNoAthos(id, DTO_LANCAR);
+
+    const [item] = ctx.athosOrcamento.criarOrcamentoProposta.mock.calls[0][0].itens;
+    expect(item.precoUnitario).toBe("3.456");
+    expect(item.precoUnitario).not.toBe("34.56");
   });
 
   it("item com MARGEM chega ao Athos so com o preco final e o custo, sem o tipo nem o valor do ajuste", async () => {
@@ -201,7 +212,7 @@ describe("PropostasService.lancarNoAthos - caminho feliz e PDF inalterado (P56-G
     await ctx.service.lancarNoAthos(id, DTO_LANCAR);
 
     const [item] = ctx.athosOrcamento.criarOrcamentoProposta.mock.calls[0][0].itens;
-    expect(item).toEqual({ idproduto: 1, quantidade: "2.000", precoUnitario: "2.00", custoUnitario: "1.000" });
+    expect(item).toEqual({ idproduto: 1, quantidade: "2.000", precoUnitario: "2.000", custoUnitario: "1.000" });
     expect(JSON.stringify(item)).not.toMatch(/MARGEM|ajuste/);
   });
 

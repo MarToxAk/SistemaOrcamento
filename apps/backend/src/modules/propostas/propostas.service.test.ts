@@ -72,9 +72,9 @@ describe("PropostasService - ajuste por item", () => {
   it("item legado PERCENTUAL (base 3.500, 10%, preco 3.85) segue lido com o ajuste e o preco gravados", async () => {
     const ctx = criarContexto();
     const { id } = await comItem(ctx, { preco: "3.500" });
-    semearLegado(ctx, { precoUnitario: "3.85", totalLinha: "3.85" });
+    semearLegado(ctx, { precoUnitario: "3.850", totalLinha: "3.85" });
     const det = await ctx.service.obter(id);
-    expect(det.itens[0].precoUnitario).toBe("3.85");
+    expect(det.itens[0].precoUnitario).toBe("3.850");
     expect(det.itens[0].ajuste).toEqual({ tipo: "PERCENTUAL", valor: "10.000" });
   });
 
@@ -82,7 +82,7 @@ describe("PropostasService - ajuste por item", () => {
     const ctx = criarContexto();
     const { id, itemId } = await comItem(ctx, { preco: "4.000", custoUnitario: "3.000" });
     const det = await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "VALOR", valor: 2.9 } });
-    expect(det.itens[0].precoUnitario).toBe("2.90");
+    expect(det.itens[0].precoUnitario).toBe("2.900");
     expect(det.itens[0].abaixoDoCusto).toBe(true);
     expect(det.itens[0].margemPercentual).toBe("-3.333");
   });
@@ -91,21 +91,21 @@ describe("PropostasService - ajuste por item", () => {
     const ctx = criarContexto();
     const a = await comItem(ctx, { preco: "2.000" });
     const detA = await ctx.service.atualizarItem(a.id, a.itemId, { ajuste: { tipo: "VALOR", valor: 2.9 } });
-    expect(detA.itens[0].precoUnitario).toBe("2.90");
-    expect(detA.itens[0].precoUnitario).not.toBe("4.90");
+    expect(detA.itens[0].precoUnitario).toBe("2.900");
+    expect(detA.itens[0].precoUnitario).not.toBe("4.900");
 
     const b = await comItem(ctx, { preco: "3.500" });
     const detB = await ctx.service.atualizarItem(b.id, b.itemId, { ajuste: { tipo: "VALOR", valor: 2.9 } });
-    expect(detB.itens[0].precoUnitario).toBe("2.90");
-    expect(detB.itens[0].ajuste).toEqual({ tipo: "VALOR", valor: "2.90" });
+    expect(detB.itens[0].precoUnitario).toBe("2.900");
+    expect(detB.itens[0].ajuste).toEqual({ tipo: "VALOR", valor: "2.900" });
   });
 
-  it("NENHUM volta ao preco base arredondado para cima e limpa o ajuste", async () => {
+  it("NENHUM volta ao preco base mantido em 3 casas e limpa o ajuste", async () => {
     const ctx = criarContexto();
     const { id, itemId } = await comItem(ctx, { preco: "3.456" });
     await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "VALOR", valor: 2.5 } });
     const det = await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "NENHUM" } });
-    expect(det.itens[0].precoUnitario).toBe("3.46");
+    expect(det.itens[0].precoUnitario).toBe("3.456");
     expect(det.itens[0].ajuste).toBeNull();
     expect(ctx.prisma._itens[0].ajusteTipo).toBeNull();
     expect(ctx.prisma._itens[0].ajusteValor).toBeNull();
@@ -176,7 +176,7 @@ describe("PropostasService - ajuste MARGEM sobre o custo (D-31)", () => {
     const ctx = criarContexto();
     const { id, itemId } = await comItem(ctx, { preco: "20.000", custoUnitario: "15.600" });
     const det = await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "MARGEM", valor: 350 } });
-    expect(det.itens[0].precoUnitario).toBe("70.20");
+    expect(det.itens[0].precoUnitario).toBe("70.200");
     expect(det.itens[0].totalLinha).toBe("70.20");
     expect(det.total).toBe("70.20");
     expect(det.itens[0].ajuste).toEqual({ tipo: "MARGEM", valor: "350.000" });
@@ -194,15 +194,15 @@ describe("PropostasService - ajuste MARGEM sobre o custo (D-31)", () => {
     expect(det.total).toBe("210.60");
   });
 
-  it("ceil no centavo: custo 1.234 a 10% = 1.36; 0% = custo arredondado para cima", async () => {
+  it("ceil no milesimo: custo 1.234 a 10% = 1.358; 0% = custo 1.500", async () => {
     const ctx = criarContexto();
     const a = await comItem(ctx, { preco: "9.000", custoUnitario: "1.234" });
     const detA = await ctx.service.atualizarItem(a.id, a.itemId, { ajuste: { tipo: "MARGEM", valor: 10 } });
-    expect(detA.itens[0].precoUnitario).toBe("1.36");
+    expect(detA.itens[0].precoUnitario).toBe("1.358");
 
     const b = await comItem(ctx, { preco: "9.000", custoUnitario: "1.500" });
     const detB = await ctx.service.atualizarItem(b.id, b.itemId, { ajuste: { tipo: "MARGEM", valor: 0 } });
-    expect(detB.itens[0].precoUnitario).toBe("1.50");
+    expect(detB.itens[0].precoUnitario).toBe("1.500");
     expect(detB.itens[0].margemPercentual).toBe("0.000");
     expect(detB.itens[0].abaixoDoCusto).toBe(false);
   });
@@ -211,7 +211,7 @@ describe("PropostasService - ajuste MARGEM sobre o custo (D-31)", () => {
     const ctx = criarContexto();
     const { id, itemId } = await comItem(ctx, { preco: "20.000", custoUnitario: "15.600" });
     const det = await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "MARGEM", valor: -10 } });
-    expect(det.itens[0].precoUnitario).toBe("14.04");
+    expect(det.itens[0].precoUnitario).toBe("14.040");
     expect(det.itens[0].abaixoDoCusto).toBe(true);
     expect(det.itens[0].margemPercentual).toBe("-10.000");
     expect(det.itens[0].ajuste).toEqual({ tipo: "MARGEM", valor: "-10.000" });
@@ -265,7 +265,7 @@ describe("PropostasService - ajuste MARGEM sobre o custo (D-31)", () => {
     await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "MARGEM", valor: 350 } });
     const det = await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "NENHUM" } });
     expect(det.itens[0].ajuste).toBeNull();
-    expect(det.itens[0].precoUnitario).toBe("20.00");
+    expect(det.itens[0].precoUnitario).toBe("20.000");
     expect(ctx.prisma._itens[0].ajusteTipo).toBeNull();
   });
 
@@ -275,7 +275,7 @@ describe("PropostasService - ajuste MARGEM sobre o custo (D-31)", () => {
     await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "MARGEM", valor: 350 } });
     const det = await ctx.service.atualizarItem(id, itemId, { quantidade: 2 });
     expect(det.itens[0].ajuste).toEqual({ tipo: "MARGEM", valor: "350.000" });
-    expect(det.itens[0].precoUnitario).toBe("70.20");
+    expect(det.itens[0].precoUnitario).toBe("70.200");
     expect(det.itens[0].totalLinha).toBe("140.40");
     expect(det.total).toBe("140.40");
   });
@@ -298,9 +298,9 @@ describe("PropostasService - custo editavel e preco por margem ou digitado (Fase
     const ctx = criarContexto();
     const { id, itemId } = await comItem(ctx, { preco: "20.000", custoUnitario: "15.600" });
     const a = await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "MARGEM", valor: 350 } });
-    expect(a.itens[0].precoUnitario).toBe("70.20");
+    expect(a.itens[0].precoUnitario).toBe("70.200");
     const b = await ctx.service.atualizarItem(id, itemId, { custoUnitario: 20 });
-    expect(b.itens[0]).toMatchObject({ precoUnitario: "90.00", custoUnitario: "20.000", ajuste: { tipo: "MARGEM", valor: "350.000" } });
+    expect(b.itens[0]).toMatchObject({ precoUnitario: "90.000", custoUnitario: "20.000", ajuste: { tipo: "MARGEM", valor: "350.000" } });
     expect(b.total).toBe("90.00");
   });
 
@@ -310,7 +310,7 @@ describe("PropostasService - custo editavel e preco por margem ou digitado (Fase
     const a = await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "VALOR", valor: 50 } });
     expect(a.itens[0].margemPercentual).toBe("400.000");
     const b = await ctx.service.atualizarItem(id, itemId, { custoUnitario: 25 });
-    expect(b.itens[0].precoUnitario).toBe("50.00");
+    expect(b.itens[0].precoUnitario).toBe("50.000");
     expect(b.itens[0].margemPercentual).toBe("100.000");
   });
 
@@ -318,27 +318,27 @@ describe("PropostasService - custo editavel e preco por margem ou digitado (Fase
     const ctx = criarContexto();
     const { id, itemId } = await comItem(ctx, { preco: "20.000", custoUnitario: "15.600" });
     const det = await ctx.service.atualizarItem(id, itemId, { custoUnitario: 99 });
-    expect(det.itens[0]).toMatchObject({ precoUnitario: "20.00", custoUnitario: "99.000", ajuste: null, abaixoDoCusto: true });
+    expect(det.itens[0]).toMatchObject({ precoUnitario: "20.000", custoUnitario: "99.000", ajuste: null, abaixoDoCusto: true });
   });
 
   it("avulso com custo 15,60: MARGEM 350 vira 70,20 e MARGEM 0 vira 15,60 (preco igual ao custo)", async () => {
     const ctx = criarContexto();
     const { id, itemId } = await avulso(ctx, { custoUnitario: 15.6 });
     const a = await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "MARGEM", valor: 350 } });
-    expect(a.itens[0]).toMatchObject({ precoUnitario: "70.20", semPreco: false, avulso: true, margemPercentual: "350.000" });
+    expect(a.itens[0]).toMatchObject({ precoUnitario: "70.200", semPreco: false, avulso: true, margemPercentual: "350.000" });
     expect(a.total).toBe("70.20");
     const b = await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "MARGEM", valor: 0 } });
-    expect(b.itens[0]).toMatchObject({ precoUnitario: "15.60", ajuste: { tipo: "MARGEM", valor: "0.000" }, abaixoDoCusto: false });
+    expect(b.itens[0]).toMatchObject({ precoUnitario: "15.600", ajuste: { tipo: "MARGEM", valor: "0.000" }, abaixoDoCusto: false });
   });
 
   it("avulso com VALOR 12,34 fica 12,34 e deixa de ser semPreco; NENHUM volta a semPreco", async () => {
     const ctx = criarContexto();
     const { id, itemId } = await avulso(ctx, { quantidade: 2 });
     const a = await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "VALOR", valor: 12.34 } });
-    expect(a.itens[0]).toMatchObject({ precoUnitario: "12.34", totalLinha: "24.68", semPreco: false });
+    expect(a.itens[0]).toMatchObject({ precoUnitario: "12.340", totalLinha: "24.68", semPreco: false });
     expect(a.total).toBe("24.68");
     const b = await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "NENHUM" } });
-    expect(b.itens[0]).toMatchObject({ precoUnitario: "0.00", totalLinha: "0.00", semPreco: true, ajuste: null });
+    expect(b.itens[0]).toMatchObject({ precoUnitario: "0.000", totalLinha: "0.00", semPreco: true, ajuste: null });
     expect(b.total).toBe("0.00");
     expect(ctx.prisma._itens[0].ajusteTipo).toBeNull();
   });
@@ -347,7 +347,7 @@ describe("PropostasService - custo editavel e preco por margem ou digitado (Fase
     const ctx = criarContexto();
     const { id, itemId } = await avulso(ctx);
     const det = await ctx.service.atualizarItem(id, itemId, { quantidade: 5, nome: "Tatame 2", custoUnitario: 3, unidade: " m2 " });
-    expect(det.itens[0]).toMatchObject({ quantidade: "5.000", nome: "Tatame 2", custoUnitario: "3.000", unidade: "M2", semPreco: true, precoUnitario: "0.00" });
+    expect(det.itens[0]).toMatchObject({ quantidade: "5.000", nome: "Tatame 2", custoUnitario: "3.000", unidade: "M2", semPreco: true, precoUnitario: "0.000" });
   });
 
   it("custo zerado e permitido sem ajuste; com MARGEM responde 422 e nada muda", async () => {
@@ -355,7 +355,7 @@ describe("PropostasService - custo editavel e preco por margem ou digitado (Fase
     const { id, itemId } = await comItem(ctx, { preco: "20.000", custoUnitario: "15.600" });
     const sem = await ctx.service.atualizarItem(id, itemId, { custoUnitario: 0 });
     expect(sem.itens[0].custoUnitario).toBeNull();
-    expect(sem.itens[0].precoUnitario).toBe("20.00");
+    expect(sem.itens[0].precoUnitario).toBe("20.000");
 
     await ctx.service.atualizarItem(id, itemId, { custoUnitario: 15.6 });
     await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "MARGEM", valor: 350 } });
@@ -379,7 +379,7 @@ describe("PropostasService - custo editavel e preco por margem ou digitado (Fase
   describe("item legado PERCENTUAL", () => {
     async function legado(ctx: Ctx) {
       const a = await comItem(ctx, { preco: "3.456" });
-      semearLegado(ctx, { precoUnitario: "3.80", totalLinha: "3.80" });
+      semearLegado(ctx, { precoUnitario: "3.800", totalLinha: "3.80" });
       return a;
     }
 
@@ -387,12 +387,12 @@ describe("PropostasService - custo editavel e preco por margem ou digitado (Fase
       const ctx = criarContexto();
       const { id, itemId } = await legado(ctx);
       const q = await ctx.service.atualizarItem(id, itemId, { quantidade: 3 });
-      expect(q.itens[0]).toMatchObject({ precoUnitario: "3.80", totalLinha: "11.40", ajuste: { tipo: "PERCENTUAL", valor: "10.000" } });
+      expect(q.itens[0]).toMatchObject({ precoUnitario: "3.800", totalLinha: "11.40", ajuste: { tipo: "PERCENTUAL", valor: "10.000" } });
       expect(q.total).toBe("11.40");
       const n = await ctx.service.atualizarItem(id, itemId, { nome: "Outro nome" });
-      expect(n.itens[0]).toMatchObject({ precoUnitario: "3.80", nome: "Outro nome" });
+      expect(n.itens[0]).toMatchObject({ precoUnitario: "3.800", nome: "Outro nome" });
       const c = await ctx.service.atualizarItem(id, itemId, { custoUnitario: 2 });
-      expect(c.itens[0]).toMatchObject({ precoUnitario: "3.80", custoUnitario: "2.000", totalLinha: "11.40" });
+      expect(c.itens[0]).toMatchObject({ precoUnitario: "3.800", custoUnitario: "2.000", totalLinha: "11.40" });
       expect(ctx.prisma._itens[0].ajusteTipo).toBe("PERCENTUAL");
       expect(String(ctx.prisma._itens[0].ajusteValor)).toBe("10.000");
     });
@@ -401,12 +401,12 @@ describe("PropostasService - custo editavel e preco por margem ou digitado (Fase
       const ctx = criarContexto();
       const { id, itemId } = await legado(ctx);
       const v = await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "VALOR", valor: 5 } });
-      expect(v.itens[0]).toMatchObject({ precoUnitario: "5.00", ajuste: { tipo: "VALOR", valor: "5.00" } });
+      expect(v.itens[0]).toMatchObject({ precoUnitario: "5.000", ajuste: { tipo: "VALOR", valor: "5.000" } });
 
       const ctx2 = criarContexto();
       const b = await legado(ctx2);
       const n = await ctx2.service.atualizarItem(b.id, b.itemId, { ajuste: { tipo: "NENHUM" } });
-      expect(n.itens[0]).toMatchObject({ precoUnitario: "3.46", ajuste: null });
+      expect(n.itens[0]).toMatchObject({ precoUnitario: "3.456", ajuste: null });
     });
   });
 });
@@ -441,7 +441,7 @@ describe("PropostasService - item avulso (Fase 56)", () => {
       unidade: "UN",
       quantidade: "48.000",
       precoBase: "0.000",
-      precoUnitario: "0.00",
+      precoUnitario: "0.000",
       totalLinha: "0.00",
       custoUnitario: null,
       margemPercentual: null,
@@ -541,7 +541,7 @@ describe("PropostasService - aplicarMargemEmTodos (Fase 56)", () => {
     const espiao = jest.spyOn(ctx.prisma, "$transaction");
     const det = await ctx.service.aplicarMargemEmTodos(a.id, { margem: 350 });
     expect(espiao).toHaveBeenCalledTimes(1);
-    expect(det.itens.map((i) => i.precoUnitario)).toEqual(["70.20", "45.00", "7.00"]);
+    expect(det.itens.map((i) => i.precoUnitario)).toEqual(["70.200", "45.000", "7.000"]);
     expect(det.itens[0].ajuste).toEqual({ tipo: "MARGEM", valor: "350.000" });
     expect(det.itens[1].ajuste).toEqual({ tipo: "MARGEM", valor: "350.000" });
     expect(det.itens[2].ajuste).toBeNull();
@@ -549,14 +549,14 @@ describe("PropostasService - aplicarMargemEmTodos (Fase 56)", () => {
     // total = 70,20 + 45,00 + 2 x 7,00 (o pulado entra com o preco que ja tinha)
     expect(det.total).toBe("129.20");
     expect(ctx.prisma._itens[2].ajusteTipo).toBeNull();
-    expect(ctx.prisma._itens[2].precoUnitario).toBe("7.00");
+    expect(ctx.prisma._itens[2].precoUnitario).toBe("7.000");
   });
 
   it("margem 0 deixa preco = custo (15,60) sem limpar o ajuste", async () => {
     const ctx = criarContexto();
     const a = await comItem(ctx, { preco: "20.000", custoUnitario: "15.600" });
     const det = await ctx.service.aplicarMargemEmTodos(a.id, { margem: 0 });
-    expect(det.itens[0]).toMatchObject({ precoUnitario: "15.60", ajuste: { tipo: "MARGEM", valor: "0.000" }, abaixoDoCusto: false });
+    expect(det.itens[0]).toMatchObject({ precoUnitario: "15.600", ajuste: { tipo: "MARGEM", valor: "0.000" }, abaixoDoCusto: false });
     expect(ctx.prisma._itens[0].ajusteTipo).toBe("MARGEM");
     expect(det.pulados).toEqual([]);
   });
@@ -565,7 +565,7 @@ describe("PropostasService - aplicarMargemEmTodos (Fase 56)", () => {
     const ctx = criarContexto();
     const a = await comItem(ctx, { preco: "20.000", custoUnitario: "15.600" });
     const det = await ctx.service.aplicarMargemEmTodos(a.id, { margem: -50 });
-    expect(det.itens[0]).toMatchObject({ precoUnitario: "7.80", abaixoDoCusto: true });
+    expect(det.itens[0]).toMatchObject({ precoUnitario: "7.800", abaixoDoCusto: true });
     const antes = JSON.stringify(ctx.prisma._itens);
     await esperarErro(ctx.service.aplicarMargemEmTodos(a.id, { margem: -100 }), "VALOR_INVALIDO", 422);
     await esperarErro(ctx.service.aplicarMargemEmTodos(a.id, { margem: 10.5555 }), "VALOR_INVALIDO", 422);
@@ -577,11 +577,11 @@ describe("PropostasService - aplicarMargemEmTodos (Fase 56)", () => {
     const a = await comItem(ctx, { preco: "20.000", custoUnitario: "10.000" });
     await ctx.service.atualizarItem(a.id, a.itemId, { ajuste: { tipo: "VALOR", valor: 1.5 } });
     const v = await ctx.service.aplicarMargemEmTodos(a.id, { margem: 100 });
-    expect(v.itens[0]).toMatchObject({ precoUnitario: "20.00", ajuste: { tipo: "MARGEM", valor: "100.000" } });
+    expect(v.itens[0]).toMatchObject({ precoUnitario: "20.000", ajuste: { tipo: "MARGEM", valor: "100.000" } });
 
-    semearLegado(ctx, { precoUnitario: "22.00", totalLinha: "22.00" });
+    semearLegado(ctx, { precoUnitario: "22.000", totalLinha: "22.00" });
     const l = await ctx.service.aplicarMargemEmTodos(a.id, { margem: 50 });
-    expect(l.itens[0]).toMatchObject({ precoUnitario: "15.00", ajuste: { tipo: "MARGEM", valor: "50.000" } });
+    expect(l.itens[0]).toMatchObject({ precoUnitario: "15.000", ajuste: { tipo: "MARGEM", valor: "50.000" } });
     expect(ctx.prisma._itens[0].ajusteTipo).toBe("MARGEM");
   });
 
@@ -591,8 +591,8 @@ describe("PropostasService - aplicarMargemEmTodos (Fase 56)", () => {
     await ctx.service.adicionarItem(criado.id, { nome: "Com custo", quantidade: 1, custoUnitario: 15.6 });
     await ctx.service.adicionarItem(criado.id, { nome: "Sem custo", quantidade: 1 });
     const det = await ctx.service.aplicarMargemEmTodos(criado.id, { margem: 350 });
-    expect(det.itens[0]).toMatchObject({ precoUnitario: "70.20", semPreco: false });
-    expect(det.itens[1]).toMatchObject({ precoUnitario: "0.00", semPreco: true });
+    expect(det.itens[0]).toMatchObject({ precoUnitario: "70.200", semPreco: false });
+    expect(det.itens[1]).toMatchObject({ precoUnitario: "0.000", semPreco: true });
     expect(det.pulados).toEqual([{ id: det.itens[1].id, sequencia: 2, nome: "Sem custo" }]);
     expect(det.total).toBe("70.20");
   });
@@ -1189,5 +1189,65 @@ describe("PropostasService.obter e listar - assinatura digital (Fase 57, D-10, D
     expect(porId.get(assinada)?.pdfAssinado).toBe(true);
     expect(porId.get(antiga)?.pdfAssinado).toBe(false);
     expect(estado).not.toHaveBeenCalled();
+  });
+});
+
+describe("PropostasService - preco unitario final com 3 casas (D-01, D-02a, D-03a)", () => {
+  it("base do Athos 3.456 x 2 mantem o preco em milesimos e arredonda so o total da linha (6.912 -> 6.91)", async () => {
+    const ctx = criarContexto();
+    const { id, det } = await comItem(ctx, { preco: "3.456" }, 2);
+    expect(det.itens[0].precoUnitario).toBe("3.456");
+    expect(det.itens[0].totalLinha).toBe("6.91");
+    const obtido = await ctx.service.obter(id);
+    expect(obtido.itens[0].precoUnitario).toBe("3.456");
+    expect(obtido.total).toBe("6.91");
+  });
+
+  it("ajuste VALOR 0.125 com quantidade 3 guarda 0.125 e a linha vale 0.38 (0.375 half-up)", async () => {
+    const ctx = criarContexto();
+    const { id, itemId } = await comItem(ctx, { preco: "3.500" }, 3);
+    const det = await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "VALOR", valor: 0.125 } });
+    expect(det.itens[0].precoUnitario).toBe("0.125");
+    expect(det.itens[0].ajuste).toEqual({ tipo: "VALOR", valor: "0.125" });
+    expect(det.itens[0].totalLinha).toBe("0.38");
+    expect(det.total).toBe("0.38");
+  });
+
+  it("duas linhas de 0.125 x 1 valem 0.13 cada e o total e a soma das linhas arredondadas (0.26, nao 0.25)", async () => {
+    const ctx = criarContexto();
+    const criado = await ctx.service.criarRascunho({});
+    const ids: string[] = [];
+    for (const idproduto of [1, 2]) {
+      ctx.athosOrcamento.obterProdutoProposta.mockResolvedValueOnce(produto({ idproduto, preco: "3.500" }));
+      const det = await ctx.service.adicionarItem(criado.id, { idproduto, quantidade: 1 });
+      ids.push(det.itens[det.itens.length - 1].id);
+    }
+    for (const itemId of ids) {
+      await ctx.service.atualizarItem(criado.id, itemId, { ajuste: { tipo: "VALOR", valor: 0.125 } });
+    }
+    const det = await ctx.service.obter(criado.id);
+    expect(det.itens.map((i) => i.precoUnitario)).toEqual(["0.125", "0.125"]);
+    expect(det.itens.map((i) => i.totalLinha)).toEqual(["0.13", "0.13"]);
+    expect(det.total).toBe("0.26");
+  });
+
+  it("MARGEM 10% sobre custo 1.234 vira 1.358 (ceil no milesimo, sem arredondar ao centavo)", async () => {
+    const ctx = criarContexto();
+    const { id, itemId } = await comItem(ctx, { preco: "5.000", custoUnitario: "1.234" });
+    const det = await ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "MARGEM", valor: 10 } });
+    expect(det.itens[0].precoUnitario).toBe("1.358");
+  });
+
+  it("ajuste VALOR com 4 casas (0.1255) responde VALOR_INVALIDO 422 e nao altera o item nem o total", async () => {
+    const ctx = criarContexto();
+    const { id, itemId } = await comItem(ctx, { preco: "3.456" }, 2);
+    const antes = { ...ctx.prisma._itens[0] };
+    await esperarErro(ctx.service.atualizarItem(id, itemId, { ajuste: { tipo: "VALOR", valor: 0.1255 } }), "VALOR_INVALIDO", 422);
+    expect(ctx.prisma._itens[0].precoUnitario).toBe(antes.precoUnitario);
+    expect(ctx.prisma._itens[0].totalLinha).toBe(antes.totalLinha);
+    expect(ctx.prisma._itens[0].ajusteTipo ?? null).toBe(antes.ajusteTipo ?? null);
+    const det = await ctx.service.obter(id);
+    expect(det.itens[0].precoUnitario).toBe("3.456");
+    expect(det.total).toBe("6.91");
   });
 });

@@ -851,7 +851,7 @@ export class PropostasService {
     }
 
     const sequencia = proposta.itens.reduce((max, i) => Math.max(max, i.sequencia), 0) + 1;
-    const total = this.totalCentavos([...proposta.itens, { quantidade: milliParaTexto(qMilli), precoUnitario: "0.00" }]);
+    const total = this.totalCentavos([...proposta.itens, { quantidade: milliParaTexto(qMilli), precoUnitario: "0.000" }]);
 
     await this.gravarEmRascunho(id, (tx) => [
       tx.propostaItem.create({
@@ -866,7 +866,7 @@ export class PropostasService {
           permiteFracionar: true,
           quantidade: milliParaTexto(qMilli),
           precoBase: "0.000",
-          precoUnitario: "0.00",
+          precoUnitario: "0.000",
           totalLinha: "0.00",
           custoUnitario: milliParaTexto(custoMilli),
         },
@@ -931,11 +931,11 @@ export class PropostasService {
         permiteFracionar: true,
         quantidade: milliParaTexto(qMilli),
         precoBase: "0.000",
-        precoUnitario: "0.00",
+        precoUnitario: "0.000",
         totalLinha: "0.00",
         custoUnitario: "0.000",
       });
-      novosParaTotal.push({ quantidade: milliParaTexto(qMilli), precoUnitario: "0.00" });
+      novosParaTotal.push({ quantidade: milliParaTexto(qMilli), precoUnitario: "0.000" });
     });
 
     const total = this.totalCentavos([...proposta.itens, ...novosParaTotal]);
@@ -1092,7 +1092,7 @@ export class PropostasService {
       dados.ajusteTipo = resolvido.tipo;
       dados.ajusteValor = resolvido.valor;
     } else if (legado) {
-      ajuste = { tipo: "VALOR", valor: centavosParaTexto(milliDe(item.precoUnitario)) };
+      ajuste = { tipo: "VALOR", valor: milliParaTexto(milliDe(item.precoUnitario)) };
     }
 
     const calculo = this.recalcularItem(item, qMilli, ajuste, custoMilli);
@@ -1478,7 +1478,7 @@ export class PropostasService {
           return {
             idproduto: i.idproduto,
             quantidade: milliParaTexto(milliDe(i.quantidade)),
-            precoUnitario: centavosParaTexto(milliDe(i.precoUnitario)),
+            precoUnitario: milliParaTexto(milliDe(i.precoUnitario)),
             custoUnitario: milliParaTexto(milliDe(i.custoUnitario)),
           };
         }),

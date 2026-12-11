@@ -13,6 +13,7 @@ import {
   formatarBRL,
   formatarDataBR,
   formatarDocumento,
+  formatarPrecoUnitarioBRL,
   formatarQuantidade,
   montarContextoProposta,
   somarDias,
@@ -127,6 +128,16 @@ describe("formatadores pt-BR", () => {
     expect(formatarBRL(100000000n)).toBe("R$ 1.000.000,00");
   });
 
+  it("formatarPrecoUnitarioBRL: 2 casas, ou 3 quando o milesimo e diferente de zero (D-03a)", () => {
+    expect(formatarPrecoUnitarioBRL(3456n)).toBe("R$ 3,456");
+    expect(formatarPrecoUnitarioBRL(3500n)).toBe("R$ 3,50");
+    expect(formatarPrecoUnitarioBRL(1234000n)).toBe("R$ 1.234,00");
+    expect(formatarPrecoUnitarioBRL(125n)).toBe("R$ 0,125");
+    expect(formatarPrecoUnitarioBRL(10n)).toBe("R$ 0,01");
+    expect(formatarPrecoUnitarioBRL(0n)).toBe("R$ 0,00");
+    expect(formatarPrecoUnitarioBRL(-3456n)).toBe("-R$ 3,456");
+  });
+
   it("formatarQuantidade: inteiro sem casas, fracionado com virgula e sem zeros finais", () => {
     expect(formatarQuantidade(2000n)).toBe("2");
     expect(formatarQuantidade(2500n)).toBe("2,5");
@@ -173,6 +184,17 @@ describe("montarContextoProposta + template institucional (tracer)", () => {
     expect(t).toContain("27/11/2026");
     expect(t).toContain("14:32");
     expect(t).toContain("PROPOSTA COMERCIAL");
+  });
+
+  it("preco unitario 3.456 x 2: valorUnitario R$ 3,456 e total da linha R$ 6,91 (D-03a)", () => {
+    const base = propostaBase();
+    const item = { ...(base.itens[0] as any), quantidade: "2.000", precoUnitario: "3.456" };
+    const ctx = contexto(propostaBase({ itens: [item], totalValor: "6.91" }));
+    expect(ctx.itens[0].valorUnitario).toBe("R$ 3,456");
+    expect(ctx.itens[0].total).toBe("R$ 6,91");
+    const t = texto(renderizar(ctx));
+    expect(t).toContain("R$ 3,456");
+    expect(t).toContain("R$ 6,91");
   });
 
   it("(b) custo sentinela, margem e nome do Athos nao aparecem no contexto nem no HTML (D-12)", () => {
