@@ -72,7 +72,7 @@ describe("PropostasService - adicionarItensEmLote (Fase 56)", () => {
         idproduto: null,
         nomeAthos: null,
         precoBase: "0.000",
-        precoUnitario: "0.00",
+        precoUnitario: "0.000",
         totalLinha: "0.00",
         custoUnitario: null,
         margemPercentual: null,

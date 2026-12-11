@@ -10,7 +10,7 @@
  * Prisma traz todos eles).
  */
 
-import { paraCentavos, paraMilli } from "../integrations/athos/athos-orcamento-calc.util";
+import { paraMilli } from "../integrations/athos/athos-orcamento-calc.util";
 import { calcularLinhasProposta, calcularLinhasPropostaTolerante } from "./propostas-calc.util";
 import { formatarNumeroProposta } from "./propostas-numero.util";
 
@@ -178,6 +178,19 @@ export function formatarBRL(centavos: bigint): string {
   const abs = negativo ? -centavos : centavos;
   const inteiro = (abs / 100n).toString();
   const frac = (abs % 100n).toString().padStart(2, "0");
+  return `${negativo ? "-" : ""}R$ ${agruparMilhares(inteiro)},${frac}`;
+}
+
+/**
+ * Preco unitario em milesimos: 2 casas, ou 3 quando a terceira nao e zero.
+ * 3456n -> "R$ 3,456"; 3500n -> "R$ 3,50"; 1234000n -> "R$ 1.234,00".
+ */
+export function formatarPrecoUnitarioBRL(milli: bigint): string {
+  const negativo = milli < 0n;
+  const abs = negativo ? -milli : milli;
+  const inteiro = (abs / 1000n).toString();
+  let frac = (abs % 1000n).toString().padStart(3, "0");
+  if (frac.endsWith("0")) frac = frac.slice(0, 2);
   return `${negativo ? "-" : ""}R$ ${agruparMilhares(inteiro)},${frac}`;
 }
 
@@ -359,7 +372,7 @@ export function montarContextoProposta(entrada: EntradaContextoProposta): Contex
 
   const entradasCalc = ordenados.map((item) => ({
     qMilli: paraMilli(decimalTexto(item.quantidade)),
-    precoCentavos: paraCentavos(decimalTexto(item.precoUnitario)),
+    precoMilli: paraMilli(decimalTexto(item.precoUnitario)),
   }));
   // A previa tolera item sem preco (total zero); o oficial continua estrito (preco maior que zero).
   const calcular = previa ? calcularLinhasPropostaTolerante : calcularLinhasProposta;
@@ -372,7 +385,7 @@ export function montarContextoProposta(entrada: EntradaContextoProposta): Contex
     descricaoCurta: texto(item.descricaoCurta),
     unidade: texto(item.unidade) ?? "UN",
     quantidade: formatarQuantidade(entradasCalc[i].qMilli),
-    valorUnitario: formatarBRL(entradasCalc[i].precoCentavos),
+    valorUnitario: formatarPrecoUnitarioBRL(entradasCalc[i].precoMilli),
     total: formatarBRL((totais as NonNullable<typeof totais>).linhas[i].totalC),
   }));
 

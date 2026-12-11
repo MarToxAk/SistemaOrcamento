@@ -12,9 +12,11 @@ import type {
   AssinanteProposta,
   CamposCabecalho,
   ItemAvulsoEntrada,
+  PropostaComImportacao,
   PropostaComPulados,
   PropostaDetalhe,
   PuladoMargem,
+  ResumoImportacaoOrcamento,
 } from "../_shared/tipos";
 import {
   classeStatus,
@@ -29,6 +31,7 @@ import {
 } from "../_shared/formatadores";
 import BuscaProduto from "../_componentes/busca-produto";
 import ColarListaModal from "../_componentes/colar-lista-modal";
+import ImportarOrcamentoModal from "../_componentes/importar-orcamento-modal";
 import ItemAvulsoForm from "../_componentes/item-avulso-form";
 import TabelaItens, { type IntencaoItem } from "../_componentes/tabela-itens";
 import ClientePainel from "../_componentes/cliente-painel";
@@ -104,6 +107,7 @@ function DetalheProposta({ id, conversationId }: { id: string; conversationId?: 
   const [erro, setErro] = useState<string | null>(null);
   const requisicao = useRef(0);
   const [colando, setColando] = useState(false);
+  const [importando, setImportando] = useState(false);
   const [assinante, setAssinante] = useState<Assinante>(ASSINANTE_VAZIO);
   const assinanteIniciado = useRef(false);
   const chaveAssinante = `proposta-assinante:${id}`;
@@ -283,6 +287,31 @@ function DetalheProposta({ id, conversationId }: { id: string; conversationId?: 
     [id],
   );
 
+  /**
+   * Importa os itens de um orcamento do Athos no fim do rascunho (quick 261211-eo9). A resposta e o detalhe da
+   * proposta mais `importacao`: o detalhe vira o novo estado da tela e o resumo volta para o modal.
+   */
+  const importarOrcamento = useCallback(
+    async (numero: number): Promise<{ erro: string | null; resumo: ResumoImportacaoOrcamento | null }> => {
+      const padrao = "Não foi possível importar o orçamento.";
+      try {
+        const res = await fetch(`/api/propostas/${encodeURIComponent(id)}/importar-orcamento`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ numero }),
+        });
+        const dados: unknown = await res.json().catch(() => null);
+        if (!res.ok) return { erro: mensagemDeErro(dados, padrao), resumo: null };
+        const { importacao, ...detalhe } = dados as PropostaComImportacao;
+        setProposta(detalhe as PropostaDetalhe);
+        return { erro: null, resumo: importacao ?? null };
+      } catch {
+        return { erro: padrao, resumo: null };
+      }
+    },
+    [id],
+  );
+
   if (carregando && !proposta) {
     return (
       <div className="text-center py-5">
@@ -380,8 +409,18 @@ function DetalheProposta({ id, conversationId }: { id: string; conversationId?: 
               <i className="bi bi-clipboard me-1" />
               Colar lista
             </button>
+            <hr className="my-3" />
+            <div className="fw-semibold small mb-2">Orçamento do Athos</div>
+            <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => setImportando(true)}>
+              <i className="bi bi-box-arrow-in-down me-1" />
+              Importar orçamento do Athos
+            </button>
           </div>
         </div>
+      ) : null}
+
+      {importando && !desabilitado ? (
+        <ImportarOrcamentoModal onImportar={importarOrcamento} onFechar={() => setImportando(false)} />
       ) : null}
 
       {colando && !desabilitado ? (

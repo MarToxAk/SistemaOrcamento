@@ -805,8 +805,8 @@ model PropostaItem {
   /// Ajuste: "VALOR" ou "MARGEM". "PERCENTUAL" e legado somente leitura (so VALOR e MARGEM sao gravados a partir da Fase 56).
   ajusteTipo       String?
   ajusteValor      Decimal? @db.Decimal(12, 3)
-  /// Preco final arredondado em centavos (D-03).
-  precoUnitario    Decimal  @db.Decimal(12, 2)
+  /// Preco final com ate 3 casas (milesimos, como valoritem do Athos; D-03, 3 casas desde 2026-12-11).
+  precoUnitario    Decimal  @db.Decimal(12, 3)
   totalLinha       Decimal  @db.Decimal(12, 2)
   /// Custo no momento da montagem (snapshot, D-12).
   custoUnitario    Decimal  @default(0) @db.Decimal(12, 3)

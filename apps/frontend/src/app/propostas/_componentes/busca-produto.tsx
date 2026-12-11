@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { ProdutoBusca } from "../_shared/tipos";
-import { formatarDinheiro, formatarQuantidade } from "../_shared/formatadores";
+import { formatarPrecoUnitario, formatarQuantidade } from "../_shared/formatadores";
 
 interface BuscaProdutoPropsBase {
   desabilitado?: boolean;
@@ -265,7 +265,7 @@ export default function BuscaProduto(props: BuscaProdutoProps) {
                       <span className="bp-apoio">Sem preço no Athos: o preço do item na proposta não muda.</span>
                     ) : null}
                   </span>
-                  <span className="bp-preco">{semPreco ? "—" : formatarDinheiro(produto.preco ?? "")}</span>
+                  <span className="bp-preco">{semPreco ? "—" : formatarPrecoUnitario(produto.preco ?? "")}</span>
                 </li>
               );
             })
@@ -280,7 +280,7 @@ export default function BuscaProduto(props: BuscaProdutoProps) {
             {associar ? <span className="text-muted"> · #{escolhido.idproduto}</span> : null}
             <span className="text-muted">
               {" "}
-              · {escolhido.preco == null ? "sem preço no Athos" : formatarDinheiro(escolhido.preco)}
+              · {escolhido.preco == null ? "sem preço no Athos" : formatarPrecoUnitario(escolhido.preco)}
               {escolhido.unidade ? ` / ${escolhido.unidade}` : ""}
             </span>
           </div>

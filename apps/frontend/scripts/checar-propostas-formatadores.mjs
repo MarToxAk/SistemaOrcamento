@@ -40,6 +40,60 @@ caso("formatarDinheiro null e undefined = —", () => {
   assert.equal(f.formatarDinheiro(undefined), "—");
 });
 
+// formatarPrecoUnitario (2 casas, ou 3 quando o 3o decimal nao e zero)
+const precosUnitarios = [
+  ["3.456", "R$ 3,456"],
+  ["3.500", "R$ 3,50"],
+  ["3.85", "R$ 3,85"],
+  ["0.125", "R$ 0,125"],
+  ["0.000", "R$ 0,00"],
+  ["1234.5", "R$ 1.234,50"],
+  ["1234567.890", "R$ 1.234.567,89"],
+  ["3.4567", "R$ 3,457"],
+  ["3.9996", "R$ 4,00"],
+  ["-3.456", "-R$ 3,456"],
+  ["-0.0004", "R$ 0,00"],
+  ["", "—"],
+  ["abc", "—"],
+];
+for (const [entrada, esperado] of precosUnitarios) {
+  caso(`formatarPrecoUnitario ${JSON.stringify(entrada)} = ${esperado}`, () => {
+    assert.equal(f.formatarPrecoUnitario(entrada), esperado);
+  });
+}
+caso("formatarPrecoUnitario null e undefined = —", () => {
+  assert.equal(f.formatarPrecoUnitario(null), "—");
+  assert.equal(f.formatarPrecoUnitario(undefined), "—");
+});
+
+// lerPrecoFinal (campo do preco final, ate 3 casas)
+const precosFinaisValidos = [
+  ["3,456", 3.456],
+  ["3.456", 3.456],
+  [" 0,125 ", 0.125],
+  ["12", 12],
+];
+for (const [entrada, esperado] of precosFinaisValidos) {
+  caso(`lerPrecoFinal ${JSON.stringify(entrada)} = ${esperado}`, () => {
+    assert.deepEqual(f.lerPrecoFinal(entrada), { valor: esperado });
+  });
+}
+caso("lerPrecoFinal 4 casas recusa e cita 3 casas", () => {
+  const r = f.lerPrecoFinal("3,4567");
+  assert.ok("erro" in r);
+  assert.match(r.erro, /3 casas/);
+});
+for (const zero of ["0", "0,000"]) {
+  caso(`lerPrecoFinal ${JSON.stringify(zero)} recusa: maior que zero`, () => {
+    assert.deepEqual(f.lerPrecoFinal(zero), { erro: "O preço final deve ser maior que zero." });
+  });
+}
+for (const invalido of ["", "abc", "-1", "12345678"]) {
+  caso(`lerPrecoFinal ${JSON.stringify(invalido)} recusa`, () => {
+    assert.ok("erro" in f.lerPrecoFinal(invalido));
+  });
+}
+
 // formatarQuantidade
 const quantidades = [
   ["2.000", "2"],
@@ -261,6 +315,77 @@ caso("resumoPulados devolve texto, nunca HTML interpretado (nome e preservado co
     f.resumoPulados([{ id: "a", sequencia: 1, nome: "<b>x</b>" }]),
     "1 item pulado por falta de custo: linha 1 (<b>x</b>)",
   );
+});
+
+// lerNumeroOrcamento (quick 261211-eo9): numero do orcamento do Athos digitado
+caso("lerNumeroOrcamento aceita numeros validos (com espacos aparados)", () => {
+  assert.deepEqual(f.lerNumeroOrcamento("123"), { numero: 123 });
+  assert.deepEqual(f.lerNumeroOrcamento(" 456 "), { numero: 456 });
+  assert.deepEqual(f.lerNumeroOrcamento("1"), { numero: 1 });
+  assert.deepEqual(f.lerNumeroOrcamento("2147483647"), { numero: 2147483647 });
+});
+caso("lerNumeroOrcamento vazio pede o numero", () => {
+  assert.deepEqual(f.lerNumeroOrcamento(""), { erro: "Informe o número do orçamento do Athos." });
+  assert.deepEqual(f.lerNumeroOrcamento("   "), { erro: "Informe o número do orçamento do Athos." });
+});
+for (const entrada of ["abc", "12,5", "12.5", "0", "00", "007", "2147483648", "99999999999", "-3", "1e3", "12 3"]) {
+  caso(`lerNumeroOrcamento recusa ${JSON.stringify(entrada)}`, () => {
+    assert.deepEqual(f.lerNumeroOrcamento(entrada), { erro: "Use somente números, de 1 a 2147483647 (ex.: 12345)." });
+  });
+}
+
+// resumoImportacaoOrcamento (quick 261211-eo9): linhas do resumo apos importar
+caso("resumoImportacaoOrcamento so a contagem (plural e singular)", () => {
+  assert.deepEqual(
+    f.resumoImportacaoOrcamento({ idorcamento: 123, itensImportados: 2, avulsos: [], clienteDefinido: false, orcamentoCancelado: false }),
+    ["2 itens importados do orçamento nº 123."],
+  );
+  assert.deepEqual(
+    f.resumoImportacaoOrcamento({ idorcamento: 9, itensImportados: 1, avulsos: [], clienteDefinido: false, orcamentoCancelado: false }),
+    ["1 item importado do orçamento nº 9."],
+  );
+});
+caso("resumoImportacaoOrcamento avulsos agrupados por motivo", () => {
+  const linhas = f.resumoImportacaoOrcamento({
+    idorcamento: 5,
+    itensImportados: 4,
+    avulsos: [
+      { sequenciaOrcamento: 2, nome: "Caneta", motivo: "PRODUTO_INDISPONIVEL" },
+      { sequenciaOrcamento: 5, nome: "Papel", motivo: "PRODUTO_INDISPONIVEL" },
+      { sequenciaOrcamento: 3, nome: "Fita", motivo: "QUANTIDADE_FRACIONADA" },
+    ],
+    clienteDefinido: false,
+    orcamentoCancelado: false,
+  });
+  assert.deepEqual(linhas, [
+    "4 itens importados do orçamento nº 5.",
+    "2 itens entraram como item avulso porque o produto está inativo ou fora do cadastro do Athos: linha 2 (Caneta), linha 5 (Papel)",
+    "1 item entrou como item avulso porque o produto não aceita a quantidade fracionada do orçamento: linha 3 (Fita)",
+  ]);
+});
+caso("resumoImportacaoOrcamento cliente definido e orcamento cancelado", () => {
+  assert.deepEqual(
+    f.resumoImportacaoOrcamento({ idorcamento: 7, itensImportados: 1, avulsos: [], clienteDefinido: true, orcamentoCancelado: true }),
+    [
+      "1 item importado do orçamento nº 7.",
+      "Cliente do orçamento definido na proposta.",
+      "Atenção: este orçamento está cancelado no Athos.",
+    ],
+  );
+});
+caso("resumoImportacaoOrcamento entrada malformada devolve lista vazia", () => {
+  for (const entrada of [null, undefined, "x", 3, [], {}, { idorcamento: 1 }, { itensImportados: 1 }, { idorcamento: "1", itensImportados: "2" }]) {
+    assert.deepEqual(f.resumoImportacaoOrcamento(entrada), []);
+  }
+});
+caso("resumoImportacaoOrcamento ignora avulsos malformados e preserva o nome como texto", () => {
+  const linhas = f.resumoImportacaoOrcamento({
+    idorcamento: 1,
+    itensImportados: 2,
+    avulsos: [null, 3, { sequenciaOrcamento: "1", nome: "x" }, { sequenciaOrcamento: 4, nome: "<b>x</b>", motivo: "PRODUTO_INDISPONIVEL" }],
+  });
+  assert.equal(linhas.length, 2);
+  assert.ok(linhas[1].endsWith("linha 4 (<b>x</b>)"));
 });
 
 // podeGerar (D-07): ciencia + assinante preenchido + nenhuma chamada pendente

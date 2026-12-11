@@ -161,6 +161,49 @@ describe("AthosOrcamentoService leituras para a proposta (Fase 55)", () => {
     expect(r?.custoUnitario).toBeNull();
   });
 
+  describe("obterProdutosProposta (importacao de orcamento, quick 261211-eo9)", () => {
+    it("uma unica consulta com ANY($1::int[]), ids deduplicados e invalidos descartados", async () => {
+      prepararPg([linha({ idproduto: 60 }), linha({ idproduto: 28528 })]);
+      const r = await service.obterProdutosProposta([60, 28528, 60, 0, -3, 1.5]);
+      const selects = sqls().filter((s) => /^SELECT/i.test(s));
+      expect(selects).toHaveLength(1);
+      expect(selects[0]).toContain("ANY($1::int[])");
+      expect(selects[0]).toContain("precovendaproduto(p.idproduto)");
+      expect(selectEmitido().params).toEqual([[60, 28528]]);
+      expect(r.map((p) => p.idproduto)).toEqual([60, 28528]);
+    });
+
+    it("sem ids validos devolve [] sem abrir conexao nem emitir consulta", async () => {
+      prepararPg([]);
+      await expect(service.obterProdutosProposta([])).resolves.toEqual([]);
+      await expect(service.obterProdutosProposta([0, -1, Number.NaN, 2147483648])).resolves.toEqual([]);
+      expect(mClient.query).not.toHaveBeenCalled();
+    });
+
+    it("so READ ONLY: BEGIN, SET TRANSACTION READ ONLY, timeout, SELECT e ROLLBACK, nenhuma escrita", async () => {
+      prepararPg([linha()]);
+      await service.obterProdutosProposta([7]);
+      const todos = sqls();
+      expect(todos[0]).toBe("BEGIN");
+      expect(todos[1]).toBe("SET TRANSACTION READ ONLY");
+      expect(todos[2]).toMatch(/^SET LOCAL statement_timeout/);
+      expect(todos[3]).toMatch(/^SELECT/);
+      expect(todos[4]).toBe("ROLLBACK");
+      expect(todos).toHaveLength(5);
+      expect(todos.some((s) => /^(INSERT|UPDATE|DELETE)\b/i.test(s))).toBe(false);
+    });
+
+    it("mapeia as linhas como a leitura de um produto", async () => {
+      prepararPg([linha()]);
+      const [unico] = await service.obterProdutosProposta([7]);
+      prepararPg([linha()]);
+      const individual = await service.obterProdutoProposta(7);
+      expect(unico).toEqual(individual);
+      expect(unico.custoUnitario).toBe("1.234");
+      expect(unico.permiteFracionar).toBe(false);
+    });
+  });
+
   it.each([
     ["15.600", "15.600"],
     ["15.6", "15.600"],

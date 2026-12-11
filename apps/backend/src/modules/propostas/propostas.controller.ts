@@ -35,6 +35,7 @@ import {
   AtualizarStatusPropostaDto,
   CreatePropostaDto,
   GerarPropostaDto,
+  ImportarOrcamentoAthosDto,
   LancarNoAthosDto,
   ListarPropostasQueryDto,
   PreviewTemplatePropostaDto,
@@ -48,6 +49,7 @@ import { PropostasPdfService } from "./propostas-pdf.service";
 import {
   AssinanteRecente,
   ConfigBancariaProposta,
+  PropostaComImportacao,
   PropostaComPulados,
   PropostaDetalhe,
   PropostaGerada,
@@ -208,6 +210,17 @@ export class PropostasController {
     @Body() dto: AddItensLoteDto,
   ): Promise<PropostaDetalhe> {
     return this.propostasService.adicionarItensEmLote(id, dto);
+  }
+
+  @Post(":id/importar-orcamento")
+  @HttpCode(200)
+  @Throttle({ default: THROTTLE_SENSITIVE })
+  @ApiOperation({ summary: "Importar os itens de um orcamento do Athos (por numero) no fim de uma proposta em rascunho" })
+  async importarOrcamentoAthos(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Body() dto: ImportarOrcamentoAthosDto,
+  ): Promise<PropostaComImportacao> {
+    return this.propostasService.importarOrcamentoAthos(id, dto);
   }
 
   @Patch(":id/itens/:itemId")

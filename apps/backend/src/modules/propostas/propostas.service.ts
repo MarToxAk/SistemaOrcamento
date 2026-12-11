@@ -21,6 +21,7 @@ import {
   AssociarProdutoItemDto,
   CreatePropostaDto,
   GerarPropostaDto,
+  ImportarOrcamentoAthosDto,
   LancarNoAthosDto,
   ListarPropostasQueryDto,
   SalvarConfigBancariaDto,
@@ -33,15 +34,17 @@ import { formatarNumeroProposta, numeroExibicaoProposta, parseNumeroProposta } f
 import type { EstadoAssinaturaServidor } from "./propostas-assinatura.util";
 import { PropostasPdfService } from "./propostas-pdf.service";
 import type { PdfSnapshotProposta, PropostaParaPdf } from "./propostas-pdf.util";
+import { precosUnitariosDoOrcamentoAthos } from "./propostas-importar-orcamento.util";
 import {
   CalcPropostaError,
   MAX_LINHAS_PROPOSTA,
   calcularItemProposta,
+  calcularLinhasProposta,
   calcularLinhasPropostaTolerante,
   calcularMargem,
   parseMargemMilli,
   parsePercentualMilli,
-  parsePrecoDigitadoCentavos,
+  parsePrecoDigitadoMilli,
   AjustePreco,
 } from "./propostas-calc.util";
 
@@ -141,6 +144,23 @@ export type PropostaComItens = Proposta & { itens: PropostaItem[] };
 export type PropostaComPulados = PropostaDetalhe & {
   pulados: Array<{ id: string; sequencia: number; nome: string }>;
 };
+
+/** Resumo da importacao de um orcamento do Athos (quick 261211-eo9): sem senha do balcao nem totais do Athos. */
+export interface ResumoImportacaoOrcamento {
+  idorcamento: number;
+  itensImportados: number;
+  /** Itens que entraram como avulsos (sem vinculo com o produto do Athos), com o motivo. */
+  avulsos: Array<{
+    sequenciaOrcamento: number;
+    nome: string;
+    motivo: "PRODUTO_INDISPONIVEL" | "QUANTIDADE_FRACIONADA";
+  }>;
+  clienteDefinido: boolean;
+  orcamentoCancelado: boolean;
+}
+
+/** Resposta da importacao: o detalhe da proposta mais o resumo da importacao. */
+export type PropostaComImportacao = PropostaDetalhe & { importacao: ResumoImportacaoOrcamento };
 
 /** Linha da listagem: sem itens, custo ou margem. */
 export interface PropostaResumo {
@@ -301,18 +321,18 @@ function ajusteArmazenado(item: PropostaItem): { tipo: AjustePreco["tipo"]; valo
   let valor: string;
   if (item.ajusteTipo === "PERCENTUAL") valor = milliParaTexto(parsePercentualMilli(dec(item.ajusteValor)));
   else if (item.ajusteTipo === "MARGEM") valor = milliParaTexto(parseMargemMilli(dec(item.ajusteValor)));
-  else valor = centavosParaTexto(centavosDe(item.ajusteValor));
+  else valor = milliParaTexto(milliDe(item.ajusteValor));
   return { tipo: item.ajusteTipo, valor };
 }
 
 function itemParaDetalhe(item: PropostaItem): PropostaItemDetalhe {
-  const precoCentavos = centavosDe(item.precoUnitario);
+  const precoMilli = milliDe(item.precoUnitario);
   const custoMilli = milliDe(item.custoUnitario);
-  const semPreco = precoCentavos <= 0n;
+  const semPreco = precoMilli <= 0n;
   // calcularMargem lanca com preco zero: item sem preco nao tem margem nem destaque de abaixo do custo.
   const { margemMilli, abaixoDoCusto } = semPreco
     ? { margemMilli: null, abaixoDoCusto: false }
-    : calcularMargem({ precoCentavos, custoMilli });
+    : calcularMargem({ precoMilli, custoMilli });
   return {
     id: item.id,
     sequencia: item.sequencia,
@@ -325,7 +345,7 @@ function itemParaDetalhe(item: PropostaItem): PropostaItemDetalhe {
     quantidade: milliParaTexto(milliDe(item.quantidade)),
     precoBase: milliParaTexto(milliDe(item.precoBase)),
     ajuste: ajusteArmazenado(item),
-    precoUnitario: centavosParaTexto(precoCentavos),
+    precoUnitario: milliParaTexto(precoMilli),
     totalLinha: centavosParaTexto(centavosDe(item.totalLinha)),
     custoUnitario: custoMilli > 0n ? milliParaTexto(custoMilli) : null,
     margemPercentual: margemMilli === null ? null : milliParaTexto(margemMilli),
@@ -742,7 +762,7 @@ export class PropostasService {
     if (itens.length === 0) return 0n;
     try {
       return calcularLinhasPropostaTolerante(
-        itens.map((i) => ({ qMilli: milliDe(i.quantidade), precoCentavos: centavosDe(i.precoUnitario) })),
+        itens.map((i) => ({ qMilli: milliDe(i.quantidade), precoMilli: milliDe(i.precoUnitario) })),
       ).brutoC;
     } catch (err) {
       return converterErroCalculo(err);
@@ -801,7 +821,7 @@ export class PropostasService {
     const sequencia = proposta.itens.reduce((max, i) => Math.max(max, i.sequencia), 0) + 1;
     const total = this.totalCentavos([
       ...proposta.itens,
-      { quantidade: milliParaTexto(qMilli), precoUnitario: centavosParaTexto(calculo.precoCentavos) },
+      { quantidade: milliParaTexto(qMilli), precoUnitario: milliParaTexto(calculo.precoMilli) },
     ]);
 
     await this.gravarEmRascunho(id, (tx) => [
@@ -817,7 +837,7 @@ export class PropostasService {
           permiteFracionar: produto.permiteFracionar,
           quantidade: milliParaTexto(qMilli),
           precoBase: milliParaTexto(precoBaseMilli),
-          precoUnitario: centavosParaTexto(calculo.precoCentavos),
+          precoUnitario: milliParaTexto(calculo.precoMilli),
           totalLinha: centavosParaTexto(calculo.totalC),
           custoUnitario: milliParaTexto(custoMilli),
         },
@@ -845,13 +865,13 @@ export class PropostasService {
       qMilli = paraMilli(dto.quantidade);
       custoMilli = dto.custoUnitario === undefined || dto.custoUnitario === null ? 0n : paraMilli(dto.custoUnitario);
       // Valida a faixa da quantidade (0,001 a 10000) pelo calculo tolerante.
-      calcularLinhasPropostaTolerante([{ qMilli, precoCentavos: 0n }]);
+      calcularLinhasPropostaTolerante([{ qMilli, precoMilli: 0n }]);
     } catch (err) {
       return converterErroCalculo(err);
     }
 
     const sequencia = proposta.itens.reduce((max, i) => Math.max(max, i.sequencia), 0) + 1;
-    const total = this.totalCentavos([...proposta.itens, { quantidade: milliParaTexto(qMilli), precoUnitario: "0.00" }]);
+    const total = this.totalCentavos([...proposta.itens, { quantidade: milliParaTexto(qMilli), precoUnitario: "0.000" }]);
 
     await this.gravarEmRascunho(id, (tx) => [
       tx.propostaItem.create({
@@ -866,7 +886,7 @@ export class PropostasService {
           permiteFracionar: true,
           quantidade: milliParaTexto(qMilli),
           precoBase: "0.000",
-          precoUnitario: "0.00",
+          precoUnitario: "0.000",
           totalLinha: "0.00",
           custoUnitario: milliParaTexto(custoMilli),
         },
@@ -913,7 +933,7 @@ export class PropostasService {
       try {
         qMilli = paraMilli(item.quantidade);
         // Valida a faixa da quantidade (0,001 a 10000) pelo calculo tolerante.
-        calcularLinhasPropostaTolerante([{ qMilli, precoCentavos: 0n }]);
+        calcularLinhasPropostaTolerante([{ qMilli, precoMilli: 0n }]);
       } catch (err) {
         if (err instanceof CalcPropostaError || err instanceof CalcOrcamentoError) {
           throw new PropostaError("VALOR_INVALIDO", `Item ${posicao} da colagem: ${err.message}`, 422);
@@ -931,11 +951,11 @@ export class PropostasService {
         permiteFracionar: true,
         quantidade: milliParaTexto(qMilli),
         precoBase: "0.000",
-        precoUnitario: "0.00",
+        precoUnitario: "0.000",
         totalLinha: "0.00",
         custoUnitario: "0.000",
       });
-      novosParaTotal.push({ quantidade: milliParaTexto(qMilli), precoUnitario: "0.00" });
+      novosParaTotal.push({ quantidade: milliParaTexto(qMilli), precoUnitario: "0.000" });
     });
 
     const total = this.totalCentavos([...proposta.itens, ...novosParaTotal]);
@@ -962,6 +982,152 @@ export class PropostasService {
       );
     }
     return analise;
+  }
+
+  /**
+   * Importa os itens de um orcamento do Athos (por `idorcamento`) no FIM de um rascunho (quick 261211-eo9).
+   * Preco de cada item = valor final liquido do orcamento / quantidade, com teto no milesimo (desconto do item e do
+   * cabecalho ja embutidos no final; legado rateia o desconto): regra em `propostas-importar-orcamento.util.ts`.
+   * So LE o Athos (buscarOrcamento e obterProdutosProposta, READ ONLY); todas as leituras e validacoes vem antes da
+   * unica gravacao, entao qualquer recusa (409/404/422) nao escreve nada.
+   */
+  async importarOrcamentoAthos(id: string, dto: ImportarOrcamentoAthosDto): Promise<PropostaComImportacao> {
+    // 1. So rascunho, antes de qualquer chamada ao Athos.
+    const proposta = await this.carregarEditavel(id);
+
+    // 2. Orcamento do Athos (OrcamentoAthosError 404/503 propaga sem alteracao).
+    const orcamento = await this.athosOrcamento.buscarOrcamento(dto.numero);
+    if (orcamento.itens.length === 0) {
+      throw new PropostaError("SEM_ITENS", `O orcamento ${dto.numero} do Athos nao tem itens para importar.`, 422);
+    }
+
+    // 3. Limite de linhas, antes de ler produtos ou gravar.
+    if (proposta.itens.length + orcamento.itens.length > MAX_LINHAS_PROPOSTA) {
+      throw new PropostaError(
+        "LIMITE_ITENS",
+        `A proposta aceita no maximo ${MAX_LINHAS_PROPOSTA} itens: ela ja tem ${proposta.itens.length} e o orcamento ${dto.numero} traz ${orcamento.itens.length}.`,
+        422,
+      );
+    }
+
+    // 4. e 5. Preco unitario (milesimos) e linhas estritas (faixa de quantidade, preco e total por linha).
+    let precos: bigint[];
+    let qMillis: bigint[];
+    let totaisLinha: bigint[];
+    try {
+      precos = precosUnitariosDoOrcamentoAthos(orcamento);
+      qMillis = orcamento.itens.map((i) => paraMilli(i.quantidade));
+      totaisLinha = calcularLinhasProposta(qMillis.map((qMilli, i) => ({ qMilli, precoMilli: precos[i] }))).linhas.map(
+        (l) => l.totalC,
+      );
+    } catch (err) {
+      if (err instanceof CalcPropostaError || err instanceof CalcOrcamentoError) {
+        throw new PropostaError("VALOR_INVALIDO", `Orcamento ${dto.numero}: ${err.message}`, 422);
+      }
+      throw err;
+    }
+
+    // 6. Produtos do cadastro, uma unica leitura em lote.
+    const idsProduto = [...new Set(orcamento.itens.map((i) => i.idproduto))];
+    const produtos = new Map((await this.athosOrcamento.obterProdutosProposta(idsProduto)).map((p) => [p.idproduto, p]));
+
+    // 7. Itens a criar, com a sequencia continuando da maior existente.
+    const sequenciaBase = proposta.itens.reduce((max, i) => Math.max(max, i.sequencia), 0);
+    const avulsos: ResumoImportacaoOrcamento["avulsos"] = [];
+    const dados: Prisma.PropostaItemUncheckedCreateInput[] = orcamento.itens.map((it, indice) => {
+      const qMilli = qMillis[indice];
+      const comum = {
+        propostaId: id,
+        sequencia: sequenciaBase + indice + 1,
+        quantidade: milliParaTexto(qMilli),
+        ajusteTipo: "VALOR",
+        ajusteValor: milliParaTexto(precos[indice]),
+        precoUnitario: milliParaTexto(precos[indice]),
+        totalLinha: centavosParaTexto(totaisLinha[indice]),
+      };
+      const produto = produtos.get(it.idproduto);
+      if (produto && !produto.permiteFracionar && qMilli % 1000n !== 0n) {
+        avulsos.push({ sequenciaOrcamento: it.sequenciaitem, nome: this.nomeItemImportado(it), motivo: "QUANTIDADE_FRACIONADA" });
+      } else if (!produto) {
+        avulsos.push({ sequenciaOrcamento: it.sequenciaitem, nome: this.nomeItemImportado(it), motivo: "PRODUTO_INDISPONIVEL" });
+      }
+      if (produto && (produto.permiteFracionar || qMilli % 1000n === 0n)) {
+        let precoBaseMilli = 0n;
+        try {
+          if (produto.preco !== null && produto.preco !== undefined) precoBaseMilli = paraMilli(produto.preco);
+        } catch {
+          precoBaseMilli = 0n;
+        }
+        let custoMilli = 0n;
+        try {
+          custoMilli = paraMilli(produto.custoUnitario ?? "0");
+        } catch {
+          custoMilli = 0n;
+        }
+        return {
+          ...comum,
+          idproduto: produto.idproduto,
+          nomeAthos: produto.descricao,
+          nome: produto.descricao.slice(0, 200),
+          descricaoCurta: produto.descricaoCurta ?? null,
+          unidade: produto.unidade ?? null,
+          permiteFracionar: produto.permiteFracionar,
+          precoBase: milliParaTexto(precoBaseMilli),
+          custoUnitario: milliParaTexto(custoMilli),
+        };
+      }
+      return {
+        ...comum,
+        idproduto: null,
+        nomeAthos: null,
+        nome: this.nomeItemImportado(it),
+        descricaoCurta: null,
+        unidade: "UN",
+        permiteFracionar: true,
+        precoBase: "0.000",
+        custoUnitario: "0.000",
+      };
+    });
+
+    // 8. Cliente do orcamento: so quando a proposta nao tem cliente do Athos nem digitado.
+    const override = proposta.clienteOverride as Record<string, unknown> | null;
+    const razaoDigitada = typeof override?.razaoSocial === "string" ? override.razaoSocial.trim() : "";
+    const semCliente = (proposta.idclienteAthos === null || proposta.idclienteAthos === undefined) && razaoDigitada === "";
+    let dadosCliente: { idclienteAthos: number; clienteSnapshot: Prisma.InputJsonValue } | null = null;
+    if (semCliente && orcamento.idcliente !== null && orcamento.idcliente !== undefined) {
+      const cliente: ClientePropostaDetalhe | null = await this.athos.buscarClienteParaProposta(orcamento.idcliente);
+      if (cliente) {
+        dadosCliente = { idclienteAthos: orcamento.idcliente, clienteSnapshot: cliente as unknown as Prisma.InputJsonValue };
+      }
+    }
+
+    // 9. Total e gravacao unica em transacao com a proposta travada em RASCUNHO.
+    const total = this.totalCentavos([
+      ...proposta.itens,
+      ...dados.map((d) => ({ quantidade: d.quantidade, precoUnitario: d.precoUnitario })),
+    ]);
+    await this.gravarEmRascunho(id, (tx) => [
+      ...dados.map((data) => tx.propostaItem.create({ data })),
+      tx.proposta.update({ where: { id }, data: { totalValor: centavosParaTexto(total), ...(dadosCliente ?? {}) } }),
+    ]);
+
+    // 10.
+    return {
+      ...(await this.obter(id)),
+      importacao: {
+        idorcamento: dto.numero,
+        itensImportados: dados.length,
+        avulsos,
+        clienteDefinido: dadosCliente !== null,
+        orcamentoCancelado: orcamento.cancelado === true,
+      },
+    };
+  }
+
+  /** Nome do item importado sem vinculo: descricao do orcamento (ate 200) ou "Produto <id>". */
+  private nomeItemImportado(it: { descricao: string; idproduto: number }): string {
+    const nome = (it.descricao ?? "").trim().slice(0, 200);
+    return nome !== "" ? nome : `Produto ${it.idproduto}`;
   }
 
   /** Item da proposta em RASCUNHO; item de outra proposta (ou inexistente) responde 404. */
@@ -1000,7 +1166,7 @@ export class PropostasService {
       const valor =
         entrada.tipo === "MARGEM"
           ? milliParaTexto(parseMargemMilli(entrada.valor))
-          : centavosParaTexto(parsePrecoDigitadoCentavos(entrada.valor));
+          : milliParaTexto(parsePrecoDigitadoMilli(entrada.valor));
       return { ajuste: { tipo: entrada.tipo, valor }, tipo: entrada.tipo, valor };
     } catch (err) {
       return converterErroCalculo(err);
@@ -1016,8 +1182,8 @@ export class PropostasService {
     try {
       const precoBaseMilli = milliDe(item.precoBase);
       if (!ajuste && precoBaseMilli <= 0n) {
-        const { linhas } = calcularLinhasPropostaTolerante([{ qMilli, precoCentavos: 0n }]);
-        return { precoCentavos: 0n, totalC: linhas[0].totalC, margemMilli: null, abaixoDoCusto: false };
+        const { linhas } = calcularLinhasPropostaTolerante([{ qMilli, precoMilli: 0n }]);
+        return { precoMilli: 0n, totalC: linhas[0].totalC, margemMilli: null, abaixoDoCusto: false };
       }
       return calcularItemProposta({
         precoBaseMilli,
@@ -1092,11 +1258,11 @@ export class PropostasService {
       dados.ajusteTipo = resolvido.tipo;
       dados.ajusteValor = resolvido.valor;
     } else if (legado) {
-      ajuste = { tipo: "VALOR", valor: centavosParaTexto(centavosDe(item.precoUnitario)) };
+      ajuste = { tipo: "VALOR", valor: milliParaTexto(milliDe(item.precoUnitario)) };
     }
 
     const calculo = this.recalcularItem(item, qMilli, ajuste, custoMilli);
-    const precoUnitario = centavosParaTexto(calculo.precoCentavos);
+    const precoUnitario = milliParaTexto(calculo.precoMilli);
     dados.precoUnitario = precoUnitario;
     dados.totalLinha = centavosParaTexto(calculo.totalC);
 
@@ -1204,7 +1370,7 @@ export class PropostasService {
         continue;
       }
       const calculo = this.recalcularItem(item, milliDe(item.quantidade), ajuste, custoMilli);
-      atualizados.push({ item, precoUnitario: centavosParaTexto(calculo.precoCentavos), totalLinha: centavosParaTexto(calculo.totalC) });
+      atualizados.push({ item, precoUnitario: milliParaTexto(calculo.precoMilli), totalLinha: centavosParaTexto(calculo.totalC) });
     }
 
     const novos = new Map(atualizados.map((a) => [a.item.id, a.precoUnitario]));
@@ -1285,7 +1451,7 @@ export class PropostasService {
       throw new PropostaError("SEM_ITENS", "Adicione pelo menos um item antes de gerar a proposta.", 422);
     }
     const ordenados = [...proposta.itens].sort((a, b) => a.sequencia - b.sequencia);
-    const semPreco = ordenados.filter((i) => centavosDe(i.precoUnitario) <= 0n).map((i) => i.sequencia);
+    const semPreco = ordenados.filter((i) => milliDe(i.precoUnitario) <= 0n).map((i) => i.sequencia);
     if (semPreco.length > 0) {
       throw new PropostaError(
         "PRECO_SEM_VALOR",
@@ -1478,7 +1644,7 @@ export class PropostasService {
           return {
             idproduto: i.idproduto,
             quantidade: milliParaTexto(milliDe(i.quantidade)),
-            precoUnitario: centavosParaTexto(centavosDe(i.precoUnitario)),
+            precoUnitario: milliParaTexto(milliDe(i.precoUnitario)),
             custoUnitario: milliParaTexto(milliDe(i.custoUnitario)),
           };
         }),

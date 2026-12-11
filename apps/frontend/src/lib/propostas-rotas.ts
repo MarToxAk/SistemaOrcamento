@@ -20,6 +20,9 @@
  *
  * Quick 261130-gzw: `PATCH /propostas/<uuid>/itens/<uuid>/produto` (associar item a produto do Athos ou desfazer),
  * somente PATCH, aberta com so a chave interna (exigeAdmin segue falso: ele so marca config e templates/preview).
+ *
+ * Quick 261211-eo9: `POST /propostas/<uuid>/importar-orcamento` (importar orcamento do Athos no rascunho), somente
+ * POST, aberta com so a chave interna (exigeAdmin segue falso).
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -57,6 +60,8 @@ export function rotaPropostaPermitida(metodo: string, segmentos: string[]): bool
     if (ehUuid(a) && b === "itens") return m === "POST";
     // Margem em todos os itens (plano 56-02): substitui a antiga rota de aplicar percentual.
     if (ehUuid(a) && b === "aplicar-margem") return m === "POST";
+    // Importar orcamento do Athos no rascunho (quick 261211-eo9): so POST.
+    if (ehUuid(a) && b === "importar-orcamento") return m === "POST";
     // Ciclo de vida da proposta (plano 55-18; lancar-no-athos no plano 56-02): cada rota com UM metodo.
     if (ehUuid(a) && (b === "gerar" || b === "recuperar" || b === "duplicar" || b === "lancar-no-athos")) {
       return m === "POST";

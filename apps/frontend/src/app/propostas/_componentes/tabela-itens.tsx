@@ -8,6 +8,8 @@ import {
   ehItemAvulso,
   formatarDinheiro,
   formatarMargem,
+  formatarPrecoUnitario,
+  lerPrecoFinal,
   linhaEstado,
   resumoPulados,
   rotuloAjuste,
@@ -94,14 +96,6 @@ function lerCusto(texto: string): { valor: number } | { erro: string } {
   if (!/^\d{1,7}(\.\d{1,3})?$/.test(limpo)) return { erro: "Custo inválido (até 3 casas decimais, sem sinal)." };
   const valor = Number(limpo);
   if (valor > CUSTO_MAX) return { erro: "O custo máximo é 1.000.000." };
-  return { valor };
-}
-
-function lerPrecoFinal(texto: string): { valor: number } | { erro: string } {
-  const limpo = texto.trim().replace(",", ".");
-  if (!/^\d{1,7}(\.\d{1,2})?$/.test(limpo)) return { erro: "Preço inválido (até 2 casas decimais)." };
-  const valor = Number(limpo);
-  if (!(valor > 0)) return { erro: "O preço final deve ser maior que zero." };
   return { valor };
 }
 
@@ -389,7 +383,7 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover, podeAssociarProdut
             }}
           />
         </td>
-        <td className="text-end ti-base" data-label="Preço base">{avulso || !(Number(item.precoBase) > 0) ? "—" : formatarDinheiro(item.precoBase)}</td>
+        <td className="text-end ti-base" data-label="Preço base">{avulso || !(Number(item.precoBase) > 0) ? "—" : formatarPrecoUnitario(item.precoBase)}</td>
         <td className="ti-ajuste" data-label="Ajuste">
           {legado ? (
             <div className="ti-legado">
@@ -440,19 +434,19 @@ function LinhaItem({ item, desabilitado, onEditar, onRemover, podeAssociarProdut
           </div>
           {tipo === "VALOR" ? (
             <div className="ti-ajuda">
-              O valor digitado vira o preço unitário final do item (substitui o preço base; não é acréscimo).
+              O valor digitado vira o preço unitário final do item, com até 3 casas decimais (substitui o preço base; não é acréscimo).
             </div>
           ) : null}
           {tipo === "MARGEM" ? (
             <div className="ti-ajuda">
-              O preço final é o custo mais a margem sobre o custo, arredondado para cima no centavo (não é desconto).
+              O preço final é o custo mais a margem sobre o custo, arredondado para cima no milésimo, 3 casas (não é desconto).
             </div>
           ) : null}
           {!temCusto(item.custoUnitario) ? (
             <div className="ti-ajuda">Sem custo: informe o custo unitário para usar a margem.</div>
           ) : null}
         </td>
-        <td className="text-end fw-semibold ti-final" data-label="Preço final">{formatarDinheiro(item.precoUnitario)}</td>
+        <td className="text-end fw-semibold ti-final" data-label="Preço final">{formatarPrecoUnitario(item.precoUnitario)}</td>
         <td className="text-end ti-total" data-label="Total">{formatarDinheiro(item.totalLinha)}</td>
         <td className="ti-custo" data-label="Custo unit.">
           <input
@@ -582,7 +576,7 @@ export default function TabelaItens({
           {aplicando ? "Aplicando..." : "Aplicar"}
         </button>
         <span className="ti-ajuda">
-          Mesma margem sobre o custo de cada item, arredondando para cima no centavo; itens sem custo ficam como
+          Mesma margem sobre o custo de cada item, arredondando para cima no milésimo (3 casas); itens sem custo ficam como
           estão. 0 deixa o preço igual ao custo.
         </span>
         {erroMargem ? (

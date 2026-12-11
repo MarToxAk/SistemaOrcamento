@@ -193,7 +193,7 @@ describe("PropostasService.associarProdutoAoItem - associar", () => {
     expect(ctx.athosOrcamento.obterProdutoProposta).toHaveBeenCalledWith(77);
     expect(depois.itens[0]).toMatchObject({ idproduto: 77, avulso: false, nomeAthos: "PRODUTO ATHOS 77", permiteFracionar: true });
     for (const campo of CAMPOS_DO_ITEM_INTOCADOS) expect(depois.itens[0][campo]).toEqual(antes.itens[0][campo]);
-    expect(depois.itens[0].precoUnitario).toBe("5.00");
+    expect(depois.itens[0].precoUnitario).toBe("5.000");
     expect(depois.itens[0].totalLinha).toBe("10.00");
     expect(depois.total).toBe(antes.total);
     expect(depois.status).toBe("RASCUNHO");
@@ -268,7 +268,7 @@ describe("PropostasService.associarProdutoAoItem - associar", () => {
 
     const depois = await ctx.service.associarProdutoAoItem(id, itens[0].id, { idproduto: 55 });
 
-    expect(depois.itens[0]).toMatchObject({ idproduto: 55, precoUnitario: "5.00", precoBase: "0.000", totalLinha: "10.00" });
+    expect(depois.itens[0]).toMatchObject({ idproduto: 55, precoUnitario: "5.000", precoBase: "0.000", totalLinha: "10.00" });
   });
 
   it("teste 6: produto sem fracao recusa quantidade fracionada (422) e aceita a inteira", async () => {
