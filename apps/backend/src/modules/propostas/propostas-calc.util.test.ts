@@ -2,16 +2,15 @@ import { calcularOrcamento } from "../integrations/athos/athos-orcamento-calc.ut
 import {
   CalcPropostaError,
   MAX_LINHAS_PROPOSTA,
-  ajustarPrecoCentavos,
+  ajustarPrecoMilli,
   calcularItemProposta,
   calcularLinhasProposta,
   calcularLinhasPropostaTolerante,
   calcularMargem,
   parseMargemMilli,
   parsePercentualMilli,
-  parsePrecoDigitadoCentavos,
-  precoBaseParaCentavos,
-  resolverPrecoUnitarioCentavos,
+  parsePrecoDigitadoMilli,
+  resolverPrecoUnitarioMilli,
 } from "./propostas-calc.util";
 
 function codigoDe(fn: () => unknown): { codigo?: string; indice?: number } {
@@ -25,47 +24,35 @@ function codigoDe(fn: () => unknown): { codigo?: string; indice?: number } {
 }
 
 describe("propostas-calc.util", () => {
-  describe("precoBaseParaCentavos (D-23)", () => {
-    it("mantem preco com ate 2 casas exatas", () => {
-      expect(precoBaseParaCentavos(3500n)).toBe(350n);
-      expect(precoBaseParaCentavos(3450n)).toBe(345n);
+  describe("ajustarPrecoMilli (D-02, 3 casas desde 2026-12-11)", () => {
+    it("aplica percentual com ceil exato no milesimo", () => {
+      expect(ajustarPrecoMilli(3500n, 10000n)).toBe(3850n);
+      expect(ajustarPrecoMilli(2900n, 15000n)).toBe(3335n);
+      expect(ajustarPrecoMilli(1100n, 10000n)).toBe(1210n);
+      expect(ajustarPrecoMilli(4100n, 20000n)).toBe(4920n);
+      expect(ajustarPrecoMilli(7700n, 30000n)).toBe(10010n);
     });
 
-    it("arredonda PARA CIMA no centavo quando ha sub-centavo, mesmo sem ajuste", () => {
-      expect(precoBaseParaCentavos(3456n)).toBe(346n);
-      expect(precoBaseParaCentavos(3451n)).toBe(346n);
-      expect(precoBaseParaCentavos(1n)).toBe(1n);
-    });
-  });
-
-  describe("ajustarPrecoCentavos (D-02)", () => {
-    it("aplica percentual com ceil exato no centavo", () => {
-      expect(ajustarPrecoCentavos(3500n, 10000n)).toBe(385n);
-      expect(ajustarPrecoCentavos(2900n, 15000n)).toBe(334n);
-      expect(ajustarPrecoCentavos(1100n, 10000n)).toBe(121n);
-      expect(ajustarPrecoCentavos(4100n, 20000n)).toBe(492n);
-      expect(ajustarPrecoCentavos(7700n, 30000n)).toBe(1001n);
+    it("0% mantem o preco com 3 casas (nao arredonda para o centavo)", () => {
+      expect(ajustarPrecoMilli(3456n, 0n)).toBe(3456n);
     });
 
-    it("sem ajuste (0%) ainda arredonda o sub-centavo para cima", () => {
-      expect(ajustarPrecoCentavos(3456n, 0n)).toBe(346n);
-    });
-
-    it("percentual negativo tambem arredonda para cima", () => {
-      expect(ajustarPrecoCentavos(3300n, -10000n)).toBe(297n);
-      expect(ajustarPrecoCentavos(3350n, -10000n)).toBe(302n);
+    it("sub-milesimo sobe para o proximo milesimo, tambem com percentual negativo", () => {
+      expect(ajustarPrecoMilli(3456n, 10000n)).toBe(3802n); // 3,8016
+      expect(ajustarPrecoMilli(3300n, -10000n)).toBe(2970n);
+      expect(ajustarPrecoMilli(3355n, -10000n)).toBe(3020n); // 3,0195
     });
 
     it("recusa percentual menor ou igual a -100%", () => {
-      expect(codigoDe(() => ajustarPrecoCentavos(3500n, -100000n)).codigo).toBe("PERCENTUAL_INVALIDO");
-      expect(codigoDe(() => ajustarPrecoCentavos(3500n, -150000n)).codigo).toBe("PERCENTUAL_INVALIDO");
+      expect(codigoDe(() => ajustarPrecoMilli(3500n, -100000n)).codigo).toBe("PERCENTUAL_INVALIDO");
+      expect(codigoDe(() => ajustarPrecoMilli(3500n, -150000n)).codigo).toBe("PERCENTUAL_INVALIDO");
     });
 
-    it("prova anti-float: 3,50 +10% e 3,85 (o float ingenuo daria 3,86)", () => {
-      const ingenuo = 3.5 * 1.1 * 100; // 385.00000000000006
-      expect(ingenuo).not.toBe(385);
-      expect(Math.ceil(ingenuo)).toBe(386);
-      expect(ajustarPrecoCentavos(3500n, 10000n)).toBe(385n);
+    it("prova anti-float: 3,50 +10% e 3,850 (o float ingenuo daria 3,851)", () => {
+      const ingenuo = 3.5 * 1.1 * 1000; // 3850.0000000000005
+      expect(ingenuo).not.toBe(3850);
+      expect(Math.ceil(ingenuo)).toBe(3851);
+      expect(ajustarPrecoMilli(3500n, 10000n)).toBe(3850n);
     });
   });
 
@@ -124,95 +111,90 @@ describe("propostas-calc.util", () => {
     });
   });
 
-  describe("parsePrecoDigitadoCentavos", () => {
-    it("converte para centavos", () => {
-      expect(parsePrecoDigitadoCentavos("2.90")).toBe(290n);
-      expect(parsePrecoDigitadoCentavos(2.9)).toBe(290n);
+
+  describe("parsePrecoDigitadoMilli", () => {
+    it("converte para milesimos, com ate 3 casas", () => {
+      expect(parsePrecoDigitadoMilli("2.90")).toBe(2900n);
+      expect(parsePrecoDigitadoMilli(2.9)).toBe(2900n);
+      expect(parsePrecoDigitadoMilli("2.905")).toBe(2905n);
+      expect(parsePrecoDigitadoMilli(0.125)).toBe(125n);
     });
 
-    it("recusa fracao de centavo, zero, negativo e texto invalido", () => {
-      const ruins: Array<number | string> = ["2.905", 0, "0.00", -1, "-2.00", "abc", "1e3", Number.NaN];
+    it("recusa 4 casas, zero, negativo e texto invalido", () => {
+      const ruins: Array<number | string> = ["2.9055", 0, "0.000", -1, "-2.00", "abc", "1e3", Number.NaN];
       for (const ruim of ruins) {
-        expect(codigoDe(() => parsePrecoDigitadoCentavos(ruim)).codigo).toBe("PRECO_INVALIDO");
+        expect(codigoDe(() => parsePrecoDigitadoMilli(ruim)).codigo).toBe("PRECO_INVALIDO");
       }
     });
   });
 
-  describe("resolverPrecoUnitarioCentavos (D-02, D-02a)", () => {
-    it("sem ajuste devolve o preco base com ceil", () => {
-      expect(resolverPrecoUnitarioCentavos({ precoBaseMilli: 3456n })).toBe(346n);
-      expect(resolverPrecoUnitarioCentavos({ precoBaseMilli: 3500n, ajuste: null })).toBe(350n);
-      expect(resolverPrecoUnitarioCentavos({ precoBaseMilli: 3500n, ajuste: undefined })).toBe(350n);
+  describe("resolverPrecoUnitarioMilli (D-02, D-02a)", () => {
+    it("sem ajuste devolve o preco base com as 3 casas", () => {
+      expect(resolverPrecoUnitarioMilli({ precoBaseMilli: 3456n })).toBe(3456n);
+      expect(resolverPrecoUnitarioMilli({ precoBaseMilli: 3500n, ajuste: null })).toBe(3500n);
+      expect(resolverPrecoUnitarioMilli({ precoBaseMilli: 3500n, ajuste: undefined })).toBe(3500n);
     });
 
     it("ajuste PERCENTUAL aplica o ceil exato", () => {
-      expect(
-        resolverPrecoUnitarioCentavos({ precoBaseMilli: 3500n, ajuste: { tipo: "PERCENTUAL", valor: 10 } }),
-      ).toBe(385n);
-      expect(
-        resolverPrecoUnitarioCentavos({ precoBaseMilli: 3300n, ajuste: { tipo: "PERCENTUAL", valor: "-10" } }),
-      ).toBe(297n);
+      expect(resolverPrecoUnitarioMilli({ precoBaseMilli: 3500n, ajuste: { tipo: "PERCENTUAL", valor: 10 } })).toBe(3850n);
+      expect(resolverPrecoUnitarioMilli({ precoBaseMilli: 3300n, ajuste: { tipo: "PERCENTUAL", valor: "-10" } })).toBe(
+        2970n,
+      );
     });
 
-    it("ajuste VALOR SUBSTITUI o preco base (nao e acrescimo em R$)", () => {
-      expect(resolverPrecoUnitarioCentavos({ precoBaseMilli: 2000n, ajuste: { tipo: "VALOR", valor: "2.90" } })).toBe(
-        290n,
+    it("ajuste VALOR SUBSTITUI o preco base (nao e acrescimo em R$) e aceita 3 casas", () => {
+      expect(resolverPrecoUnitarioMilli({ precoBaseMilli: 2000n, ajuste: { tipo: "VALOR", valor: "2.90" } })).toBe(2900n);
+      expect(resolverPrecoUnitarioMilli({ precoBaseMilli: 2000n, ajuste: { tipo: "VALOR", valor: "2.90" } })).not.toBe(
+        4900n,
       );
-      expect(resolverPrecoUnitarioCentavos({ precoBaseMilli: 2000n, ajuste: { tipo: "VALOR", valor: "2.90" } })).not.toBe(
-        490n,
-      );
-      expect(resolverPrecoUnitarioCentavos({ precoBaseMilli: 3500n, ajuste: { tipo: "VALOR", valor: "2.90" } })).toBe(
-        290n,
-      );
+      expect(resolverPrecoUnitarioMilli({ precoBaseMilli: 3500n, ajuste: { tipo: "VALOR", valor: "0.125" } })).toBe(125n);
     });
 
     it("recusa resultado menor ou igual a zero", () => {
-      expect(codigoDe(() => resolverPrecoUnitarioCentavos({ precoBaseMilli: 0n })).codigo).toBe("PRECO_INVALIDO");
+      expect(codigoDe(() => resolverPrecoUnitarioMilli({ precoBaseMilli: 0n })).codigo).toBe("PRECO_INVALIDO");
       expect(
-        codigoDe(() => resolverPrecoUnitarioCentavos({ precoBaseMilli: 0n, ajuste: { tipo: "PERCENTUAL", valor: 10 } }))
+        codigoDe(() => resolverPrecoUnitarioMilli({ precoBaseMilli: 0n, ajuste: { tipo: "PERCENTUAL", valor: 10 } }))
           .codigo,
       ).toBe("PRECO_INVALIDO");
       expect(
-        codigoDe(() => resolverPrecoUnitarioCentavos({ precoBaseMilli: 3500n, ajuste: { tipo: "VALOR", valor: 0 } }))
-          .codigo,
+        codigoDe(() => resolverPrecoUnitarioMilli({ precoBaseMilli: 3500n, ajuste: { tipo: "VALOR", valor: 0 } })).codigo,
       ).toBe("PRECO_INVALIDO");
     });
 
     it("propaga percentual invalido com codigo tipado", () => {
       expect(
-        codigoDe(() =>
-          resolverPrecoUnitarioCentavos({ precoBaseMilli: 3500n, ajuste: { tipo: "PERCENTUAL", valor: -100 } }),
-        ).codigo,
+        codigoDe(() => resolverPrecoUnitarioMilli({ precoBaseMilli: 3500n, ajuste: { tipo: "PERCENTUAL", valor: -100 } }))
+          .codigo,
       ).toBe("PERCENTUAL_INVALIDO");
     });
 
     describe("ajuste MARGEM sobre o custo (D-31)", () => {
       const margem = (custoMilli: bigint | undefined, valor: number | string) =>
-        resolverPrecoUnitarioCentavos({ precoBaseMilli: 20000n, custoMilli, ajuste: { tipo: "MARGEM", valor } });
+        resolverPrecoUnitarioMilli({ precoBaseMilli: 20000n, custoMilli, ajuste: { tipo: "MARGEM", valor } });
 
       it("caso da tela de produto do Athos: custo 15,60 a 350% = 70,20", () => {
-        expect(margem(15600n, 350)).toBe(7020n);
+        expect(margem(15600n, 350)).toBe(70200n);
       });
 
       it("o preco-base nao entra na conta da MARGEM", () => {
         expect(
-          resolverPrecoUnitarioCentavos({ precoBaseMilli: 1n, custoMilli: 15600n, ajuste: { tipo: "MARGEM", valor: 350 } }),
-        ).toBe(7020n);
+          resolverPrecoUnitarioMilli({ precoBaseMilli: 1n, custoMilli: 15600n, ajuste: { tipo: "MARGEM", valor: 350 } }),
+        ).toBe(70200n);
       });
 
-      it("ceil unico no centavo", () => {
-        expect(margem(1234n, 10)).toBe(136n);
-        expect(margem(1234n, 0)).toBe(124n);
-        expect(margem(1500n, 0)).toBe(150n);
+      it("ceil unico no milesimo", () => {
+        expect(margem(1234n, 10)).toBe(1358n); // 1,3574
+        expect(margem(1234n, 0)).toBe(1234n);
+        expect(margem(1500n, 0)).toBe(1500n);
       });
 
-      it("anti-float: 3,50 a 10% = 3,85 (o ceil ingenuo daria 3,86)", () => {
-        expect(margem(3500n, 10)).toBe(385n);
+      it("anti-float: 3,50 a 10% = 3,850", () => {
+        expect(margem(3500n, 10)).toBe(3850n);
       });
 
       it("margem negativa vale se o resultado for maior que zero", () => {
-        expect(margem(15600n, -50)).toBe(780n);
-        expect(margem(15600n, -10)).toBe(1404n);
+        expect(margem(15600n, -50)).toBe(7800n);
+        expect(margem(15600n, -10)).toBe(14040n);
         expect(margem(10n, "-99.999")).toBe(1n);
       });
 
@@ -235,26 +217,18 @@ describe("propostas-calc.util", () => {
 
       it("PERCENTUAL e VALOR seguem iguais com custo informado", () => {
         expect(
-          resolverPrecoUnitarioCentavos({
-            precoBaseMilli: 3500n,
-            custoMilli: 1000n,
-            ajuste: { tipo: "PERCENTUAL", valor: 10 },
-          }),
-        ).toBe(385n);
+          resolverPrecoUnitarioMilli({ precoBaseMilli: 3500n, custoMilli: 1000n, ajuste: { tipo: "PERCENTUAL", valor: 10 } }),
+        ).toBe(3850n);
         expect(
-          resolverPrecoUnitarioCentavos({
-            precoBaseMilli: 3500n,
-            custoMilli: 1000n,
-            ajuste: { tipo: "VALOR", valor: "2.90" },
-          }),
-        ).toBe(290n);
+          resolverPrecoUnitarioMilli({ precoBaseMilli: 3500n, custoMilli: 1000n, ajuste: { tipo: "VALOR", valor: "2.90" } }),
+        ).toBe(2900n);
       });
     });
   });
 
   describe("calcularLinhasProposta (D-03)", () => {
     it("preco final vira valorItem, sem desconto de linha nem de total", () => {
-      const r = calcularLinhasProposta([{ qMilli: 2000n, precoCentavos: 290n }]);
+      const r = calcularLinhasProposta([{ qMilli: 2000n, precoMilli: 2900n }]);
       expect(r.linhas[0]).toEqual({ valorItemMilli: 2900n, totalC: 580n, descontoC: 0n, finalC: 580n });
       expect(r.brutoC).toBe(580n);
       expect(r.descontoC).toBe(0n);
@@ -267,7 +241,7 @@ describe("propostas-calc.util", () => {
       expect(fase44.descontoC > 0n).toBe(true);
       expect(fase44.linhas[0].valorItemMilli).toBe(3300n);
 
-      const proposta = calcularLinhasProposta([{ qMilli: 2000n, precoCentavos: 290n }]);
+      const proposta = calcularLinhasProposta([{ qMilli: 2000n, precoMilli: 2900n }]);
       expect(proposta.linhas[0].descontoC).toBe(0n);
       expect(proposta.descontoC).toBe(0n);
       expect(proposta.linhas[0].valorItemMilli).toBe(2900n);
@@ -275,8 +249,8 @@ describe("propostas-calc.util", () => {
 
     it("quantidade fracionada arredonda half-up por linha e o total soma as linhas ja arredondadas", () => {
       const r = calcularLinhasProposta([
-        { qMilli: 1500n, precoCentavos: 385n },
-        { qMilli: 1000n, precoCentavos: 100n },
+        { qMilli: 1500n, precoMilli: 3850n },
+        { qMilli: 1000n, precoMilli: 1000n },
       ]);
       expect(r.linhas[0].totalC).toBe(578n);
       expect(r.brutoC).toBe(678n);
@@ -286,27 +260,27 @@ describe("propostas-calc.util", () => {
     it("recusa linha maior ou igual a 1.000.000,00 com o indice do item", () => {
       const r = codigoDe(() =>
         calcularLinhasProposta([
-          { qMilli: 1000n, precoCentavos: 100n },
-          { qMilli: 1_000_000n, precoCentavos: 100_000n },
+          { qMilli: 1000n, precoMilli: 1000n },
+          { qMilli: 1_000_000n, precoMilli: 1000000n },
         ]),
       );
       expect(r).toEqual({ codigo: "VALOR_FORA_DO_LIMITE", indice: 1 });
     });
 
     it("recusa quantidade fora de 0,001 a 10.000,000", () => {
-      expect(codigoDe(() => calcularLinhasProposta([{ qMilli: 0n, precoCentavos: 100n }]))).toEqual({
+      expect(codigoDe(() => calcularLinhasProposta([{ qMilli: 0n, precoMilli: 1000n }]))).toEqual({
         codigo: "QUANTIDADE_INVALIDA",
         indice: 0,
       });
-      expect(codigoDe(() => calcularLinhasProposta([{ qMilli: 10_000_001n, precoCentavos: 100n }]))).toEqual({
+      expect(codigoDe(() => calcularLinhasProposta([{ qMilli: 10_000_001n, precoMilli: 1000n }]))).toEqual({
         codigo: "QUANTIDADE_INVALIDA",
         indice: 0,
       });
-      expect(() => calcularLinhasProposta([{ qMilli: 10_000_000n, precoCentavos: 1n }])).not.toThrow();
+      expect(() => calcularLinhasProposta([{ qMilli: 10_000_000n, precoMilli: 10n }])).not.toThrow();
     });
 
     it("recusa preco menor ou igual a zero", () => {
-      expect(codigoDe(() => calcularLinhasProposta([{ qMilli: 1000n, precoCentavos: 0n }]))).toEqual({
+      expect(codigoDe(() => calcularLinhasProposta([{ qMilli: 1000n, precoMilli: 0n }]))).toEqual({
         codigo: "PRECO_INVALIDO",
         indice: 0,
       });
@@ -315,7 +289,7 @@ describe("propostas-calc.util", () => {
     it("recusa lista vazia e mais de MAX_LINHAS_PROPOSTA linhas", () => {
       expect(codigoDe(() => calcularLinhasProposta([])).codigo).toBe("QUANTIDADE_INVALIDA");
       expect(MAX_LINHAS_PROPOSTA).toBe(200);
-      const linha = { qMilli: 1000n, precoCentavos: 100n };
+      const linha = { qMilli: 1000n, precoMilli: 1000n };
       expect(() => calcularLinhasProposta(Array.from({ length: 200 }, () => linha))).not.toThrow();
       expect(codigoDe(() => calcularLinhasProposta(Array.from({ length: 201 }, () => linha))).codigo).toBe(
         "LIMITE_ITENS",
@@ -326,8 +300,8 @@ describe("propostas-calc.util", () => {
   describe("calcularLinhasPropostaTolerante (Fase 56, D-05 revisado)", () => {
     it("aceita preco zero com total zero", () => {
       const r = calcularLinhasPropostaTolerante([
-        { qMilli: 2000n, precoCentavos: 0n },
-        { qMilli: 1000n, precoCentavos: 250n },
+        { qMilli: 2000n, precoMilli: 0n },
+        { qMilli: 1000n, precoMilli: 2500n },
       ]);
       expect(r.linhas[0]).toEqual({ valorItemMilli: 0n, totalC: 0n, descontoC: 0n, finalC: 0n });
       expect(r.linhas[1].totalC).toBe(250n);
@@ -336,30 +310,30 @@ describe("propostas-calc.util", () => {
     });
 
     it("so itens sem preco totalizam zero", () => {
-      const r = calcularLinhasPropostaTolerante([{ qMilli: 1000n, precoCentavos: 0n }]);
+      const r = calcularLinhasPropostaTolerante([{ qMilli: 1000n, precoMilli: 0n }]);
       expect(r.liquidoC).toBe(0n);
     });
 
     it("preco negativo continua erro PRECO_INVALIDO", () => {
-      expect(codigoDe(() => calcularLinhasPropostaTolerante([{ qMilli: 1000n, precoCentavos: -1n }]))).toEqual({
+      expect(codigoDe(() => calcularLinhasPropostaTolerante([{ qMilli: 1000n, precoMilli: -10n }]))).toEqual({
         codigo: "PRECO_INVALIDO",
         indice: 0,
       });
     });
 
     it("quantidade fora da faixa continua recusada", () => {
-      expect(codigoDe(() => calcularLinhasPropostaTolerante([{ qMilli: 0n, precoCentavos: 0n }]))).toEqual({
+      expect(codigoDe(() => calcularLinhasPropostaTolerante([{ qMilli: 0n, precoMilli: 0n }]))).toEqual({
         codigo: "QUANTIDADE_INVALIDA",
         indice: 0,
       });
-      expect(codigoDe(() => calcularLinhasPropostaTolerante([{ qMilli: 10_000_001n, precoCentavos: 100n }]))).toEqual({
+      expect(codigoDe(() => calcularLinhasPropostaTolerante([{ qMilli: 10_000_001n, precoMilli: 1000n }]))).toEqual({
         codigo: "QUANTIDADE_INVALIDA",
         indice: 0,
       });
     });
 
     it("limite de 200 linhas: 200 passa, 201 recusa", () => {
-      const linha = { qMilli: 1000n, precoCentavos: 0n };
+      const linha = { qMilli: 1000n, precoMilli: 0n };
       expect(() => calcularLinhasPropostaTolerante(Array.from({ length: MAX_LINHAS_PROPOSTA }, () => linha))).not.toThrow();
       expect(codigoDe(() => calcularLinhasPropostaTolerante(Array.from({ length: MAX_LINHAS_PROPOSTA + 1 }, () => linha))).codigo).toBe(
         "LIMITE_ITENS",
@@ -378,9 +352,9 @@ describe("propostas-calc.util", () => {
 
     it("resultado igual ao de calcularLinhasProposta quando todos os precos sao positivos", () => {
       const linhas = [
-        { qMilli: 2000n, precoCentavos: 290n },
-        { qMilli: 1500n, precoCentavos: 1000n },
-        { qMilli: 3000n, precoCentavos: 346n },
+        { qMilli: 2000n, precoMilli: 2900n },
+        { qMilli: 1500n, precoMilli: 10000n },
+        { qMilli: 3000n, precoMilli: 3460n },
       ];
       expect(calcularLinhasPropostaTolerante(linhas)).toEqual(calcularLinhasProposta(linhas));
     });
@@ -388,44 +362,44 @@ describe("propostas-calc.util", () => {
 
   describe("calcularMargem (D-27 revisado, D-13)", () => {
     it("markup sobre o custo (preco - custo) / custo em milesimos de percentual", () => {
-      expect(calcularMargem({ precoCentavos: 385n, custoMilli: 1283n })).toEqual({
+      expect(calcularMargem({ precoMilli: 3850n, custoMilli: 1283n })).toEqual({
         margemMilli: 200078n,
         abaixoDoCusto: false,
       });
-      expect(calcularMargem({ precoCentavos: 7020n, custoMilli: 15600n })).toEqual({
+      expect(calcularMargem({ precoMilli: 70200n, custoMilli: 15600n })).toEqual({
         margemMilli: 350000n,
         abaixoDoCusto: false,
       });
-      expect(calcularMargem({ precoCentavos: 346n, custoMilli: 1000n })).toEqual({
+      expect(calcularMargem({ precoMilli: 3460n, custoMilli: 1000n })).toEqual({
         margemMilli: 246000n,
         abaixoDoCusto: false,
       });
-      expect(calcularMargem({ precoCentavos: 136n, custoMilli: 1234n })).toEqual({
+      expect(calcularMargem({ precoMilli: 1360n, custoMilli: 1234n })).toEqual({
         margemMilli: 10211n,
         abaixoDoCusto: false,
       });
     });
 
     it("abaixo do custo: margem negativa arredondada half-up afastando de zero e flag verdadeira", () => {
-      expect(calcularMargem({ precoCentavos: 290n, custoMilli: 3000n })).toEqual({
+      expect(calcularMargem({ precoMilli: 2900n, custoMilli: 3000n })).toEqual({
         margemMilli: -3333n,
         abaixoDoCusto: true,
       });
     });
 
     it("preco igual ao custo nao destaca", () => {
-      expect(calcularMargem({ precoCentavos: 385n, custoMilli: 3850n })).toEqual({
+      expect(calcularMargem({ precoMilli: 3850n, custoMilli: 3850n })).toEqual({
         margemMilli: 0n,
         abaixoDoCusto: false,
       });
     });
 
     it("sem custo (zero ou negativo) a margem e null e nao ha destaque", () => {
-      expect(calcularMargem({ precoCentavos: 385n, custoMilli: 0n })).toEqual({
+      expect(calcularMargem({ precoMilli: 3850n, custoMilli: 0n })).toEqual({
         margemMilli: null,
         abaixoDoCusto: false,
       });
-      expect(calcularMargem({ precoCentavos: 385n, custoMilli: -1n })).toEqual({
+      expect(calcularMargem({ precoMilli: 3850n, custoMilli: -1n })).toEqual({
         margemMilli: null,
         abaixoDoCusto: false,
       });
@@ -441,7 +415,7 @@ describe("propostas-calc.util", () => {
           qMilli: 2000n,
           custoMilli: 1283n,
         }),
-      ).toEqual({ precoCentavos: 385n, totalC: 770n, margemMilli: 200078n, abaixoDoCusto: false });
+      ).toEqual({ precoMilli: 3850n, totalC: 770n, margemMilli: 200078n, abaixoDoCusto: false });
     });
 
     it("ajuste MARGEM resolve o preco a partir do custo e devolve markup igual a margem pedida", () => {
@@ -451,7 +425,7 @@ describe("propostas-calc.util", () => {
         qMilli: 3000n,
         custoMilli: 15600n,
       });
-      expect(r).toEqual({ precoCentavos: 7020n, totalC: 21060n, margemMilli: 350000n, abaixoDoCusto: false });
+      expect(r).toEqual({ precoMilli: 70200n, totalC: 21060n, margemMilli: 350000n, abaixoDoCusto: false });
     });
 
     it("MARGEM sem custo lanca CUSTO_INDISPONIVEL", () => {
@@ -474,7 +448,7 @@ describe("propostas-calc.util", () => {
         qMilli: 1000n,
         custoMilli: 1283n,
       });
-      expect(r.precoCentavos).toBe(100n);
+      expect(r.precoMilli).toBe(100n);
       expect(r.abaixoDoCusto).toBe(true);
     });
   });

@@ -41,7 +41,7 @@ import {
   calcularMargem,
   parseMargemMilli,
   parsePercentualMilli,
-  parsePrecoDigitadoCentavos,
+  parsePrecoDigitadoMilli,
   AjustePreco,
 } from "./propostas-calc.util";
 
@@ -301,18 +301,18 @@ function ajusteArmazenado(item: PropostaItem): { tipo: AjustePreco["tipo"]; valo
   let valor: string;
   if (item.ajusteTipo === "PERCENTUAL") valor = milliParaTexto(parsePercentualMilli(dec(item.ajusteValor)));
   else if (item.ajusteTipo === "MARGEM") valor = milliParaTexto(parseMargemMilli(dec(item.ajusteValor)));
-  else valor = centavosParaTexto(centavosDe(item.ajusteValor));
+  else valor = milliParaTexto(milliDe(item.ajusteValor));
   return { tipo: item.ajusteTipo, valor };
 }
 
 function itemParaDetalhe(item: PropostaItem): PropostaItemDetalhe {
-  const precoCentavos = centavosDe(item.precoUnitario);
+  const precoMilli = milliDe(item.precoUnitario);
   const custoMilli = milliDe(item.custoUnitario);
-  const semPreco = precoCentavos <= 0n;
+  const semPreco = precoMilli <= 0n;
   // calcularMargem lanca com preco zero: item sem preco nao tem margem nem destaque de abaixo do custo.
   const { margemMilli, abaixoDoCusto } = semPreco
     ? { margemMilli: null, abaixoDoCusto: false }
-    : calcularMargem({ precoCentavos, custoMilli });
+    : calcularMargem({ precoMilli, custoMilli });
   return {
     id: item.id,
     sequencia: item.sequencia,
@@ -325,7 +325,7 @@ function itemParaDetalhe(item: PropostaItem): PropostaItemDetalhe {
     quantidade: milliParaTexto(milliDe(item.quantidade)),
     precoBase: milliParaTexto(milliDe(item.precoBase)),
     ajuste: ajusteArmazenado(item),
-    precoUnitario: centavosParaTexto(precoCentavos),
+    precoUnitario: milliParaTexto(precoMilli),
     totalLinha: centavosParaTexto(centavosDe(item.totalLinha)),
     custoUnitario: custoMilli > 0n ? milliParaTexto(custoMilli) : null,
     margemPercentual: margemMilli === null ? null : milliParaTexto(margemMilli),
@@ -742,7 +742,7 @@ export class PropostasService {
     if (itens.length === 0) return 0n;
     try {
       return calcularLinhasPropostaTolerante(
-        itens.map((i) => ({ qMilli: milliDe(i.quantidade), precoCentavos: centavosDe(i.precoUnitario) })),
+        itens.map((i) => ({ qMilli: milliDe(i.quantidade), precoMilli: milliDe(i.precoUnitario) })),
       ).brutoC;
     } catch (err) {
       return converterErroCalculo(err);
@@ -801,7 +801,7 @@ export class PropostasService {
     const sequencia = proposta.itens.reduce((max, i) => Math.max(max, i.sequencia), 0) + 1;
     const total = this.totalCentavos([
       ...proposta.itens,
-      { quantidade: milliParaTexto(qMilli), precoUnitario: centavosParaTexto(calculo.precoCentavos) },
+      { quantidade: milliParaTexto(qMilli), precoUnitario: milliParaTexto(calculo.precoMilli) },
     ]);
 
     await this.gravarEmRascunho(id, (tx) => [
@@ -817,7 +817,7 @@ export class PropostasService {
           permiteFracionar: produto.permiteFracionar,
           quantidade: milliParaTexto(qMilli),
           precoBase: milliParaTexto(precoBaseMilli),
-          precoUnitario: centavosParaTexto(calculo.precoCentavos),
+          precoUnitario: milliParaTexto(calculo.precoMilli),
           totalLinha: centavosParaTexto(calculo.totalC),
           custoUnitario: milliParaTexto(custoMilli),
         },
@@ -845,7 +845,7 @@ export class PropostasService {
       qMilli = paraMilli(dto.quantidade);
       custoMilli = dto.custoUnitario === undefined || dto.custoUnitario === null ? 0n : paraMilli(dto.custoUnitario);
       // Valida a faixa da quantidade (0,001 a 10000) pelo calculo tolerante.
-      calcularLinhasPropostaTolerante([{ qMilli, precoCentavos: 0n }]);
+      calcularLinhasPropostaTolerante([{ qMilli, precoMilli: 0n }]);
     } catch (err) {
       return converterErroCalculo(err);
     }
@@ -913,7 +913,7 @@ export class PropostasService {
       try {
         qMilli = paraMilli(item.quantidade);
         // Valida a faixa da quantidade (0,001 a 10000) pelo calculo tolerante.
-        calcularLinhasPropostaTolerante([{ qMilli, precoCentavos: 0n }]);
+        calcularLinhasPropostaTolerante([{ qMilli, precoMilli: 0n }]);
       } catch (err) {
         if (err instanceof CalcPropostaError || err instanceof CalcOrcamentoError) {
           throw new PropostaError("VALOR_INVALIDO", `Item ${posicao} da colagem: ${err.message}`, 422);
@@ -1000,7 +1000,7 @@ export class PropostasService {
       const valor =
         entrada.tipo === "MARGEM"
           ? milliParaTexto(parseMargemMilli(entrada.valor))
-          : centavosParaTexto(parsePrecoDigitadoCentavos(entrada.valor));
+          : milliParaTexto(parsePrecoDigitadoMilli(entrada.valor));
       return { ajuste: { tipo: entrada.tipo, valor }, tipo: entrada.tipo, valor };
     } catch (err) {
       return converterErroCalculo(err);
@@ -1016,8 +1016,8 @@ export class PropostasService {
     try {
       const precoBaseMilli = milliDe(item.precoBase);
       if (!ajuste && precoBaseMilli <= 0n) {
-        const { linhas } = calcularLinhasPropostaTolerante([{ qMilli, precoCentavos: 0n }]);
-        return { precoCentavos: 0n, totalC: linhas[0].totalC, margemMilli: null, abaixoDoCusto: false };
+        const { linhas } = calcularLinhasPropostaTolerante([{ qMilli, precoMilli: 0n }]);
+        return { precoMilli: 0n, totalC: linhas[0].totalC, margemMilli: null, abaixoDoCusto: false };
       }
       return calcularItemProposta({
         precoBaseMilli,
@@ -1092,11 +1092,11 @@ export class PropostasService {
       dados.ajusteTipo = resolvido.tipo;
       dados.ajusteValor = resolvido.valor;
     } else if (legado) {
-      ajuste = { tipo: "VALOR", valor: centavosParaTexto(centavosDe(item.precoUnitario)) };
+      ajuste = { tipo: "VALOR", valor: centavosParaTexto(milliDe(item.precoUnitario)) };
     }
 
     const calculo = this.recalcularItem(item, qMilli, ajuste, custoMilli);
-    const precoUnitario = centavosParaTexto(calculo.precoCentavos);
+    const precoUnitario = milliParaTexto(calculo.precoMilli);
     dados.precoUnitario = precoUnitario;
     dados.totalLinha = centavosParaTexto(calculo.totalC);
 
@@ -1204,7 +1204,7 @@ export class PropostasService {
         continue;
       }
       const calculo = this.recalcularItem(item, milliDe(item.quantidade), ajuste, custoMilli);
-      atualizados.push({ item, precoUnitario: centavosParaTexto(calculo.precoCentavos), totalLinha: centavosParaTexto(calculo.totalC) });
+      atualizados.push({ item, precoUnitario: milliParaTexto(calculo.precoMilli), totalLinha: centavosParaTexto(calculo.totalC) });
     }
 
     const novos = new Map(atualizados.map((a) => [a.item.id, a.precoUnitario]));
@@ -1285,7 +1285,7 @@ export class PropostasService {
       throw new PropostaError("SEM_ITENS", "Adicione pelo menos um item antes de gerar a proposta.", 422);
     }
     const ordenados = [...proposta.itens].sort((a, b) => a.sequencia - b.sequencia);
-    const semPreco = ordenados.filter((i) => centavosDe(i.precoUnitario) <= 0n).map((i) => i.sequencia);
+    const semPreco = ordenados.filter((i) => milliDe(i.precoUnitario) <= 0n).map((i) => i.sequencia);
     if (semPreco.length > 0) {
       throw new PropostaError(
         "PRECO_SEM_VALOR",
@@ -1478,7 +1478,7 @@ export class PropostasService {
           return {
             idproduto: i.idproduto,
             quantidade: milliParaTexto(milliDe(i.quantidade)),
-            precoUnitario: centavosParaTexto(centavosDe(i.precoUnitario)),
+            precoUnitario: centavosParaTexto(milliDe(i.precoUnitario)),
             custoUnitario: milliParaTexto(milliDe(i.custoUnitario)),
           };
         }),

@@ -153,7 +153,7 @@ export class AjusteItemDto {
   @IsOptional()
   @IsNumber(
     { maxDecimalPlaces: 3 },
-    { message: "valor deve ser numero: margem (ate 3 casas) ou preco unitario em reais (ate 2 casas)" },
+    { message: "valor deve ser numero: margem (ate 3 casas) ou preco unitario em reais (ate 3 casas)" },
   )
   @Min(-99.999, { message: "valor abaixo do minimo: margem maior que -100 ou preco unitario maior que zero" })
   @Max(1000000, { message: "valor acima do maximo aceito para margem ou preco unitario" })

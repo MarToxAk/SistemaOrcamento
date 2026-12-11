@@ -429,7 +429,7 @@ interface ItemPropostaValidado {
   sequenciaitem: number;
   idproduto: number;
   qMilli: bigint;
-  precoC: bigint;
+  precoMilli: bigint;
   custoMilli: bigint;
 }
 
@@ -1033,7 +1033,7 @@ export class AthosOrcamentoService implements OnModuleDestroy {
       }
       try {
         const qMilli = paraMilli(it.quantidade);
-        const precoC = paraCentavos(it.precoUnitario);
+        const precoMilli = paraMilli(it.precoUnitario);
         const custoMilli = paraMilli(it.custoUnitario);
         if (custoMilli >= LIMITE_CUSTO_MILLI) {
           throw new OrcamentoAthosError(
@@ -1043,7 +1043,7 @@ export class AthosOrcamentoService implements OnModuleDestroy {
             { sequenciaitem },
           );
         }
-        return { sequenciaitem, idproduto: it.idproduto, qMilli, precoC, custoMilli };
+        return { sequenciaitem, idproduto: it.idproduto, qMilli, precoMilli, custoMilli };
       } catch (err) {
         if (err instanceof CalcOrcamentoError || err instanceof CalcPropostaError) throw converterErroPropostaCalc(err, idx);
         throw err;
@@ -1052,7 +1052,7 @@ export class AthosOrcamentoService implements OnModuleDestroy {
 
     let totais: ReturnType<typeof calcularLinhasProposta>;
     try {
-      totais = calcularLinhasProposta(itens.map((i) => ({ qMilli: i.qMilli, precoCentavos: i.precoC })));
+      totais = calcularLinhasProposta(itens.map((i) => ({ qMilli: i.qMilli, precoMilli: i.precoMilli })));
     } catch (err) {
       if (err instanceof CalcPropostaError) throw converterErroPropostaCalc(err);
       throw err;
