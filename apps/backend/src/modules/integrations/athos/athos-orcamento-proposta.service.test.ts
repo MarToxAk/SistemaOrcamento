@@ -212,6 +212,15 @@ describe("AthosOrcamentoService.criarOrcamentoProposta (Fase 55, plano 55-04)", 
     expect(params("INS_ITEM")).toEqual([25866, 1, 101, "2.000", "2.900", "1.500", "0.00", "5.80"]);
   });
 
+  it("D-01/D-03a: preco unitario 3.456 x 2.000 e aceito; valoritem mantem 3 casas e a linha e o total valem 6.91", async () => {
+    const res = await new AthosOrcamentoService().criarOrcamentoProposta(
+      entrada({ itens: [{ idproduto: 101, quantidade: "2.000", precoUnitario: "3.456", custoUnitario: "1.500" }] }),
+    );
+    expect(params("INS_ITEM")).toEqual([25866, 1, 101, "2.000", "3.456", "1.500", "0.00", "6.91"]);
+    expect(params("INS_ORC")[5]).toBe("6.91");
+    expect(res.valorTotal).toBe("6.91");
+  });
+
   it("D-03: INS_ORC grava descontors 0.00, desconto 0.000, valor 5.80 e o obs do marcador com o ref", async () => {
     await new AthosOrcamentoService().criarOrcamentoProposta(entrada());
     // [descontors, idvendedor, idcliente, idfuncionariousuario, idterminal, valor, desconto, obs]
@@ -359,7 +368,7 @@ describe("validacoes puras (nenhuma conexao, nenhum INSERT)", () => {
     ["lista vazia", () => entrada({ itens: [] }), "VALOR_INVALIDO"],
     ["mais de 200 itens", () => entrada({ itens: Array.from({ length: 201 }, () => item()) }), "VALOR_INVALIDO"],
     ["idproduto invalido", () => entrada({ itens: [item({ idproduto: 0 })] }), "VALOR_INVALIDO"],
-    ["preco com 3 casas", () => entrada({ itens: [item({ precoUnitario: "2.905" })] }), "VALOR_INVALIDO"],
+    ["preco com 4 casas", () => entrada({ itens: [item({ precoUnitario: "2.9055" })] }), "VALOR_INVALIDO"],
     ["preco zero", () => entrada({ itens: [item({ precoUnitario: "0.00" })] }), "VALOR_INVALIDO"],
     ["quantidade zero", () => entrada({ itens: [item({ quantidade: "0" })] }), "VALOR_INVALIDO"],
     ["quantidade negativa", () => entrada({ itens: [item({ quantidade: "-1" })] }), "VALOR_INVALIDO"],
@@ -387,7 +396,7 @@ describe("validacoes puras (nenhuma conexao, nenhum INSERT)", () => {
 
   it("o erro de item traz sequenciaitem 1-based nos detalhes", async () => {
     const err = await falha(
-      new AthosOrcamentoService().criarOrcamentoProposta(entrada({ itens: [item(), item({ precoUnitario: "2.905" })] })),
+      new AthosOrcamentoService().criarOrcamentoProposta(entrada({ itens: [item(), item({ precoUnitario: "2.9055" })] })),
     );
     expect((err.getResponse() as { detalhes?: { sequenciaitem?: number } }).detalhes?.sequenciaitem).toBe(2);
   });

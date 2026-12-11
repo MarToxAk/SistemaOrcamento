@@ -514,7 +514,7 @@ describe("PropostasService.duplicar (55-13, D-08, D-09)", () => {
         expect([campo, copia[campo]]).toEqual([campo, original[campo]]);
       }
     });
-    expect(novo.itens[0]).toMatchObject({ nome: "Nome na proposta 1", ajuste: { tipo: "VALOR", valor: "3.50" }, precoUnitario: "3.50", quantidade: "2.000" });
+    expect(novo.itens[0]).toMatchObject({ nome: "Nome na proposta 1", ajuste: { tipo: "VALOR", valor: "3.500" }, precoUnitario: "3.500", quantidade: "2.000" });
     expect(novo.pdfDisponivel).toBe(false);
   });
 

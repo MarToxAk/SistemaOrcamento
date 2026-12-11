@@ -448,7 +448,7 @@ describe("propostas-calc.util", () => {
         qMilli: 1000n,
         custoMilli: 1283n,
       });
-      expect(r.precoMilli).toBe(100n);
+      expect(r.precoMilli).toBe(1000n);
       expect(r.abaixoDoCusto).toBe(true);
     });
   });
