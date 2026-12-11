@@ -40,6 +40,60 @@ caso("formatarDinheiro null e undefined = —", () => {
   assert.equal(f.formatarDinheiro(undefined), "—");
 });
 
+// formatarPrecoUnitario (2 casas, ou 3 quando o 3o decimal nao e zero)
+const precosUnitarios = [
+  ["3.456", "R$ 3,456"],
+  ["3.500", "R$ 3,50"],
+  ["3.85", "R$ 3,85"],
+  ["0.125", "R$ 0,125"],
+  ["0.000", "R$ 0,00"],
+  ["1234.5", "R$ 1.234,50"],
+  ["1234567.890", "R$ 1.234.567,89"],
+  ["3.4567", "R$ 3,457"],
+  ["3.9996", "R$ 4,00"],
+  ["-3.456", "-R$ 3,456"],
+  ["-0.0004", "R$ 0,00"],
+  ["", "—"],
+  ["abc", "—"],
+];
+for (const [entrada, esperado] of precosUnitarios) {
+  caso(`formatarPrecoUnitario ${JSON.stringify(entrada)} = ${esperado}`, () => {
+    assert.equal(f.formatarPrecoUnitario(entrada), esperado);
+  });
+}
+caso("formatarPrecoUnitario null e undefined = —", () => {
+  assert.equal(f.formatarPrecoUnitario(null), "—");
+  assert.equal(f.formatarPrecoUnitario(undefined), "—");
+});
+
+// lerPrecoFinal (campo do preco final, ate 3 casas)
+const precosFinaisValidos = [
+  ["3,456", 3.456],
+  ["3.456", 3.456],
+  [" 0,125 ", 0.125],
+  ["12", 12],
+];
+for (const [entrada, esperado] of precosFinaisValidos) {
+  caso(`lerPrecoFinal ${JSON.stringify(entrada)} = ${esperado}`, () => {
+    assert.deepEqual(f.lerPrecoFinal(entrada), { valor: esperado });
+  });
+}
+caso("lerPrecoFinal 4 casas recusa e cita 3 casas", () => {
+  const r = f.lerPrecoFinal("3,4567");
+  assert.ok("erro" in r);
+  assert.match(r.erro, /3 casas/);
+});
+for (const zero of ["0", "0,000"]) {
+  caso(`lerPrecoFinal ${JSON.stringify(zero)} recusa: maior que zero`, () => {
+    assert.deepEqual(f.lerPrecoFinal(zero), { erro: "O preço final deve ser maior que zero." });
+  });
+}
+for (const invalido of ["", "abc", "-1", "12345678"]) {
+  caso(`lerPrecoFinal ${JSON.stringify(invalido)} recusa`, () => {
+    assert.ok("erro" in f.lerPrecoFinal(invalido));
+  });
+}
+
 // formatarQuantidade
 const quantidades = [
   ["2.000", "2"],
