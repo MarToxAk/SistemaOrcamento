@@ -208,6 +208,68 @@ export function resumoPulados(pulados: unknown): string {
 }
 
 /**
+ * Numero do orcamento do Athos digitado (quick 261211-eo9): 1 a 10 digitos, de 1 a 2147483647 (int4).
+ * Devolve `{ numero }` ou `{ erro }` em pt-BR. So digitos: "12,5", "1e3" e "00" sao recusados.
+ */
+export function lerNumeroOrcamento(texto: string): { numero: number } | { erro: string } {
+  const t = String(texto ?? "").trim();
+  if (t === "") return { erro: "Informe o número do orçamento do Athos." };
+  const invalido = { erro: "Use somente números, de 1 a 2147483647 (ex.: 12345)." };
+  if (!/^[0-9]{1,10}$/.test(t)) return invalido;
+  if (t.length > 1 && t.startsWith("0")) return invalido;
+  const n = Number(t);
+  if (!Number.isSafeInteger(n) || n < 1 || n > 2147483647) return invalido;
+  return { numero: n };
+}
+
+/**
+ * Linhas do resumo mostrado depois de importar um orcamento do Athos, em pt-BR. Tolerante a entrada malformada
+ * (devolve []). Itens avulsos sao agrupados por motivo.
+ */
+export function resumoImportacaoOrcamento(resumo: unknown): string[] {
+  if (resumo === null || typeof resumo !== "object") return [];
+  const r = resumo as {
+    idorcamento?: unknown;
+    itensImportados?: unknown;
+    avulsos?: unknown;
+    clienteDefinido?: unknown;
+    orcamentoCancelado?: unknown;
+  };
+  if (!Number.isInteger(r.itensImportados) || !Number.isInteger(r.idorcamento)) return [];
+  const n = r.itensImportados as number;
+  const linhas: string[] = [
+    `${n} ${n === 1 ? "item importado" : "itens importados"} do orçamento nº ${String(r.idorcamento)}.`,
+  ];
+
+  const avulsos = Array.isArray(r.avulsos)
+    ? r.avulsos.filter(
+        (a): a is { sequenciaOrcamento: number; nome: string; motivo: string } =>
+          a !== null &&
+          typeof a === "object" &&
+          Number.isInteger((a as { sequenciaOrcamento?: unknown }).sequenciaOrcamento) &&
+          typeof (a as { nome?: unknown }).nome === "string",
+      )
+    : [];
+  const grupos: Array<[string, string]> = [
+    ["PRODUTO_INDISPONIVEL", "o produto está inativo ou fora do cadastro do Athos"],
+    ["QUANTIDADE_FRACIONADA", "o produto não aceita a quantidade fracionada do orçamento"],
+  ];
+  for (const [motivo, porque] of grupos) {
+    const doGrupo = avulsos.filter((a) => a.motivo === motivo);
+    if (doGrupo.length === 0) continue;
+    const total = doGrupo.length;
+    const lista = doGrupo.map((a) => `linha ${a.sequenciaOrcamento} (${a.nome})`).join(", ");
+    linhas.push(
+      `${total} ${total === 1 ? "item entrou como item avulso" : "itens entraram como item avulso"} porque ${porque}: ${lista}`,
+    );
+  }
+
+  if (r.clienteDefinido === true) linhas.push("Cliente do orçamento definido na proposta.");
+  if (r.orcamentoCancelado === true) linhas.push("Atenção: este orçamento está cancelado no Athos.");
+  return linhas;
+}
+
+/**
  * Apresentacao da linha do item. A decisao vem do servidor (`abaixoDoCusto`, calculada por `calcularMargem`, e
  * `semPreco`); esta funcao NAO compara preco, custo ou margem e nunca indica bloqueio (D-13): so destaca.
  * `abaixoDoCusto` tem prioridade sobre `semPreco`.

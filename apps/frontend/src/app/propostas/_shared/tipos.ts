@@ -193,6 +193,24 @@ export interface PropostaComPulados extends PropostaDetalhe {
   pulados: PuladoMargem[];
 }
 
+/** Resumo da importacao de um orcamento do Athos (quick 261211-eo9). */
+export interface ResumoImportacaoOrcamento {
+  idorcamento: number;
+  itensImportados: number;
+  avulsos: Array<{
+    sequenciaOrcamento: number;
+    nome: string;
+    motivo: "PRODUTO_INDISPONIVEL" | "QUANTIDADE_FRACIONADA";
+  }>;
+  clienteDefinido: boolean;
+  orcamentoCancelado: boolean;
+}
+
+/** Resposta de POST /api/propostas/:id/importar-orcamento: o detalhe da proposta mais o resumo da importacao. */
+export interface PropostaComImportacao extends PropostaDetalhe {
+  importacao: ResumoImportacaoOrcamento;
+}
+
 /** Linha de uma lista colada, como o servidor a analisou. */
 export interface LinhaAnalisada {
   linha: number;
