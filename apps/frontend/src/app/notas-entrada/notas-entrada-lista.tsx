@@ -5,7 +5,12 @@ import { formatBRL } from "../contas-receber/_shared/formatadores";
 import { lerData, lerOpcao, lerTexto } from "../contas-receber/_shared/filtros-url";
 import { baixarArquivo, formatarDataEmissao } from "../contas-receber/_shared/notas-util";
 import { useFiltrosUrl } from "../contas-receber/_shared/use-filtros-url";
+import ManifestacaoDialogo from "./manifestacao-dialogo";
 import {
+  LIMITE_NOTAS_ZIP_ENTRADA,
+  OPCOES_MANIFESTACAO,
+  acoesManifestacao,
+  montarPayloadZipEntrada,
   montarQueryEntradas,
   nomePadraoEntrada,
   normalizarRespostaEntradas,
@@ -13,6 +18,7 @@ import {
   situacaoEntrada,
   type NotaEntradaItem,
   type RespostaEntradas,
+  type TipoManifestacao,
 } from "./notas-entrada-util";
 
 type TipoEntrada = "" | "nfse" | "nfe";
@@ -73,6 +79,8 @@ export default function NotasEntradaLista() {
   const [erro, setErro] = useState("");
   const [baixando, setBaixando] = useState<string | null>(null);
   const [erroDownload, setErroDownload] = useState("");
+  const [selecionadas, setSelecionadas] = useState<Set<number>>(new Set());
+  const [manifestando, setManifestando] = useState<{ item: NotaEntradaItem; tipo: TipoManifestacao } | null>(null);
   const requisicao = useRef(0);
 
   const carregar = useCallback(async () => {
@@ -121,6 +129,33 @@ export default function NotasEntradaLista() {
     setBaixando(null);
   }
 
+  function alternarNota(id: number) {
+    setSelecionadas((atual) => {
+      const novo = new Set(atual);
+      if (novo.has(id)) novo.delete(id);
+      else novo.add(id);
+      return novo;
+    });
+  }
+
+  async function baixarSelecionadas() {
+    if (baixando || idsSelecionados.length === 0 || acimaDoLimite) return;
+    setBaixando("zip:lote");
+    setErroDownload("");
+    const resultado = await baixarArquivo(
+      "/api/cobranca/notas-entrada/zip",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(montarPayloadZipEntrada(idsSelecionados)),
+        cache: "no-store",
+      },
+      "notas-entrada.zip",
+    );
+    if (!resultado.ok) setErroDownload(resultado.mensagem);
+    setBaixando(null);
+  }
+
   function limparFiltros() {
     buscaGravada.current = "";
     setBuscaDigitada("");
@@ -130,6 +165,12 @@ export default function NotasEntradaLista() {
   const temFiltro = tipo !== "" || de !== "" || ate !== "" || busca !== "" || buscaDigitada !== "" || canceladas;
   const itens = dados?.itens ?? [];
   const ocupado = baixando !== null;
+  const lojaManifestacao = dados?.manifestacao ?? { disponivel: false, motivo: "Manifestação indisponível.", ambiente: null };
+  const algumBotao = itens.some((i) => acoesManifestacao(i, lojaManifestacao).botoes);
+  // A selecao so vale para as notas da lista carregada (trocar o filtro nao deixa ids invisiveis marcados).
+  const idsSelecionados = itens.filter((i) => selecionadas.has(i.id)).map((i) => i.id);
+  const todasSelecionadas = itens.length > 0 && idsSelecionados.length === itens.length;
+  const acimaDoLimite = idsSelecionados.length > LIMITE_NOTAS_ZIP_ENTRADA;
 
   return (
     <>
@@ -242,6 +283,14 @@ export default function NotasEntradaLista() {
       ) : (
         <>
           {dados?.truncado && <div className="alert alert-info small py-2">{FRASE_LIMITE}</div>}
+          {algumBotao && !lojaManifestacao.disponivel && (
+            <div className="alert alert-info small py-2">{lojaManifestacao.motivo}</div>
+          )}
+          {algumBotao && lojaManifestacao.disponivel && lojaManifestacao.ambiente === "homologacao" && (
+            <div className="alert alert-warning small py-2">
+              Ambiente de homologação da SEFAZ: as respostas enviadas aqui não valem como manifestação real.
+            </div>
+          )}
           <div className="pa-card">
             <div className="pa-card-header">
               <div>
@@ -258,6 +307,16 @@ export default function NotasEntradaLista() {
                 <table className="pa-table">
                   <thead>
                     <tr>
+                      <th style={{ width: "2rem" }}>
+                        <input
+                          type="checkbox"
+                          className="form-check-input"
+                          aria-label="Selecionar todas as notas da lista"
+                          checked={todasSelecionadas}
+                          disabled={ocupado}
+                          onChange={(e) => setSelecionadas(e.target.checked ? new Set(itens.map((i) => i.id)) : new Set())}
+                        />
+                      </th>
                       <th>Tipo</th>
                       <th>Nº</th>
                       <th>Emitente</th>
@@ -271,8 +330,20 @@ export default function NotasEntradaLista() {
                     {itens.map((item) => {
                       const podeBaixar = podeBaixarEntrada(item);
                       const situacoes = situacaoEntrada(item);
+                      const acoes = acoesManifestacao(item, lojaManifestacao);
+                      const selos = acoes.selo && item.manifestacaoStatus === "enviando" ? [...situacoes, acoes.selo] : situacoes;
                       return (
                         <tr key={item.id}>
+                          <td>
+                            <input
+                              type="checkbox"
+                              className="form-check-input"
+                              aria-label={`Selecionar ${item.tipo === "nfe" ? "NF-e" : "NFS-e"} ${item.numero ?? item.id}`}
+                              checked={selecionadas.has(item.id)}
+                              disabled={ocupado}
+                              onChange={() => alternarNota(item.id)}
+                            />
+                          </td>
                           <td>
                             <span className="pa-pill pa-pill-secondary">{item.tipo === "nfe" ? "NF-e" : "NFS-e"}</span>
                           </td>
@@ -286,9 +357,9 @@ export default function NotasEntradaLista() {
                           <td className="small text-nowrap">{formatarDataEmissao(item.dataEmissao)}</td>
                           <td className="small text-nowrap">{item.valorTotal == null ? "—" : formatBRL(item.valorTotal)}</td>
                           <td className="small">
-                            {situacoes.length === 0
+                            {selos.length === 0
                               ? "—"
-                              : situacoes.map((s) => (
+                              : selos.map((s) => (
                                   <span key={s.rotulo} className={`pa-pill ${s.classe} me-1`}>
                                     {s.rotulo}
                                   </span>
@@ -317,6 +388,27 @@ export default function NotasEntradaLista() {
                                 {baixando === `pdf:${item.id}` ? "Baixando..." : "PDF"}
                               </button>
                             </div>
+                            {acoes.botoes && (
+                              <div className="mt-1">
+                                <div className="d-flex flex-wrap gap-1" role="group" aria-label="Manifestação do destinatário">
+                                  {OPCOES_MANIFESTACAO.map((opcao) => (
+                                    <button
+                                      key={opcao.tipo}
+                                      type="button"
+                                      className="btn btn-sm btn-outline-secondary py-0 text-nowrap"
+                                      disabled={ocupado || !acoes.habilitado}
+                                      title={acoes.habilitado ? `Responder à SEFAZ: ${opcao.rotulo}` : (acoes.motivo ?? undefined)}
+                                      onClick={() => setManifestando({ item, tipo: opcao.tipo })}
+                                    >
+                                      {opcao.rotulo}
+                                    </button>
+                                  ))}
+                                </div>
+                                {acoes.ultimoErro && (
+                                  <div className="small text-danger mt-1">Última resposta da SEFAZ: {acoes.ultimoErro}</div>
+                                )}
+                              </div>
+                            )}
                           </td>
                         </tr>
                       );
@@ -326,7 +418,48 @@ export default function NotasEntradaLista() {
               )}
             </div>
           </div>
+
+          {idsSelecionados.length > 0 && (
+            <div className="pa-actionbar d-flex align-items-center gap-3 flex-wrap">
+              <span className="small fw-semibold">{idsSelecionados.length} nota(s) selecionada(s)</span>
+              <button
+                type="button"
+                className="pa-btn-accent"
+                disabled={ocupado || acimaDoLimite}
+                onClick={() => void baixarSelecionadas()}
+              >
+                <i className="bi bi-file-earmark-zip me-1" />
+                {baixando === "zip:lote" ? "Baixando..." : "Baixar Selecionadas (ZIP)"}
+              </button>
+              <button
+                type="button"
+                className="pa-link-btn bg-transparent"
+                disabled={ocupado}
+                onClick={() => setSelecionadas(new Set())}
+              >
+                Limpar Seleção
+              </button>
+              {acimaDoLimite && (
+                <span className="small text-danger" role="alert">
+                  Selecione no máximo {LIMITE_NOTAS_ZIP_ENTRADA} notas por arquivo ZIP.
+                </span>
+              )}
+            </div>
+          )}
         </>
+      )}
+
+      {manifestando && (
+        <ManifestacaoDialogo
+          item={manifestando.item}
+          tipo={manifestando.tipo}
+          ambiente={lojaManifestacao.ambiente}
+          onFechar={() => setManifestando(null)}
+          onConcluida={() => {
+            setManifestando(null);
+            void carregar();
+          }}
+        />
       )}
 
       <style>{`
