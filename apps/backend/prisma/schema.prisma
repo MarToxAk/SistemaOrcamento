@@ -476,6 +476,14 @@ model NotaEntrada {
   cienciaEm         DateTime?
   cienciaTentativas Int       @default(0)
   cienciaUltimoErro String?
+  /// Resposta conclusiva do destinatario da NF-e (quick 261212-cmy). Tipo: confirmacao | desconhecimento |
+  /// nao_realizada. Status: enviando | registrada | erro. Independente das colunas de ciencia.
+  manifestacaoTipo          String?
+  manifestacaoStatus        String?
+  manifestacaoEm            DateTime?
+  manifestacaoJustificativa String?
+  manifestacaoUltimoErro    String?
+  manifestacaoProtocolo     String?
   criadoEm          DateTime  @default(now())
   atualizadoEm      DateTime  @updatedAt
   /// Fase 61 (D-08): itens (det) da NF-e de compra, usados no ultimo preco pago e no casamento de produtos.
