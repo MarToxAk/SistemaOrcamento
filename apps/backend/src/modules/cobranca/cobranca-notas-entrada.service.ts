@@ -5,9 +5,11 @@ import { DanfePdfService } from "../integrations/nfse/danfe-pdf.service";
 import { DanfseNacionalPdfService } from "../integrations/nfse/danfse-nacional-pdf.service";
 import { NfeManifestacaoConclusivaService } from "../integrations/nfse/nfe-manifestacao-conclusiva.service";
 import { avaliarElegibilidade } from "../integrations/nfse/nfe-manifestacao-conclusiva.util";
-import { sanearNomeArquivo } from "./cobranca-notas.service";
+import { LIMITE_NOTAS_ZIP, sanearNomeArquivo } from "./cobranca-notas.service";
+import { BaixarNotasEntradaZipDto } from "./dto/baixar-notas-entrada-zip.dto";
 import { ListarNotasEntradaQueryDto } from "./dto/listar-notas-entrada.query.dto";
 import { ManifestarNotaEntradaDto } from "./dto/manifestar-nota-entrada.dto";
+import { criarZipStore, EntradaZip } from "./zip-store.util";
 
 const LIMITE_PADRAO = 200;
 const LIMITE_MAXIMO = 500;
@@ -63,7 +65,12 @@ function meiaNoiteSaoPaulo(dia: string, dias = 0): Date {
   return new Date(`${base.toISOString().slice(0, 10)}T03:00:00.000Z`);
 }
 
-const SEM_XML = "XML completo indisponível para esta nota de entrada (somente resumo).";
+/** Dia de hoje (AAAA-MM-DD) em Sao Paulo, UTC-3 fixo como em meiaNoiteSaoPaulo. */
+function diaSaoPaulo(): string {
+  return new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+const SEM_XML ="XML completo indisponível para esta nota de entrada (somente resumo).";
 
 /**
  * Notas de entrada (Fase 60): NFS-e em que somos tomador e, depois, NF-e de compra. A listagem e os
@@ -227,5 +234,77 @@ export class CobrancaNotasEntradaService {
       this.logger.warn(`PDF da nota de entrada ${id} falhou: ${err instanceof Error ? err.message : String(err)}`);
       throw new BadGatewayException("Não foi possível gerar o PDF agora. Tente novamente.");
     }
+  }
+
+  /**
+   * ZIP com XML + PDF das notas de entrada marcadas na tela (D-16), no padrao do ZIP das notas emitidas:
+   * STORE sem dependencia nova, LEIA-ME.txt com o que ficou de fora, ate 50 notas. Os nomes sao os dos
+   * downloads individuais (Entrada-NFe-12345.xml/.pdf). PDF um por vez (nunca dois em paralelo).
+   */
+  async gerarZip(dto: BaixarNotasEntradaZipDto): Promise<{ zip: Buffer; nomeArquivo: string }> {
+    const ids = [...new Set(dto.ids ?? [])];
+    if (ids.length === 0) throw new BadRequestException("Selecione ao menos uma nota.");
+    if (ids.length > LIMITE_NOTAS_ZIP) {
+      throw new BadRequestException(`Selecione no máximo ${LIMITE_NOTAS_ZIP} notas por arquivo ZIP.`);
+    }
+
+    const linhas = await this.prisma.notaEntrada.findMany({
+      where: { id: { in: ids }, ...this.filtroOrigem() },
+      select: { id: true, tipo: true, numero: true, xml: true, xmlCompleto: true, canceladaEm: true },
+    });
+    const porId = new Map(linhas.map((n) => [n.id, n]));
+
+    const entradas: EntradaZip[] = [];
+    const pendencias: string[] = [];
+    const basesUsadas = new Map<string, number>();
+    let baseUnica: string | null = null;
+
+    const reservarBase = (base: string): string => {
+      const usos = (basesUsadas.get(base) ?? 0) + 1;
+      basesUsadas.set(base, usos);
+      return usos === 1 ? base : `${base}-${usos}`;
+    };
+
+    for (const id of ids) {
+      const nota = porId.get(id);
+      if (!nota) {
+        pendencias.push(`Nota de entrada ${id}: não encontrada.`);
+        continue;
+      }
+      const rotulo = `${nota.tipo === "nfe" ? "NF-e" : "NFS-e"} ${nota.numero ?? id}`;
+      if (!nota.xmlCompleto || nota.xml == null || nota.xml.trim() === "") {
+        pendencias.push(`${rotulo}: somente resumo (XML completo indisponível).`);
+        continue;
+      }
+
+      const base = reservarBase(this.nomeBase(nota.tipo, nota.numero, nota.id));
+      baseUnica = base;
+      try {
+        const pdf =
+          nota.tipo === "nfe"
+            ? await this.danfePdfService.gerarDanfe({ xml: nota.xml, cancelada: nota.canceladaEm != null })
+            : await this.danfseNacionalPdfService.gerar(nota.xml);
+        entradas.push({ nome: `${base}.pdf`, conteudo: pdf });
+      } catch (err) {
+        // Log so com o id e o nome do erro; nunca o XML, a chave nem a mensagem (pode citar o conteudo).
+        this.logger.warn(`ZIP de entrada: PDF da nota ${id} falhou (${err instanceof Error ? err.name : "desconhecido"}).`);
+        pendencias.push(`${rotulo}: PDF não pôde ser gerado; o XML foi incluído.`);
+      }
+      entradas.push({ nome: `${base}.xml`, conteudo: Buffer.from(nota.xml, "utf8") });
+    }
+
+    if (entradas.length === 0) {
+      throw new NotFoundException("Nenhum arquivo disponível para as notas selecionadas.");
+    }
+    if (pendencias.length > 0) {
+      const texto = ["Itens não incluídos neste arquivo", "", ...pendencias.map((p) => `- ${p}`), ""].join("\n");
+      entradas.push({ nome: "LEIA-ME.txt", conteudo: Buffer.from(texto, "utf8") });
+    }
+
+    this.logger.log(`ZIP de notas de entrada gerado: ${ids.length} pedidas, ${entradas.length} arquivos, ${pendencias.length} pendências.`);
+
+    const zip = criarZipStore(entradas);
+    const nomeArquivo = ids.length === 1 && baseUnica ? `${baseUnica}.zip` : `notas-entrada-${diaSaoPaulo()}.zip`;
+    return { zip, nomeArquivo };
   }
 }
