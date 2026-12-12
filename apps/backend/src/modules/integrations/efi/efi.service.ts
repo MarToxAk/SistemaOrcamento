@@ -13,6 +13,9 @@ import { ChatwootService } from "../chatwoot/chatwoot.service";
 import { DadosComprovantePix, montarTextoComprovante, nomeArquivoComprovante } from "./pix-comprovante.util";
 import { PixComprovanteService } from "./pix-comprovante.service";
 
+/** Espera antes de cada tentativa de cadastrar o webhook PIX depois do boot (servidor ja escutando). */
+export const REGISTRO_WEBHOOK_PIX_ESPERAS_MS: readonly number[] = [20_000, 60_000, 180_000];
+
 @Injectable()
 export class EfiService implements OnModuleInit {
   private readonly logger = new Logger(EfiService.name);
@@ -637,12 +640,28 @@ export class EfiService implements OnModuleInit {
     }
   }
 
+  /**
+   * O cadastro do webhook PIX nao roda mais dentro do onModuleInit: ali o servidor HTTP ainda nao escuta e a
+   * EFI, ao validar o endereco, recebia 502 e recusava o cadastro. Agora espera o servidor subir e tenta de novo
+   * algumas vezes. Timers com unref() para nao segurar o processo nem os testes.
+   */
   async onModuleInit(): Promise<void> {
-    try {
-      await this.registerPixWebhook();
-    } catch (error) {
-      this.logger.error(`Falha inesperada ao registrar webhook PIX no boot: ${error instanceof Error ? error.message : String(error)}`);
-    }
+    this.agendarRegistroWebhookPix(0);
+  }
+
+  private agendarRegistroWebhookPix(tentativa: number): void {
+    if (tentativa >= REGISTRO_WEBHOOK_PIX_ESPERAS_MS.length) return;
+    const timer = setTimeout(() => {
+      void this.registerPixWebhook()
+        .then((r) => {
+          if (r.reason === "efi_api_error") this.agendarRegistroWebhookPix(tentativa + 1);
+        })
+        .catch((error) => {
+          this.logger.error(`Falha inesperada ao registrar webhook PIX: ${error instanceof Error ? error.message : String(error)}`);
+          this.agendarRegistroWebhookPix(tentativa + 1);
+        });
+    }, REGISTRO_WEBHOOK_PIX_ESPERAS_MS[tentativa]);
+    timer.unref?.();
   }
 
   async processWebhook(payload: unknown, signature?: string) {
