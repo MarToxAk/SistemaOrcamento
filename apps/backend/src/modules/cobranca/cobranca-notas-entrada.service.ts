@@ -3,12 +3,19 @@ import { BadGatewayException, BadRequestException, Injectable, Logger, NotFoundE
 import { PrismaService } from "../database/prisma.service";
 import { DanfePdfService } from "../integrations/nfse/danfe-pdf.service";
 import { DanfseNacionalPdfService } from "../integrations/nfse/danfse-nacional-pdf.service";
+import { NfeManifestacaoConclusivaService } from "../integrations/nfse/nfe-manifestacao-conclusiva.service";
+import { avaliarElegibilidade } from "../integrations/nfse/nfe-manifestacao-conclusiva.util";
 import { sanearNomeArquivo } from "./cobranca-notas.service";
 import { ListarNotasEntradaQueryDto } from "./dto/listar-notas-entrada.query.dto";
+import { ManifestarNotaEntradaDto } from "./dto/manifestar-nota-entrada.dto";
 
 const LIMITE_PADRAO = 200;
 const LIMITE_MAXIMO = 500;
-/** Notas de homologacao da SEFAZ (planos 60-09/60-10) nunca aparecem nas rotas de entrada. */
+/**
+ * Notas de homologacao da SEFAZ (planos 60-09/60-10) nao aparecem nas rotas de entrada em producao. So
+ * quando NFE_DISTRIBUICAO_AMBIENTE esta em homologacao (quick 261212-cmy) elas passam a ser listadas, para
+ * permitir testar a manifestacao na tela.
+ */
 const ORIGEM_HOMOLOGACAO = "sefaz-hom";
 
 export interface NotaEntradaLista {
@@ -25,10 +32,23 @@ export interface NotaEntradaLista {
   cancelada: boolean;
   xmlCompleto: boolean;
   cienciaStatus: string | null;
+  manifestacaoTipo: string | null;
+  manifestacaoStatus: string | null;
+  /** So quando o status e erro; texto ja saneado e cortado no servidor. */
+  manifestacaoUltimoErro: string | null;
+  podeManifestar: boolean;
+  motivoSemManifestar: string | null;
+}
+
+export interface DisponibilidadeLista {
+  disponivel: boolean;
+  motivo: string;
+  ambiente: string;
 }
 
 export interface ListaNotasEntrada {
   itens: NotaEntradaLista[];
+  manifestacao: DisponibilidadeLista;
   total: number;
   truncado: boolean;
 }
@@ -46,8 +66,10 @@ function meiaNoiteSaoPaulo(dia: string, dias = 0): Date {
 const SEM_XML = "XML completo indisponível para esta nota de entrada (somente resumo).";
 
 /**
- * Notas de entrada (Fase 60): NFS-e em que somos tomador e, depois, NF-e de compra. Somente leitura do
- * banco proprio; nao toca o Athos nem o Contas a Receber/Pagar.
+ * Notas de entrada (Fase 60): NFS-e em que somos tomador e, depois, NF-e de compra. A listagem e os
+ * downloads sao somente leitura do banco proprio; a unica escrita e a manifestacao conclusiva do
+ * destinatario (POST), que conversa com a SEFAZ e grava so em NotaEntrada. Nada toca o Athos nem o
+ * Contas a Receber/Pagar.
  */
 @Injectable()
 export class CobrancaNotasEntradaService {
@@ -57,11 +79,23 @@ export class CobrancaNotasEntradaService {
     private readonly prisma: PrismaService,
     private readonly danfseNacionalPdfService: DanfseNacionalPdfService,
     private readonly danfePdfService: DanfePdfService,
+    private readonly manifestacaoService: NfeManifestacaoConclusivaService,
   ) {}
+
+  /** Em homologacao as notas sefaz-hom tambem aparecem; em producao continuam ocultas. */
+  private filtroOrigem(): Record<string, unknown> {
+    return this.manifestacaoService.disponibilidade().ambiente === "homologacao" ? {} : { origem: { not: ORIGEM_HOMOLOGACAO } };
+  }
+
+  async manifestar(id: number, dto: ManifestarNotaEntradaDto) {
+    return this.manifestacaoService.manifestar(id, dto.tipo, dto.justificativa);
+  }
 
   async listar(query: ListarNotasEntradaQueryDto): Promise<ListaNotasEntrada> {
     const limite = Math.min(query.limite ?? LIMITE_PADRAO, LIMITE_MAXIMO);
-    const where: Record<string, unknown> = { origem: { not: ORIGEM_HOMOLOGACAO } };
+    const disponibilidade = this.manifestacaoService.disponibilidade();
+    const where: Record<string, unknown> =
+      disponibilidade.ambiente === "homologacao" ? {} : { origem: { not: ORIGEM_HOMOLOGACAO } };
     if (query.tipo) where.tipo = query.tipo;
     if (query.incluirCanceladas !== "true") where.canceladaEm = null;
 
@@ -98,6 +132,11 @@ export class CobrancaNotasEntradaService {
           canceladaEm: true,
           xmlCompleto: true,
           cienciaStatus: true,
+          chaveAcesso: true,
+          manifestacaoTipo: true,
+          manifestacaoStatus: true,
+          manifestacaoUltimoErro: true,
+          atualizadoEm: true,
         },
         orderBy: [{ dataEmissao: "desc" }, { id: "desc" }],
         take: limite + 1,
@@ -106,26 +145,57 @@ export class CobrancaNotasEntradaService {
     ]);
 
     const truncado = linhas.length > limite;
-    const itens: NotaEntradaLista[] = linhas.slice(0, limite).map((n) => ({
-      id: n.id,
-      tipo: n.tipo,
-      origem: n.origem,
-      numero: n.numero,
-      serie: n.serie,
-      emitenteDocumento: n.emitenteDocumento,
-      emitenteNome: n.emitenteNome,
-      valorTotal: n.valorTotal == null ? null : Number(n.valorTotal),
-      dataEmissao: n.dataEmissao ? n.dataEmissao.toISOString() : null,
-      cancelada: n.canceladaEm != null,
-      xmlCompleto: n.xmlCompleto,
-      cienciaStatus: n.cienciaStatus,
-    }));
-    return { itens, total, truncado };
+    const agora = new Date(Date.now());
+    const itens: NotaEntradaLista[] = linhas.slice(0, limite).map((n) => {
+      const elegibilidade = avaliarElegibilidade(
+        {
+          tipo: n.tipo,
+          origem: n.origem,
+          chaveAcesso: n.chaveAcesso,
+          cancelada: n.canceladaEm != null,
+          manifestacaoStatus: n.manifestacaoStatus,
+          atualizadoEm: n.atualizadoEm,
+        },
+        {
+          disponivel: disponibilidade.disponivel,
+          motivoIndisponivel: disponibilidade.motivo,
+          origemAmbiente: disponibilidade.origemAmbiente,
+          cnpjProprio: disponibilidade.cnpj,
+          agora,
+        },
+      );
+      // chaveAcesso e o CNPJ so entram no calculo acima; nunca saem na resposta.
+      return {
+        id: n.id,
+        tipo: n.tipo,
+        origem: n.origem,
+        numero: n.numero,
+        serie: n.serie,
+        emitenteDocumento: n.emitenteDocumento,
+        emitenteNome: n.emitenteNome,
+        valorTotal: n.valorTotal == null ? null : Number(n.valorTotal),
+        dataEmissao: n.dataEmissao ? n.dataEmissao.toISOString() : null,
+        cancelada: n.canceladaEm != null,
+        xmlCompleto: n.xmlCompleto,
+        cienciaStatus: n.cienciaStatus,
+        manifestacaoTipo: n.manifestacaoTipo,
+        manifestacaoStatus: n.manifestacaoStatus,
+        manifestacaoUltimoErro: n.manifestacaoStatus === "erro" ? n.manifestacaoUltimoErro : null,
+        podeManifestar: elegibilidade.permitida,
+        motivoSemManifestar: elegibilidade.permitida ? null : elegibilidade.motivo,
+      };
+    });
+    return {
+      itens,
+      manifestacao: { disponivel: disponibilidade.disponivel, motivo: disponibilidade.motivo, ambiente: disponibilidade.ambiente },
+      total,
+      truncado,
+    };
   }
 
   private async carregar(id: number) {
     const nota = await this.prisma.notaEntrada.findFirst({
-      where: { id, origem: { not: ORIGEM_HOMOLOGACAO } },
+      where: { id, ...this.filtroOrigem() },
       select: { id: true, tipo: true, numero: true, xml: true, xmlCompleto: true, canceladaEm: true },
     });
     if (!nota) throw new NotFoundException(`Nota de entrada ${id} não encontrada.`);

@@ -1,14 +1,25 @@
 import "reflect-metadata";
 
 import { BadGatewayException, BadRequestException, NotFoundException, RequestMethod, ValidationPipe } from "@nestjs/common";
-import { METHOD_METADATA, PATH_METADATA } from "@nestjs/common/constants";
+import { GUARDS_METADATA, HTTP_CODE_METADATA, METHOD_METADATA, PATH_METADATA } from "@nestjs/common/constants";
 
 import { IS_PUBLIC_KEY } from "../security/security.constants";
 import { CobrancaNotasEntradaController } from "./cobranca-notas-entrada.controller";
 import { CobrancaNotasEntradaService } from "./cobranca-notas-entrada.service";
 import { ListarNotasEntradaQueryDto } from "./dto/listar-notas-entrada.query.dto";
+import { ManifestarNotaEntradaDto } from "./dto/manifestar-nota-entrada.dto";
 
-function montar(linhas: Array<Record<string, any>> = [], total = linhas.length) {
+const CNPJ_PROPRIO = "62391927000157";
+const CHAVE = "35260856096886000173550010000005731763559432";
+const CHAVE_PROPRIA = `352608${CNPJ_PROPRIO}55001${"0".repeat(9)}1${"0".repeat(8)}2`;
+const AGORA = new Date("2026-12-12T15:00:00.000Z").getTime();
+
+/** Loja sem manifestacao (flag desligada), ambiente producao: o padrao dos testes antigos. */
+const INDISPONIVEL = { disponivel: false, motivo: "A manifestação do destinatário está desligada nesta loja.", ambiente: "producao", origemAmbiente: "sefaz", cnpj: "" };
+const DISPONIVEL_PROD = { disponivel: true, motivo: "", ambiente: "producao", origemAmbiente: "sefaz", cnpj: CNPJ_PROPRIO };
+const DISPONIVEL_HOM = { disponivel: true, motivo: "", ambiente: "homologacao", origemAmbiente: "sefaz-hom", cnpj: CNPJ_PROPRIO };
+
+function montar(linhas: Array<Record<string, any>> = [], total = linhas.length, disponibilidade: Record<string, any> = INDISPONIVEL) {
   const prisma = {
     notaEntrada: {
       findMany: jest.fn().mockResolvedValue(linhas),
@@ -18,9 +29,13 @@ function montar(linhas: Array<Record<string, any>> = [], total = linhas.length) 
   };
   const danfse = { gerar: jest.fn().mockResolvedValue(Buffer.from("PDF-NFSE")) };
   const danfe = { gerarDanfe: jest.fn().mockResolvedValue(Buffer.from("PDF-NFE")) };
-  const service = new CobrancaNotasEntradaService(prisma as any, danfse as any, danfe as any);
+  const manifestacao = {
+    disponibilidade: jest.fn().mockReturnValue(disponibilidade),
+    manifestar: jest.fn().mockResolvedValue({ ok: true, tipo: "confirmacao", duplicada: false }),
+  };
+  const service = new CobrancaNotasEntradaService(prisma as any, danfse as any, danfe as any, manifestacao as any);
   (service as any).logger = { warn: jest.fn(), log: jest.fn() };
-  return { service, prisma, danfse, danfe };
+  return { service, prisma, danfse, danfe, manifestacao };
 }
 
 const linha = (id: number, extra: Record<string, any> = {}) => ({
@@ -36,6 +51,11 @@ const linha = (id: number, extra: Record<string, any> = {}) => ({
   canceladaEm: null,
   xmlCompleto: true,
   cienciaStatus: null,
+  chaveAcesso: CHAVE,
+  manifestacaoTipo: null,
+  manifestacaoStatus: null,
+  manifestacaoUltimoErro: null,
+  atualizadoEm: new Date("2026-12-12T10:00:00.000Z"),
   ...extra,
 });
 
@@ -47,6 +67,7 @@ describe("CobrancaNotasEntradaService.listar", () => {
     const args = prisma.notaEntrada.findMany.mock.calls[0][0];
     expect(Object.keys(args.select)).not.toContain("xml");
     expect(args.select.xml).toBeUndefined();
+    expect(args.select.chaveAcesso).toBe(true);
     expect(args.orderBy).toEqual([{ dataEmissao: "desc" }, { id: "desc" }]);
     expect(args.take).toBe(201);
     expect(args.where).toMatchObject({ origem: { not: "sefaz-hom" }, canceladaEm: null });
@@ -66,7 +87,14 @@ describe("CobrancaNotasEntradaService.listar", () => {
       cancelada: false,
       xmlCompleto: true,
       cienciaStatus: null,
+      manifestacaoTipo: null,
+      manifestacaoStatus: null,
+      manifestacaoUltimoErro: null,
+      podeManifestar: false,
+      motivoSemManifestar: "A manifestação do destinatário só vale para NF-e.",
     });
+    expect(Object.keys(r.itens[0])).not.toContain("chaveAcesso");
+    expect(r.manifestacao).toEqual({ disponivel: false, motivo: INDISPONIVEL.motivo, ambiente: "producao" });
     expect(r.itens[1].cancelada).toBe(true);
     expect(JSON.stringify(r)).not.toContain('"xml"');
   });
@@ -102,6 +130,102 @@ describe("CobrancaNotasEntradaService.listar", () => {
     await service.listar({ busca: "11111111" });
     const ou = prisma.notaEntrada.findMany.mock.calls[0][0].where.OR;
     expect(ou).toContainEqual({ emitenteDocumento: { contains: "11111111" } });
+  });
+
+  describe("manifestacao na lista", () => {
+    beforeEach(() => {
+      jest.spyOn(Date, "now").mockReturnValue(AGORA);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it("producao com loja disponivel: NF-e sefaz pode manifestar", async () => {
+      const { service } = montar([linha(1, { tipo: "nfe", origem: "sefaz" })], 1, DISPONIVEL_PROD);
+      const r = await service.listar({});
+      expect(r.manifestacao).toEqual({ disponivel: true, motivo: "", ambiente: "producao" });
+      expect(r.itens[0]).toMatchObject({ podeManifestar: true, motivoSemManifestar: null });
+    });
+
+    it("mesma nota em homologacao: so notas sefaz-hom podem; sefaz mostra o motivo de outro ambiente", async () => {
+      const { service } = montar([linha(1, { tipo: "nfe", origem: "sefaz" }), linha(2, { tipo: "nfe", origem: "sefaz-hom" })], 2, DISPONIVEL_HOM);
+      const r = await service.listar({});
+      expect(r.itens[0].podeManifestar).toBe(false);
+      expect(r.itens[0].motivoSemManifestar).toMatch(/outro ambiente/);
+      expect(r.itens[1].podeManifestar).toBe(true);
+    });
+
+    it("NFS-e, cancelada, registrada e chave da propria empresa vem bloqueadas com motivo", async () => {
+      const { service } = montar(
+        [
+          linha(1, { tipo: "nfse", origem: "sefaz" }),
+          linha(2, { tipo: "nfe", origem: "sefaz", canceladaEm: new Date() }),
+          linha(3, { tipo: "nfe", origem: "sefaz", manifestacaoStatus: "registrada", manifestacaoTipo: "confirmacao" }),
+          linha(4, { tipo: "nfe", origem: "sefaz", chaveAcesso: CHAVE_PROPRIA }),
+        ],
+        4,
+        DISPONIVEL_PROD,
+      );
+      const r = await service.listar({});
+      for (const item of r.itens) {
+        expect(item.podeManifestar).toBe(false);
+        expect(item.motivoSemManifestar).toBeTruthy();
+      }
+      expect(r.itens[2]).toMatchObject({ manifestacaoStatus: "registrada", manifestacaoTipo: "confirmacao" });
+    });
+
+    it("manifestacaoUltimoErro so aparece quando o status e erro", async () => {
+      const { service } = montar(
+        [
+          linha(1, { tipo: "nfe", origem: "sefaz", manifestacaoStatus: "erro", manifestacaoUltimoErro: "cStat 489: x" }),
+          linha(2, { tipo: "nfe", origem: "sefaz", manifestacaoStatus: "registrada", manifestacaoUltimoErro: "resto" }),
+        ],
+        2,
+        DISPONIVEL_PROD,
+      );
+      const r = await service.listar({});
+      expect(r.itens[0].manifestacaoUltimoErro).toBe("cStat 489: x");
+      expect(r.itens[1].manifestacaoUltimoErro).toBeNull();
+    });
+
+    it("loja indisponivel lista normalmente com os botoes bloqueados e o motivo", async () => {
+      const { service } = montar([linha(1, { tipo: "nfe", origem: "sefaz" })]);
+      const r = await service.listar({});
+      expect(r.manifestacao.disponivel).toBe(false);
+      expect(r.itens[0]).toMatchObject({ podeManifestar: false, motivoSemManifestar: INDISPONIVEL.motivo });
+    });
+
+    it("a resposta nunca carrega a chave de acesso nem o CNPJ da empresa", async () => {
+      const { service } = montar([linha(1, { tipo: "nfe", origem: "sefaz" })], 1, DISPONIVEL_PROD);
+      const json = JSON.stringify(await service.listar({}));
+      expect(json).not.toContain(CHAVE);
+      expect(json).not.toContain(CNPJ_PROPRIO);
+      expect(json).not.toContain("chaveAcesso");
+    });
+
+    it("em homologacao as notas sefaz-hom tambem entram na lista (sem filtro de origem); em producao continuam ocultas", async () => {
+      const hom = montar([], 0, DISPONIVEL_HOM);
+      await hom.service.listar({});
+      expect(hom.prisma.notaEntrada.findMany.mock.calls[0][0].where.origem).toBeUndefined();
+      expect(hom.prisma.notaEntrada.count.mock.calls[0][0].where.origem).toBeUndefined();
+
+      const prod = montar([], 0, DISPONIVEL_PROD);
+      await prod.service.listar({});
+      expect(prod.prisma.notaEntrada.findMany.mock.calls[0][0].where.origem).toEqual({ not: "sefaz-hom" });
+      expect(prod.prisma.notaEntrada.count.mock.calls[0][0].where.origem).toEqual({ not: "sefaz-hom" });
+    });
+
+    it("em homologacao o xml tambem enxerga notas sefaz-hom", async () => {
+      const { service, prisma } = montar([], 0, DISPONIVEL_HOM);
+      prisma.notaEntrada.findFirst.mockResolvedValue({ id: 9, tipo: "nfe", numero: "9", xml: "<nfe/>", xmlCompleto: true, canceladaEm: null });
+      await service.baixarXml(9);
+      expect(prisma.notaEntrada.findFirst.mock.calls[0][0].where).toEqual({ id: 9 });
+    });
+  });
+
+  it("manifestar delega ao servico de manifestacao e devolve o resultado", async () => {
+    const { service, manifestacao } = montar();
+    const r = await service.manifestar(7, { tipo: "nao_realizada", justificativa: "Mercadoria não recebida" });
+    expect(manifestacao.manifestar).toHaveBeenCalledWith(7, "nao_realizada", "Mercadoria não recebida");
+    expect(r).toEqual({ ok: true, tipo: "confirmacao", duplicada: false });
   });
 
   it("data inexistente e 400", async () => {
@@ -198,6 +322,23 @@ describe("CobrancaNotasEntradaController", () => {
     expect(Reflect.getMetadata(IS_PUBLIC_KEY, CobrancaNotasEntradaController)).toBeUndefined();
   });
 
+  it("POST manifestacao: caminho, HTTP 200, sem handler publico e sem guards extras", () => {
+    expect(rota("manifestar")).toEqual({ path: "notas-entrada/:id/manifestacao", method: RequestMethod.POST });
+    expect(Reflect.getMetadata(HTTP_CODE_METADATA, proto.manifestar)).toBe(200);
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, proto.manifestar)).toBeUndefined();
+    for (const alvo of [proto.manifestar, proto.listar, proto.baixarXml, proto.baixarPdf, CobrancaNotasEntradaController]) {
+      expect(Reflect.getMetadata(GUARDS_METADATA, alvo)).toBeUndefined();
+    }
+  });
+
+  it("controller delega o POST ao servico", async () => {
+    const service = { manifestar: jest.fn().mockResolvedValue({ ok: true }) };
+    const controller = new CobrancaNotasEntradaController(service as any);
+    const dto = { tipo: "confirmacao" } as ManifestarNotaEntradaDto;
+    await expect(controller.manifestar(5, dto)).resolves.toEqual({ ok: true });
+    expect(service.manifestar).toHaveBeenCalledWith(5, dto);
+  });
+
   it("download envia os cabecalhos e os bytes", async () => {
     const service = {
       baixarXml: jest.fn().mockResolvedValue({ xml: Buffer.from("<a/>"), nomeArquivo: "Entrada-NFSe-1.xml" }),
@@ -233,5 +374,32 @@ describe("CobrancaNotasEntradaController", () => {
     await expect(pipe.transform({}, meta)).resolves.toBeDefined();
     const ok = (await pipe.transform({ tipo: "nfse", de: "2026-09-01", busca: "ab", incluirCanceladas: "true", limite: "50" }, meta)) as any;
     expect(ok.limite).toBe(50);
+  });
+});
+
+describe("ManifestarNotaEntradaDto (ValidationPipe real)", () => {
+  const pipe = new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true });
+  const meta = { type: "body" as const, metatype: ManifestarNotaEntradaDto };
+
+  it("corpos invalidos sao 400", async () => {
+    for (const ruim of [
+      {},
+      { tipo: "ciencia" },
+      { tipo: "" },
+      { tipo: "nao_realizada" },
+      { tipo: "nao_realizada", justificativa: "a".repeat(14) },
+      { tipo: "nao_realizada", justificativa: "a".repeat(256) },
+      { tipo: "nao_realizada", justificativa: 123456789012345 },
+      { tipo: "confirmacao", extra: "1" },
+    ]) {
+      await expect(pipe.transform(ruim, meta)).rejects.toBeInstanceOf(BadRequestException);
+    }
+  });
+
+  it("corpos validos passam", async () => {
+    await expect(pipe.transform({ tipo: "confirmacao" }, meta)).resolves.toBeDefined();
+    await expect(pipe.transform({ tipo: "desconhecimento" }, meta)).resolves.toBeDefined();
+    await expect(pipe.transform({ tipo: "nao_realizada", justificativa: "a".repeat(15) }, meta)).resolves.toBeDefined();
+    await expect(pipe.transform({ tipo: "nao_realizada", justificativa: "a".repeat(255) }, meta)).resolves.toBeDefined();
   });
 });

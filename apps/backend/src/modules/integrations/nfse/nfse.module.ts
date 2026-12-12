@@ -10,6 +10,7 @@ import { DanfePdfService } from "./danfe-pdf.service";
 import { DanfsePdfService } from "./danfse-pdf.service";
 import { NfeDistribuicaoService } from "./nfe-distribuicao.service";
 import { NfeItensService } from "./nfe-itens.service";
+import { NfeManifestacaoConclusivaService } from "./nfe-manifestacao-conclusiva.service";
 import { NfeManifestacaoService } from "./nfe-manifestacao.service";
 import { NfseController } from "./nfse.controller";
 import { NfseAdnImportacaoService } from "./nfse-adn-importacao.service";
@@ -33,6 +34,7 @@ import { NfseService } from "./nfse.service";
     NfeDistribuicaoService,
     NfeItensService,
     NfeManifestacaoService,
+    NfeManifestacaoConclusivaService,
     DfeReceitaService,
     DfeReceitaJob,
   ],
@@ -48,6 +50,7 @@ import { NfseService } from "./nfse.service";
     NfeDistribuicaoService,
     NfeItensService,
     NfeManifestacaoService,
+    NfeManifestacaoConclusivaService,
     DfeReceitaService,
   ],
 })
