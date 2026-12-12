@@ -30,7 +30,9 @@ export class EfiController {
 
   @Public()
   @Throttle({ default: THROTTLE_WEBHOOK })
-  @Post("webhook/payment/pix")
+  // A EFI acrescenta "/pix" ao endereco cadastrado ao notificar (desde 09/12/2026 passou a chegar em
+  // ".../webhook/payment/pix/pix", que caia em 404). Os dois caminhos levam ao mesmo tratamento.
+  @Post(["webhook/payment/pix", "webhook/payment/pix/pix"])
   @HttpCode(200)
   async handleWebhookPix(
     @Body() payload: unknown,
