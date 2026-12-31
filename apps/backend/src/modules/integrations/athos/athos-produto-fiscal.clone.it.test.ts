@@ -23,8 +23,8 @@ import { CreateProdutoDto } from "./dto/create-produto.dto";
 const rodar = process.env.ATHOS_IT_CLONE === "1" ? describe : describe.skip;
 
 /** NCMs inventados: o teste exige que nenhum produto do clone os use. */
-const NCM_DOMINANTE = "99000001";
-const NCM_DIVIDIDO = "99000002";
+const NCM_DOMINANTE = "99887701";
+const NCM_DIVIDIDO = "99887702";
 
 const COM_SUBSTITUICAO = {
   icms: "FF",
