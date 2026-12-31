@@ -14,9 +14,11 @@
  *   ATHOS_PG_USER=postgres ATHOS_PG_PASS=<senha-do-clone> \
  *   npm --prefix apps/backend run test -- athos-produto-fiscal.clone --runInBand --no-coverage
  */
+import { UnprocessableEntityException } from "@nestjs/common";
 import { Client, Pool } from "pg";
 
 import { AthosDefaultsService } from "./athos-defaults.service";
+import { AthosService } from "./athos.service";
 import { AthosProdutoService } from "./athos-produto.service";
 import { CreateProdutoDto } from "./dto/create-produto.dto";
 
@@ -25,6 +27,22 @@ const rodar = process.env.ATHOS_IT_CLONE === "1" ? describe : describe.skip;
 /** NCMs inventados: o teste exige que nenhum produto do clone os use. */
 const NCM_DOMINANTE = "99887701";
 const NCM_DIVIDIDO = "99887702";
+
+/** Aliquotas inventadas, so para conferir a gravacao. */
+const ALIQUOTA_IBS_DE_TESTE = 1.5;
+const ALIQUOTA_CBS_DE_TESTE = 2.5;
+
+const VARIAVEIS_IBSCBS = [
+  "ATHOS_PADRAO_IBSCBS_CST",
+  "ATHOS_PADRAO_IBSCBS_CCLASSTRIB",
+  "ATHOS_PADRAO_IBS_ALIQUOTA",
+  "ATHOS_PADRAO_CBS_ALIQUOTA",
+] as const;
+
+/** Colunas que o gatilho e a propria edicao mudam em qualquer gravacao. */
+const COLUNAS_DE_AUDITORIA = ["idusuarioalteracao", "ultimaalteracao", "sincronizado"];
+
+type Codigo = { cst: string; cclasstrib: string };
 
 const COM_SUBSTITUICAO = {
   icms: "FF",
@@ -58,6 +76,12 @@ rodar("IT clone athos-teste: campos fiscais do produto", () => {
   const sufixo = Math.random().toString(36).slice(2, 8).toUpperCase();
   let sequencia = 0;
   let produtos: AthosProdutoService;
+  let consultas: AthosService;
+  const ambienteGuardado = new Map<string, string | undefined>();
+  /** Codigos validos de dois CSTs diferentes e um sem NF-e nem NFC-e, lidos do clone. */
+  let valido: Codigo;
+  let outroValido: Codigo;
+  let semNota: Codigo;
 
   /** Instancia nova: o cache de defaults comeca vazio. */
   function novoServico(): AthosProdutoService {
@@ -115,7 +139,30 @@ rodar("IT clone athos-teste: campos fiscais do produto", () => {
     usuarioGuardado = process.env.ATHOS_SISTEMA_USUARIO_ID;
     process.env.ATHOS_SISTEMA_USUARIO_ID = String(usuario.rows[0].id);
 
+    const codigos = async (nota: boolean) => {
+      const r = await pg.query<Codigo>(
+        `SELECT substr(t.cclasstrib, 1, 3) AS cst, t.cclasstrib FROM ibscbs_cclasstrib t
+          WHERE (coalesce(t.nfe, false) OR coalesce(t.nfce, false)) = $1
+            AND EXISTS (SELECT 1 FROM cst_ibscbs c WHERE c.cst = substr(t.cclasstrib, 1, 3))
+          ORDER BY t.cclasstrib`,
+        [nota],
+      );
+      return r.rows;
+    };
+    const comNota = await codigos(true);
+    valido = comNota[0];
+    outroValido = comNota.find((c) => c.cst !== valido.cst)!;
+    semNota = (await codigos(false))[0];
+    if (!valido || !outroValido || !semNota) throw new Error("Clone sem codigos IBS/CBS suficientes");
+
+    for (const variavel of VARIAVEIS_IBSCBS) {
+      ambienteGuardado.set(variavel, process.env[variavel]);
+      delete process.env[variavel];
+    }
+
     produtos = novoServico();
+    consultas = new AthosService({} as never);
+    servicos.push(consultas);
   }, 30000);
 
   afterAll(async () => {
@@ -140,6 +187,10 @@ rodar("IT clone athos-teste: campos fiscais do produto", () => {
       );
       expect(sobras.rows[0].total).toBe(0);
     } finally {
+      for (const [variavel, valor] of ambienteGuardado) {
+        if (valor === undefined) delete process.env[variavel];
+        else process.env[variavel] = valor;
+      }
       for (const servico of servicos) {
         await (servico as { _pool: Pool | null })._pool?.end();
       }
@@ -190,6 +241,184 @@ rodar("IT clone athos-teste: campos fiscais do produto", () => {
       for (const coluna of ["tributacao", "tributacaonfe"]) expect(gravada[coluna]).not.toBe("00");
       for (const coluna of ["idcfopsaida", "cfopsat"]) expect(gravada[coluna]).not.toBe("5102");
       expect(resposta.origemPadraoFiscal).toBe("enviado");
+    });
+  });
+
+  const numeros = (gravada: Record<string, unknown>, esperado: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.entries(esperado).map(([coluna, valor]) => [
+        coluna,
+        typeof valor === "number" && gravada[coluna] !== null ? Number(gravada[coluna]) : gravada[coluna],
+      ]),
+    );
+
+  describe("campos novos", () => {
+    const criacao = () => ({
+      cstibscbs: valido.cst,
+      cclasstribibscbs: valido.cclasstrib,
+      ibsaliquota: ALIQUOTA_IBS_DE_TESTE,
+      cbsaliquota: ALIQUOTA_CBS_DE_TESTE,
+      utilizareducaoibscbs: true,
+      porcreducaoibs: 10,
+      porcreducaocbs: 20,
+      cest: "9999999",
+      ncmex: "99",
+      ncmtipo: 1,
+      idcfopsaidaiterestadual: "6999",
+      cfoptroca: "1999",
+      piscstnfe: "99",
+      cofinscstnfe: "98",
+      pisaliquota: 1.111,
+      pisaliquotanfe: 2.222,
+      cofinsaliquota: 3.333,
+      cofinsaliquotanfe: 4.444,
+      ipicst: "99",
+      ipisaida: 5.555,
+      codigoenquadramentoipi: "999",
+      codigobeneficiofiscal: "TESTE0001",
+      codigobeneficiofiscalnfe: "TESTE0002",
+      tributacaonfesimples: "90",
+      tributacaonfelucro: "91",
+    });
+    const edicao = () => ({
+      cstibscbs: outroValido.cst,
+      cclasstribibscbs: outroValido.cclasstrib,
+      ibsaliquota: ALIQUOTA_CBS_DE_TESTE,
+      cbsaliquota: ALIQUOTA_IBS_DE_TESTE,
+      utilizareducaoibscbs: true,
+      porcreducaoibs: 30,
+      porcreducaocbs: 40,
+      cest: "8888888",
+      ncmex: "88",
+      ncmtipo: 2,
+      idcfopsaidaiterestadual: "6998",
+      cfoptroca: "1998",
+      piscstnfe: "97",
+      cofinscstnfe: "96",
+      pisaliquota: 6.111,
+      pisaliquotanfe: 7.222,
+      cofinsaliquota: 8.333,
+      cofinsaliquotanfe: 9.444,
+      ipicst: "98",
+      ipisaida: 1.555,
+      codigoenquadramentoipi: "998",
+      codigobeneficiofiscal: "TESTE0003",
+      codigobeneficiofiscalnfe: "TESTE0004",
+      tributacaonfesimples: "92",
+      tributacaonfelucro: "93",
+    });
+
+    async function conferir(idproduto: number, esperado: Record<string, unknown>) {
+      expect(numeros(await linha(idproduto), esperado)).toEqual(esperado);
+      const lida = (await consultas.buscarProdutoPorId(idproduto)) as unknown as Record<string, unknown>;
+      expect(numeros(lida, esperado)).toEqual(esperado);
+    }
+
+    it("A1: criar e editar gravam cada campo novo, lido tambem pela consulta", async () => {
+      const { idproduto } = await criar(criacao());
+      await conferir(idproduto, criacao());
+
+      await produtos.editarProduto(idproduto, edicao());
+      await conferir(idproduto, edicao());
+    });
+
+    it("A2: CST ou classificacao invalidos dao 422 e nao gravam nada", async () => {
+      const inexistente = `${valido.cst}999`;
+      const r = await pg.query("SELECT 1 FROM ibscbs_cclasstrib WHERE cclasstrib = $1", [inexistente]);
+      expect(r.rows).toHaveLength(0);
+      const invalidos: Partial<CreateProdutoDto>[] = [
+        { cstibscbs: valido.cst, cclasstribibscbs: inexistente },
+        { cstibscbs: valido.cst, cclasstribibscbs: outroValido.cclasstrib },
+        { cstibscbs: valido.cst },
+        { cstibscbs: semNota.cst, cclasstribibscbs: semNota.cclasstrib },
+      ];
+      const { idproduto } = await criar();
+      const antes = await linha(idproduto);
+
+      for (const campos of invalidos) {
+        const nome = descricao();
+        await expect(
+          produtos.criarProduto({ descricaoproduto: nome, ...campos }),
+        ).rejects.toThrow(UnprocessableEntityException);
+        const criados = await pg.query("SELECT 1 FROM produto WHERE descricaoproduto = $1", [nome]);
+        expect(criados.rows).toHaveLength(0);
+
+        await expect(produtos.editarProduto(idproduto, campos)).rejects.toThrow(
+          UnprocessableEntityException,
+        );
+      }
+
+      expect(await linha(idproduto)).toEqual(antes);
+    });
+
+    it("A6: editar um campo nao muda nenhuma outra coluna", async () => {
+      const { idproduto } = await criar(criacao());
+      const semAuditoria = async () => {
+        const gravada = await linha(idproduto);
+        for (const coluna of COLUNAS_DE_AUDITORIA) delete gravada[coluna];
+        return gravada;
+      };
+
+      for (const [coluna, valor] of [
+        ["cest", "7777777"],
+        ["porcreducaoibs", 50],
+      ] as const) {
+        const antes = await semAuditoria();
+
+        await produtos.editarProduto(idproduto, { [coluna]: valor });
+
+        expect(await semAuditoria()).toEqual({ ...antes, [coluna]: valor });
+      }
+    });
+
+    it("A8: configuracao ausente, parcial, invalida e completa", async () => {
+      const vazio = { cstibscbs: null, cclasstribibscbs: null, ibsaliquota: 0, cbsaliquota: 0 };
+      const completa = {
+        ATHOS_PADRAO_IBSCBS_CST: valido.cst,
+        ATHOS_PADRAO_IBSCBS_CCLASSTRIB: valido.cclasstrib,
+        ATHOS_PADRAO_IBS_ALIQUOTA: String(ALIQUOTA_IBS_DE_TESTE),
+        ATHOS_PADRAO_CBS_ALIQUOTA: String(ALIQUOTA_CBS_DE_TESTE),
+      };
+      const casos: [Record<string, string>, Record<string, unknown>, string | null][] = [
+        [{}, vazio, "IBS/CBS sem configuracao"],
+        [{ ATHOS_PADRAO_IBSCBS_CST: valido.cst }, vazio, "IBS/CBS ignorada"],
+        [{ ...completa, ATHOS_PADRAO_IBSCBS_CCLASSTRIB: outroValido.cclasstrib }, vazio, "IBS/CBS ignorada"],
+        [
+          completa,
+          {
+            cstibscbs: valido.cst,
+            cclasstribibscbs: valido.cclasstrib,
+            ibsaliquota: ALIQUOTA_IBS_DE_TESTE,
+            cbsaliquota: ALIQUOTA_CBS_DE_TESTE,
+          },
+          null,
+        ],
+      ];
+
+      try {
+        for (const [ambiente, esperado, aviso] of casos) {
+          for (const variavel of VARIAVEIS_IBSCBS) delete process.env[variavel];
+          Object.assign(process.env, ambiente);
+
+          const resposta = await criar();
+
+          expect(numeros(await linha(resposta.idproduto), esperado)).toEqual(esperado);
+          const sobreIbs = resposta.avisos.filter((a) => a.includes("IBS/CBS"));
+          expect(sobreIbs).toEqual(aviso ? [expect.stringContaining(aviso)] : []);
+        }
+      } finally {
+        for (const variavel of VARIAVEIS_IBSCBS) delete process.env[variavel];
+      }
+    });
+
+    it("lookup: so classificacoes com NF-e ou NFC-e e os CSTs delas", async () => {
+      const { classificacoes, csts } = await consultas.buscarIbsCbs();
+
+      expect(classificacoes.every((c) => c.nfe || c.nfce)).toBe(true);
+      expect(classificacoes).toContainEqual(expect.objectContaining(valido));
+      expect(classificacoes.map((c) => c.cclasstrib)).not.toContain(semNota.cclasstrib);
+      expect(new Set(csts.map((c) => c.cst)).size).toBe(csts.length);
+      expect(csts.map((c) => c.cst).sort()).toEqual([...new Set(classificacoes.map((c) => c.cst))].sort());
     });
   });
 });
