@@ -12,6 +12,7 @@ import { UpdateProdutoDto } from "./dto/update-produto.dto";
 import { AthosDefaultsService } from "./athos-defaults.service";
 import { FISCAL_FIELDS } from "./athos-defaults.util";
 import { validarFkExiste } from "./athos-fk.util";
+import { derivarCustosCriacao } from "./athos-produto-custo.util";
 
 @Injectable()
 export class AthosProdutoService {
@@ -86,14 +87,18 @@ export class AthosProdutoService {
       };
 
       // Defaults de custo/caixa — Athos exige esses campos preenchidos.
-      // Valores minimos (0.01) e quantidade 1 quando o operador nao informar.
-      const COST_DEFAULTS: Partial<CreateProdutoDto> = {
-        valorcustocaixa: 0.01,
-        quantidadecaixa: 1,
-        valorcustounitario: 0.01,
-        custorealcaixa: 0.01,
-        custorealunitario: 0.01,
-      };
+      // Com algum custo informado, os demais custos e as margens sao derivados dele.
+      // Os valores minimos (0.01) valem apenas quando nenhum custo e informado.
+      const custosDerivados = derivarCustosCriacao(dto);
+      const COST_DEFAULTS: Partial<CreateProdutoDto> = custosDerivados
+        ? { quantidadecaixa: 1 }
+        : {
+            valorcustocaixa: 0.01,
+            quantidadecaixa: 1,
+            valorcustounitario: 0.01,
+            custorealcaixa: 0.01,
+            custorealunitario: 0.01,
+          };
 
       // Merge: operador prevalece sempre (D-01/D-02) — undefined OU null dispara default
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -126,13 +131,6 @@ export class AthosProdutoService {
           appliedDefaults[field] = defaultVal;
         }
       }
-
-      // Construir INSERT dinamicamente com o objeto merged (nao dto original — D-05/Task3)
-      // Campos fixos: descricaoproduto ($1), datacadastro (NOW() literal), idusuariocadastro ($2), idusuarioalteracao ($2)
-      const columns: string[] = ["descricaoproduto", "datacadastro", "idusuariocadastro", "idusuarioalteracao"];
-      const valuePlaceholders: string[] = ["$1", "NOW()", "$2", "$2"];
-      const params: unknown[] = [dto.descricaoproduto, sistemaUsuarioId];
-      let paramIndex = 3;
 
       // Allowlist ampliada com os campos de default (T-38-01: sem interpolacao de input)
       const optionalFields: (keyof CreateProdutoDto)[] = [
@@ -190,13 +188,29 @@ export class AthosProdutoService {
         "cfopsat",
       ];
 
-      // Iterar sobre merged (nao dto) para incluir valores de default aplicados
+      // Iterar sobre merged (nao dto) para incluir valores de default aplicados.
+      // O Map garante uma unica atribuicao por coluna.
+      const valores = new Map<string, unknown>();
       for (const field of optionalFields) {
         if (merged[field] !== undefined) {
-          columns.push(field);
-          valuePlaceholders.push(`$${paramIndex++}`);
-          params.push(merged[field]);
+          valores.set(field, merged[field]);
         }
+      }
+      // Chaves fixas no util: margemvenda2..6 e margemliquidavendaN nunca vem do chamador
+      for (const [coluna, valor] of Object.entries(custosDerivados ?? {})) {
+        valores.set(coluna, valor);
+      }
+
+      // Construir INSERT dinamicamente com o objeto merged (nao dto original — D-05/Task3)
+      // Campos fixos: descricaoproduto ($1), datacadastro (NOW() literal), idusuariocadastro ($2), idusuarioalteracao ($2)
+      const columns: string[] = ["descricaoproduto", "datacadastro", "idusuariocadastro", "idusuarioalteracao"];
+      const valuePlaceholders: string[] = ["$1", "NOW()", "$2", "$2"];
+      const params: unknown[] = [dto.descricaoproduto, sistemaUsuarioId];
+      let paramIndex = 3;
+      for (const [coluna, valor] of valores) {
+        columns.push(coluna);
+        valuePlaceholders.push(`$${paramIndex++}`);
+        params.push(valor);
       }
 
       const sql = `INSERT INTO produto (${columns.join(", ")}) VALUES (${valuePlaceholders.join(", ")}) RETURNING idproduto`;
@@ -215,6 +229,13 @@ export class AthosProdutoService {
               .join(", ")
           : "nenhum default necessario";
       this.logger.log(`criarProduto idproduto=${idproduto} defaults aplicados: ${appliedStr}`);
+
+      if (custosDerivados && Object.keys(custosDerivados).length > 0) {
+        const derivadosStr = Object.entries(custosDerivados)
+          .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
+          .join(", ");
+        this.logger.log(`criarProduto idproduto=${idproduto} custos derivados: ${derivadosStr}`);
+      }
 
       return { idproduto };
     } catch (err) {
