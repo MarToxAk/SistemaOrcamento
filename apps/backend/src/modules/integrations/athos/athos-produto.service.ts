@@ -15,6 +15,11 @@ import { AthosDefaultsService } from "./athos-defaults.service";
 import { FISCAL_FIELDS } from "./athos-defaults.util";
 import { validarFkExiste } from "./athos-fk.util";
 import {
+  COLUNAS_CONJUNTO,
+  escolherConjunto,
+  OrigemPadraoFiscal,
+} from "./athos-produto-fiscal.util";
+import {
   arredondar,
   DadosCustoDto,
   derivarCustosCriacao,
@@ -126,7 +131,16 @@ export class AthosProdutoService {
     }
   }
 
-  async criarProduto(dto: CreateProdutoDto): Promise<{ idproduto: number }> {
+  /**
+   * padroesAplicados traz os campos preenchidos por padrao (operacionais, custo minimo e
+   * fiscais), sem os custos e margens derivados do custo informado.
+   */
+  async criarProduto(dto: CreateProdutoDto): Promise<{
+    idproduto: number;
+    padroesAplicados: Record<string, unknown>;
+    origemPadraoFiscal: OrigemPadraoFiscal;
+    avisos: string[];
+  }> {
     const sistemaUsuarioId = this.getSistemaUsuarioId();
     const pool = this.getPool();
     const client: PoolClient = await pool.connect();
@@ -145,7 +159,7 @@ export class AthosProdutoService {
       await this.validarDescricaoUnica(client, dto.descricaoproduto);
 
       // === Aplicar defaults (D-03..D-13, OBSV-01) ===
-      // Buscar defaults fiscais do motor da Fase 37 (D-08, D-13 — nunca lanca excecao)
+      // Moda dos campos avulsos e contagem dos conjuntos fiscais (falha de leitura = 500)
       const fiscalDefaults = await this.defaultsService.getDefaults();
 
       // Defaults operacionais fixos (D-03..D-07) — mapa proprio da Fase 38 (D-10)
@@ -201,6 +215,34 @@ export class AthosProdutoService {
           merged[field] = defaultVal;
           appliedDefaults[field] = defaultVal;
         }
+      }
+
+      // Conjunto fiscal escolhido inteiro: o NCM que conta e o enviado, nao o da moda
+      const conjunto = escolherConjunto(
+        dto,
+        dto.ncm,
+        fiscalDefaults.gruposFiscais ?? [],
+      );
+      for (const [field, valor] of Object.entries(conjunto.valores)) {
+        if (merged[field] == null) {
+          merged[field] = valor;
+          appliedDefaults[field] = valor;
+        }
+      }
+
+      const avisos: string[] = [];
+      if (appliedDefaults.ncm !== undefined) {
+        avisos.push("NCM nao informado: foi presumido o NCM mais comum da loja, confira.");
+      }
+      if (conjunto.origem === "geral") {
+        avisos.push(
+          "Padrao fiscal geral aplicado (sem substituicao tributaria): confira a tributacao do produto.",
+        );
+      }
+      if (conjunto.semReferencia && COLUNAS_CONJUNTO.some((coluna) => merged[coluna] == null)) {
+        avisos.push(
+          "Nenhum produto ativo tem os valores fiscais enviados: o restante do conjunto fiscal ficou vazio.",
+        );
       }
 
       // Allowlist ampliada com os campos de default (T-38-01: sem interpolacao de input)
@@ -263,7 +305,8 @@ export class AthosProdutoService {
       // O Map garante uma unica atribuicao por coluna.
       const valores = new Map<string, unknown>();
       for (const field of optionalFields) {
-        if (merged[field] !== undefined) {
+        // null ou ausente fica fora do INSERT: vale o padrao da coluna
+        if (merged[field] !== undefined && merged[field] !== null) {
           valores.set(field, merged[field]);
         }
       }
@@ -308,7 +351,12 @@ export class AthosProdutoService {
         this.logger.log(`criarProduto idproduto=${idproduto} custos derivados: ${derivadosStr}`);
       }
 
-      return { idproduto };
+      return {
+        idproduto,
+        padroesAplicados: appliedDefaults,
+        origemPadraoFiscal: conjunto.origem,
+        avisos,
+      };
     } catch (err) {
       this.logger.error(`Erro ao criar produto: ${err}`);
       if (

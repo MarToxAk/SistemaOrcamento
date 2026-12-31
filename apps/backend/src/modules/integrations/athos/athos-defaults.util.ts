@@ -1,4 +1,6 @@
-// Tipos locais — sem imports externos (funcao pura, zero dependencias NestJS)
+// Funcao pura, zero dependencias NestJS
+import type { GrupoFiscal } from "./athos-produto-fiscal.util";
+
 export type RawValue = string | number | boolean | null;
 export type RawRow = Record<string, RawValue>;
 
@@ -8,19 +10,13 @@ export const DEFAULTS_MIN_SAMPLE = 5;
 
 // Allowlists exportadas as const (D-05) — fonte de verdade unica dos campos de moda
 // D-06: statusproduto e vendeproduto NAO entram nestas allowlists — default fixo da Fase 38
+// ICMS, tributacao, CSOSN e CFOP ficam de fora: saem em conjunto de athos-produto-fiscal.util
 export const FISCAL_FIELDS = [
-  "icms",
-  "icmsnfe",
-  "tributacao",
-  "tributacaonfe",
-  "codigocsosn",
-  "codigocsosnnfe",
   "origem",
   "origemnfe",
   "tipoitem",
   "piscst",
   "cofinscst",
-  "idcfopsaida",
   "ncm",
 ] as const;
 
@@ -35,19 +31,14 @@ export const STOCK_FIELDS = ["controlaestoque", "baixarestoque"] as const;
  */
 export interface ProductDefaults {
   // Campos fiscais — opcionais (omitidos quando sem moda, D-08)
-  icms?: string;
-  icmsnfe?: string;
-  tributacao?: string;
-  tributacaonfe?: string;
-  codigocsosn?: string;
-  codigocsosnnfe?: string;
   origem?: number;
   origemnfe?: number;
   tipoitem?: string;
   piscst?: string;
   cofinscst?: string;
-  idcfopsaida?: string;
   ncm?: string;
+  /** Contagem dos conjuntos fiscais dos produtos ativos, usada por escolherConjunto. */
+  gruposFiscais?: GrupoFiscal[];
   // Campos de estoque — sempre presentes (fallback false, D-07)
   controlaestoque: boolean;
   baixarestoque: boolean;
