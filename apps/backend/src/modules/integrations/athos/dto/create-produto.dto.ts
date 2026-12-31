@@ -428,6 +428,16 @@ export class CreateProdutoDto {
   @Max(100)
   cofinsaliquotanfe?: number;
 
+  @ApiPropertyOptional({
+    description: "Aliquota de IPI na entrada (0 a 100). Entra no custo real e nas margens",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  ipi?: number;
+
   @ApiPropertyOptional({ description: "CST do IPI (2 digitos)" })
   @IsOptional()
   @IsString()
