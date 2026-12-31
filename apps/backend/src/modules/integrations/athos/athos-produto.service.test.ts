@@ -478,6 +478,141 @@ describe("AthosProdutoService", () => {
 
       expect(getInsertColValue(insertSql, insertParams, "iddeposito")).toBe(1);
     });
+
+    // === Custos e margens derivados do custo informado (261231-e27) ===
+
+    async function criarECapturar(dto: Parameters<AthosProdutoService["criarProduto"]>[0]) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = { query: jest.fn(), release: jest.fn() };
+      pool.connect = jest.fn().mockResolvedValue(client);
+      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] }); // INSERT
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const logSpy = jest.spyOn((service as any)["logger"], "log").mockImplementation(() => {});
+
+      await service.criarProduto(dto);
+
+      const insertCall = client.query.mock.calls.find(([sql]: [string]) =>
+        String(sql).toUpperCase().includes("INSERT INTO"),
+      );
+      expect(insertCall).toBeDefined();
+      const sql = String(insertCall[0]);
+      const params = insertCall[1] as unknown[];
+      return {
+        col: (name: string) => getInsertColValue(sql, params, name),
+        columns: sql.split("VALUES")[0].match(/\(([^)]+)\)/)![1].split(", "),
+        logs: logSpy.mock.calls.map((args) => String(args[0])),
+      };
+    }
+
+    it("CUSTO-01: caixa 78, quantidade 5 e preco 70.2 -> custos 15.6 e margens calculadas", async () => {
+      const { col, logs } = await criarECapturar({
+        descricaoproduto: "Papel A4",
+        valorcustocaixa: 78,
+        quantidadecaixa: 5,
+        valorvenda1: 70.2,
+      });
+
+      expect(col("valorcustocaixa")).toBe(78);
+      expect(col("valorcustounitario")).toBe(15.6);
+      expect(col("custorealcaixa")).toBe(78);
+      expect(col("custorealunitario")).toBe(15.6);
+      expect(col("margemvenda1")).toBe(350);
+      expect(col("margemliquidavenda1")).toBe(0.78);
+
+      expect(logs.find((msg) => msg.includes("defaults aplicados"))).not.toContain("custo");
+      expect(logs.find((msg) => msg.includes("custos derivados"))).toContain("custorealunitario=15.6");
+    });
+
+    it("CUSTO-02: margem usa o custo unitario sem arredondamento", async () => {
+      const { col } = await criarECapturar({
+        descricaoproduto: "Papel A4",
+        valorcustocaixa: 1,
+        quantidadecaixa: 3,
+        valorvenda1: 1,
+      });
+
+      expect(col("custorealunitario")).toBe(0.333);
+      expect(col("margemvenda1")).toBe(200);
+      expect(col("margemliquidavenda1")).toBe(0.67);
+    });
+
+    it("CUSTO-03: so valorcustounitario -> deriva caixa e custos reais", async () => {
+      const { col } = await criarECapturar({
+        descricaoproduto: "Papel A4",
+        valorcustounitario: 2.5,
+        quantidadecaixa: 4,
+      });
+
+      expect(col("valorcustocaixa")).toBe(10);
+      expect(col("custorealcaixa")).toBe(10);
+      expect(col("custorealunitario")).toBe(2.5);
+    });
+
+    it("CUSTO-04: sem quantidade -> quantidadecaixa 1 registrada como default", async () => {
+      const { col, logs } = await criarECapturar({ descricaoproduto: "Papel A4", valorcustocaixa: 12 });
+
+      expect(col("quantidadecaixa")).toBe(1);
+      expect(col("valorcustounitario")).toBe(12);
+      expect(col("custorealunitario")).toBe(12);
+      expect(logs.find((msg) => msg.includes("defaults aplicados"))).toContain("quantidadecaixa=1");
+    });
+
+    it("CUSTO-05: custorealunitario explicito prevalece e define o custo real da caixa", async () => {
+      const { col } = await criarECapturar({
+        descricaoproduto: "Papel A4",
+        valorcustocaixa: 78,
+        quantidadecaixa: 5,
+        custorealunitario: 20,
+      });
+
+      expect(col("custorealunitario")).toBe(20);
+      expect(col("custorealcaixa")).toBe(100);
+      expect(col("valorcustounitario")).toBe(15.6);
+    });
+
+    it("CUSTO-06: so custorealunitario -> deriva os demais custos", async () => {
+      const { col } = await criarECapturar({
+        descricaoproduto: "Papel A4",
+        custorealunitario: 4,
+        quantidadecaixa: 2,
+      });
+
+      expect(col("custorealcaixa")).toBe(8);
+      expect(col("valorcustocaixa")).toBe(8);
+      expect(col("valorcustounitario")).toBe(4);
+    });
+
+    it("CUSTO-07: sem nenhum custo -> custos 0.01 e nenhuma coluna de margem", async () => {
+      const { col, columns } = await criarECapturar({ descricaoproduto: "Papel A4", valorvenda1: 10 });
+
+      expect(col("valorcustocaixa")).toBe(0.01);
+      expect(col("valorcustounitario")).toBe(0.01);
+      expect(col("custorealcaixa")).toBe(0.01);
+      expect(col("custorealunitario")).toBe(0.01);
+      expect(col("quantidadecaixa")).toBe(1);
+      expect(columns.filter((c) => c.startsWith("margem"))).toEqual([]);
+    });
+
+    it("CUSTO-08: margemvenda1 explicita prevalece e cada coluna aparece uma vez", async () => {
+      const { col, columns } = await criarECapturar({
+        descricaoproduto: "Papel A4",
+        valorcustocaixa: 10,
+        valorvenda1: 20,
+        valorvenda2: 30,
+        margemvenda1: 99,
+      });
+
+      expect(col("margemvenda1")).toBe(99);
+      expect(columns.filter((c) => c === "margemvenda1")).toHaveLength(1);
+      expect(col("margemvenda2")).toBe(200);
+      expect(col("margemliquidavenda1")).toBe(0.5);
+      expect(col("margemliquidavenda2")).toBe(0.67);
+      for (const n of [3, 4, 5, 6]) {
+        expect(columns).not.toContain(`margemvenda${n}`);
+        expect(columns).not.toContain(`margemliquidavenda${n}`);
+      }
+    });
   });
 
   describe("editarProduto", () => {
