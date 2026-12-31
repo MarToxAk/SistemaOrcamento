@@ -173,3 +173,130 @@ export function escolherConjunto(
     ? { valores: doNcm, origem: "ncm", semReferencia: false }
     : { valores: { ...CONJUNTO_GERAL }, origem: "geral", semReferencia: false };
 }
+
+/** Colunas fiscais aceitas na criacao e na edicao alem das que o Athos ja recebia. */
+export const CAMPOS_FISCAIS_NOVOS = [
+  "cstibscbs",
+  "cclasstribibscbs",
+  "ibsaliquota",
+  "cbsaliquota",
+  "utilizareducaoibscbs",
+  "porcreducaoibs",
+  "porcreducaocbs",
+  "cest",
+  "ncmex",
+  "ncmtipo",
+  "idcfopsaidaiterestadual",
+  "cfoptroca",
+  "piscstnfe",
+  "cofinscstnfe",
+  "pisaliquota",
+  "pisaliquotanfe",
+  "cofinsaliquota",
+  "cofinsaliquotanfe",
+  "ipicst",
+  "ipisaida",
+  "codigoenquadramentoipi",
+  "codigobeneficiofiscal",
+  "codigobeneficiofiscalnfe",
+  "tributacaonfesimples",
+  "tributacaonfelucro",
+] as const;
+
+const CFOP_VENDA_ESTADUAL = "5102";
+const CFOP_VENDA_INTERESTADUAL = "6102";
+
+/**
+ * Padroes dos demais campos na criacao, calculados dos valores ja montados (enviados, moda e
+ * conjunto). Quem chama aplica so onde o campo esta vazio. Os campos que e melhor deixar vazios
+ * do que errar (CEST, EX do NCM, CST e enquadramento de IPI, beneficio, CFOP de troca) nao tem
+ * padrao, e IBS/CBS so vem da configuracao.
+ */
+export function padroesFiscais(atual: Record<string, unknown>): {
+  valores: Record<string, unknown>;
+  /** A venda nao e 5102 e nenhum CFOP interestadual foi informado. */
+  semCfopInterestadual: boolean;
+} {
+  const valores: Record<string, unknown> = {
+    pisaliquota: 0,
+    pisaliquotanfe: 0,
+    cofinsaliquota: 0,
+    cofinsaliquotanfe: 0,
+    ncmtipo: 0,
+    utilizareducaoibscbs: false,
+    porcreducaoibs: 0,
+    porcreducaocbs: 0,
+  };
+  const espelhar = (origem: string, ...destinos: string[]) => {
+    const valor = atual[origem];
+    if (valor === null || valor === undefined) return;
+    for (const destino of destinos) valores[destino] = valor;
+  };
+  espelhar("piscst", "piscstnfe");
+  espelhar("cofinscst", "cofinscstnfe");
+  espelhar("tributacaonfe", "tributacaonfesimples", "tributacaonfelucro");
+
+  const estadual = atual.idcfopsaida === CFOP_VENDA_ESTADUAL;
+  if (estadual) valores.idcfopsaidaiterestadual = CFOP_VENDA_INTERESTADUAL;
+  return {
+    valores,
+    semCfopInterestadual:
+      !estadual &&
+      (atual.idcfopsaidaiterestadual === null || atual.idcfopsaidaiterestadual === undefined),
+  };
+}
+
+export type ValoresIbsCbs = {
+  cstibscbs: string;
+  cclasstribibscbs: string;
+  ibsaliquota: number;
+  cbsaliquota: number;
+};
+
+export type PadraoIbsCbs =
+  | { estado: "ausente" | "parcial" | "invalido" }
+  | { estado: "ok"; valores: ValoresIbsCbs };
+
+/**
+ * Padrao opcional de IBS/CBS. Nenhum valor fiscal fica no codigo: as quatro variaveis vem do
+ * ambiente, todas ou nenhuma. A existencia dos codigos e conferida no banco por quem chama.
+ */
+export function lerPadraoIbsCbs(env: Record<string, string | undefined>): PadraoIbsCbs {
+  const [cst, cclasstrib, ibs, cbs] = [
+    env.ATHOS_PADRAO_IBSCBS_CST,
+    env.ATHOS_PADRAO_IBSCBS_CCLASSTRIB,
+    env.ATHOS_PADRAO_IBS_ALIQUOTA,
+    env.ATHOS_PADRAO_CBS_ALIQUOTA,
+  ].map((valor) => (valor ?? "").trim());
+
+  const definidas = [cst, cclasstrib, ibs, cbs].filter((valor) => valor !== "").length;
+  if (definidas === 0) return { estado: "ausente" };
+  if (definidas < 4) return { estado: "parcial" };
+
+  const aliquotaValida = (valor: string) => /^\d+(\.\d+)?$/.test(valor) && Number(valor) <= 100;
+  if (
+    !/^\d{3}$/.test(cst) ||
+    !/^\d{6}$/.test(cclasstrib) ||
+    !aliquotaValida(ibs) ||
+    !aliquotaValida(cbs)
+  ) {
+    return { estado: "invalido" };
+  }
+  return {
+    estado: "ok",
+    valores: {
+      cstibscbs: cst,
+      cclasstribibscbs: cclasstrib,
+      ibsaliquota: Number(ibs),
+      cbsaliquota: Number(cbs),
+    },
+  };
+}
+
+/** Percentual de reducao acima de 0 so com utilizareducaoibscbs = true. */
+export function problemaReducao(utiliza: unknown, porcIbs: unknown, porcCbs: unknown): string | null {
+  const temReducao = Number(porcIbs ?? 0) > 0 || Number(porcCbs ?? 0) > 0;
+  return temReducao && utiliza !== true
+    ? "porcreducaoibs ou porcreducaocbs acima de 0 exige utilizareducaoibscbs = true"
+    : null;
+}

@@ -65,16 +65,35 @@ export class ProdutoController {
     return this.athosService.buscarMarcas();
   }
 
+  @ApiOperation({ summary: "Lookup de CSTs e classificacoes de IBS/CBS do Athos" })
+  @ApiOkResponse({
+    description:
+      "{ classificacoes: { cclasstrib, cst, descricao, nfe, nfce }[], csts: { cst, descricao }[] }, " +
+      "somente classificacoes validas para NF-e ou NFC-e",
+  })
+  @Get("lookup/ibscbs")
+  async lookupIbsCbs() {
+    this.logger.log("lookupIbsCbs");
+    return this.athosService.buscarIbsCbs();
+  }
+
   @ApiOperation({
     summary: "Criar produto no Athos",
     description:
       "Os custos omitidos (valorcustocaixa, valorcustounitario, custorealcaixa, custorealunitario) sao " +
       "derivados do custo informado e de quantidadecaixa, e margemvendaN e margemliquidavendaN sao " +
       "calculadas para os precos valorvenda1 a valorvenda6 enviados. margemvenda1 enviada prevalece. " +
-      "Sem nenhum custo informado, os custos sao gravados como 0.01 e nenhuma margem e gravada.",
+      "Sem nenhum custo informado, os custos sao gravados como 0.01 e nenhuma margem e gravada. " +
+      "ICMS, tributacao, CSOSN e CFOP de saida sao escolhidos em conjunto: pelos valores enviados, " +
+      "pelo conjunto dominante do NCM enviado ou pelo conjunto geral sem substituicao tributaria. " +
+      "IBS/CBS so e preenchido quando enviado ou configurado no ambiente. A edicao nao aplica " +
+      "padrao. CST e classificacao de IBS/CBS vao juntos e a classificacao deve ser do CST (422).",
   })
   @ApiBody({ type: CreateProdutoDto })
-  @ApiOkResponse({ description: "{ idproduto: number }" })
+  @ApiOkResponse({
+    description:
+      "{ idproduto: number, padroesAplicados: {}, origemPadraoFiscal: enviado | ncm | geral, avisos: string[] }",
+  })
   @ApiConflictResponse({ description: "Ja existe um produto com a mesma descricao (informa o idproduto)" })
   @Post()
   async criarProduto(@Body() dto: CreateProdutoDto) {
