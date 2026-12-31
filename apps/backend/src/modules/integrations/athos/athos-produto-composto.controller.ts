@@ -17,6 +17,7 @@ import {
   ApiOperation,
   ApiParam,
   ApiSecurity,
+  ApiServiceUnavailableResponse,
   ApiTags,
 } from "@nestjs/swagger";
 import { AthosProdutoCompostoService } from "./athos-produto-composto.service";
@@ -88,6 +89,9 @@ export class ProdutoCompostoController {
     description:
       "Componente criado com sucesso. Retorna { idprodutocomposto: number, recalculoCompostos: [] }.",
   })
+  @ApiServiceUnavailableResponse({
+    description: "Produtos em uso no Athos: nada foi gravado, tentar de novo em instantes",
+  })
   @Post(":idprodutomaster/composicao")
   async adicionarComponente(
     @Param("idprodutomaster", ParseIntPipe) idprodutomaster: number,
@@ -123,6 +127,9 @@ export class ProdutoCompostoController {
   @ApiBody({ type: UpdateProdutoCompostoDto })
   @ApiOkResponse({
     description: "Componente atualizado. Retorna { idprodutocomposto: number, recalculoCompostos: [] }.",
+  })
+  @ApiServiceUnavailableResponse({
+    description: "Produtos em uso no Athos: nada foi gravado, tentar de novo em instantes",
   })
   @Patch(":idprodutomaster/composicao/:idprodutodetail")
   async atualizarQuantidade(
@@ -161,6 +168,9 @@ export class ProdutoCompostoController {
   })
   @ApiOkResponse({
     description: "Componente removido. Retorna { removed: true, recalculoCompostos: [] }.",
+  })
+  @ApiServiceUnavailableResponse({
+    description: "Produtos em uso no Athos: nada foi gravado, tentar de novo em instantes",
   })
   @Delete(":idprodutomaster/composicao/:idprodutodetail")
   async removerComponente(
@@ -218,6 +228,9 @@ export class ProdutoCompostoController {
   @ApiBody({ type: AplicarRecalculoCompostosDto })
   @ApiOkResponse({ description: "{ idproduto: number, recalculoCompostos: [] }" })
   @ApiConflictResponse({ description: "custoNovo confirmado difere do calculado" })
+  @ApiServiceUnavailableResponse({
+    description: "Produtos em uso no Athos: nada foi gravado, tentar de novo em instantes",
+  })
   @Post(":idproduto/recalculo-compostos")
   @HttpCode(200)
   async aplicarRecalculoCompostos(

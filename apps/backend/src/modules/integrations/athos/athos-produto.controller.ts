@@ -18,6 +18,7 @@ import {
   ApiParam,
   ApiQuery,
   ApiSecurity,
+  ApiServiceUnavailableResponse,
   ApiTags,
 } from "@nestjs/swagger";
 import { AthosService } from "./athos.service";
@@ -115,6 +116,9 @@ export class ProdutoController {
   @ApiBody({ type: UpdateProdutoDto })
   @ApiOkResponse({ description: "{ idproduto: number, recalculoCompostos?: [] }" })
   @ApiConflictResponse({ description: "Outro produto ja usa a nova descricao (informa o idproduto)" })
+  @ApiServiceUnavailableResponse({
+    description: "Produtos em uso no Athos: nada foi gravado, tentar de novo em instantes",
+  })
   @Patch(":idproduto")
   async editarProduto(
     @Param("idproduto", ParseIntPipe) id: number,
