@@ -1,5 +1,9 @@
 import { Test, TestingModule } from "@nestjs/testing";
-import { InternalServerErrorException, UnprocessableEntityException } from "@nestjs/common";
+import {
+  ConflictException,
+  InternalServerErrorException,
+  UnprocessableEntityException,
+} from "@nestjs/common";
 import { AthosProdutoService } from "./athos-produto.service";
 import { AthosDefaultsService } from "./athos-defaults.service";
 
@@ -82,7 +86,9 @@ describe("AthosProdutoService", () => {
       pool.connect = jest.fn().mockResolvedValue(client);
 
       // Sem FK opcionais informados: apenas o INSERT
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       const result = await service.criarProduto({ descricaoproduto: "Papel A4" });
 
@@ -96,7 +102,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
 
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 99 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 99 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4" });
 
@@ -137,7 +145,9 @@ describe("AthosProdutoService", () => {
         code: "23503",
         constraint: "fk_produto_fornecedo_forneced",
       });
-      client.query.mockRejectedValue(fkError);
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockRejectedValue(fkError);
 
       let caughtError: Error | undefined;
       try {
@@ -160,7 +170,9 @@ describe("AthosProdutoService", () => {
         code: "23503",
         constraint: "fk_produto_relations_funciona",
       });
-      client.query.mockRejectedValue(fkError);
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockRejectedValue(fkError);
 
       let caughtError: Error | undefined;
       try {
@@ -179,7 +191,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
 
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 1 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 1 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4" });
 
@@ -200,6 +214,7 @@ describe("AthosProdutoService", () => {
         .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] }) // FK departamento
         .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] }) // FK grupo
         .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] }) // FK marca
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
         .mockResolvedValueOnce({ rows: [{ idproduto: 55 }] }); // INSERT
 
       await service.criarProduto({
@@ -241,7 +256,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4" });
 
@@ -261,7 +278,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4" });
 
@@ -282,7 +301,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({ icms: "NAO", tributacao: "60" });
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4" });
 
@@ -302,7 +323,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4" });
 
@@ -322,7 +345,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       const result = await service.criarProduto({ descricaoproduto: "Papel A4" });
 
@@ -334,7 +359,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       // Operador envia statusproduto=false explicitamente — deve prevalecer sobre o default true
       await service.criarProduto({ descricaoproduto: "Papel A4", statusproduto: false });
@@ -355,7 +382,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4", controlaestoque: false });
 
@@ -375,7 +404,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4", baixarestoque: false });
 
@@ -395,7 +426,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4", estoqueloja: "0" });
 
@@ -414,7 +447,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const logSpy = jest.spyOn((service as any)["logger"], "log").mockImplementation(() => {});
@@ -434,7 +469,9 @@ describe("AthosProdutoService", () => {
       pool.connect = jest.fn().mockResolvedValue(client);
       // Motor sem moda fiscal — sem defaults fiscais a aplicar
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const logSpy = jest.spyOn((service as any)["logger"], "log").mockImplementation(() => {});
@@ -465,7 +502,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4", iddeposito: 1 });
 
@@ -485,7 +524,9 @@ describe("AthosProdutoService", () => {
       const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] }); // INSERT
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] }); // INSERT
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const logSpy = jest.spyOn((service as any)["logger"], "log").mockImplementation(() => {});
@@ -613,6 +654,24 @@ describe("AthosProdutoService", () => {
         expect(columns).not.toContain(`margemliquidavenda${n}`);
       }
     });
+
+    it("DUP-C1: criar com descricao existente -> 409 sem INSERT", async () => {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = { query: jest.fn(), release: jest.fn() };
+      pool.connect = jest.fn().mockResolvedValue(client);
+      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 123 }] });
+      const descricao = "Papel A4 'Branco'";
+
+      const promessa = service.criarProduto({ descricaoproduto: descricao });
+
+      await expect(promessa).rejects.toBeInstanceOf(ConflictException);
+      await expect(promessa).rejects.toThrow("Ja existe um produto com esta descricao (idproduto 123)");
+      expect(client.query).toHaveBeenCalledTimes(1);
+      const [sql, params] = client.query.mock.calls[0];
+      expect(String(sql)).toBe("SELECT idproduto FROM produto WHERE descricaoproduto = $1 LIMIT 1");
+      expect(params).toEqual([descricao]);
+      expect(client.release).toHaveBeenCalled();
+    });
   });
 
   describe("editarProduto", () => {
@@ -646,6 +705,7 @@ describe("AthosProdutoService", () => {
 
       client.query
         .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] })
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
         .mockResolvedValueOnce({ rowCount: 1 });
 
       await service.editarProduto(10, { descricaoproduto: "Novo", ncm: "48025590" });
@@ -715,6 +775,7 @@ describe("AthosProdutoService", () => {
 
       client.query
         .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] })
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
         .mockResolvedValueOnce({ rowCount: 1 });
 
       await service.editarProduto(3, { descricaoproduto: "Teste" });
@@ -758,6 +819,7 @@ describe("AthosProdutoService", () => {
 
       client.query
         .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] })
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
         .mockResolvedValueOnce({ rowCount: 1 });
 
       await service.editarProduto(1, { descricaoproduto: "Check" });
@@ -783,6 +845,7 @@ describe("AthosProdutoService", () => {
 
       client.query
         .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] })
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
         .mockResolvedValueOnce({ rowCount: 1 });
 
       await service.editarProduto(7, { descricaoproduto: "Teste" });
@@ -1004,6 +1067,63 @@ describe("AthosProdutoService", () => {
 
       expect(sql).not.toMatch(/custo|margem/i);
       expect(params).toEqual([1, "48025590", "x", 7]);
+    });
+
+    // === Descricao repetida (261231-e27) ===
+
+    function prepararClient(...resultados: unknown[]) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = { query: jest.fn(), release: jest.fn() };
+      pool.connect = jest.fn().mockResolvedValue(client);
+      for (const resultado of resultados) client.query.mockResolvedValueOnce(resultado);
+      return client;
+    }
+
+    const sqlsDe = (client: { query: jest.Mock }) =>
+      client.query.mock.calls.map(([sql]: [string]) => String(sql));
+
+    it("DUP-E1: renomear para a descricao de outro produto -> 409 sem UPDATE", async () => {
+      const client = prepararClient({ rows: [linhaProduto] }, { rows: [{ idproduto: 321 }] });
+
+      const promessa = service.editarProduto(7, { descricaoproduto: "Caneta Azul" });
+
+      await expect(promessa).rejects.toBeInstanceOf(ConflictException);
+      await expect(promessa).rejects.toThrow("idproduto 321");
+      expect(client.query).toHaveBeenCalledTimes(2);
+      const [sql, params] = client.query.mock.calls[1];
+      expect(String(sql)).toBe(
+        "SELECT idproduto FROM produto WHERE descricaoproduto = $1 AND idproduto <> $2 LIMIT 1",
+      );
+      expect(params).toEqual(["Caneta Azul", 7]);
+      expect(sqlsDe(client).some((q) => q.startsWith("UPDATE"))).toBe(false);
+      expect(client.release).toHaveBeenCalled();
+    });
+
+    it("DUP-E2: reenviar a descricao atual nao consulta duplicidade", async () => {
+      const client = prepararClient({ rows: [linhaProduto] }, { rowCount: 1 });
+
+      await service.editarProduto(7, { descricaoproduto: "Papel A4" });
+
+      expect(client.query).toHaveBeenCalledTimes(2);
+      expect(sqlsDe(client)[1]).toMatch(/^UPDATE produto SET/);
+    });
+
+    it("DUP-E3: descricao nova e livre -> consulta e grava", async () => {
+      const client = prepararClient({ rows: [linhaProduto] }, { rows: [] }, { rowCount: 1 });
+
+      await service.editarProduto(7, { descricaoproduto: "Papel A3" });
+
+      expect(client.query).toHaveBeenCalledTimes(3);
+      expect(sqlsDe(client)[1]).toMatch(/descricaoproduto = \$1 AND idproduto <> \$2/);
+      expect(sqlsDe(client)[2]).toMatch(/^UPDATE produto SET/);
+    });
+
+    it("DUP-E4: edicao sem descricao nao consulta duplicidade", async () => {
+      const client = prepararClient({ rows: [linhaProduto] }, { rowCount: 1 });
+
+      await service.editarProduto(7, { observacao: "x" });
+
+      expect(client.query).toHaveBeenCalledTimes(2);
     });
   });
 
