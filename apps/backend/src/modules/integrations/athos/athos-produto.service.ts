@@ -12,7 +12,7 @@ import { UpdateProdutoDto } from "./dto/update-produto.dto";
 import { AthosDefaultsService } from "./athos-defaults.service";
 import { FISCAL_FIELDS } from "./athos-defaults.util";
 import { validarFkExiste } from "./athos-fk.util";
-import { derivarCustosCriacao } from "./athos-produto-custo.util";
+import { derivarCustosCriacao, derivarCustosEdicao, LinhaAtual } from "./athos-produto-custo.util";
 
 @Injectable()
 export class AthosProdutoService {
@@ -274,14 +274,18 @@ export class AthosProdutoService {
     const pool = this.getPool();
     const client: PoolClient = await pool.connect();
     try {
-      // Verificar que o produto existe
-      const exists = await client.query(
-        "SELECT 1 FROM produto WHERE idproduto = $1 LIMIT 1",
+      // Verificar que o produto existe e ler os valores atuais de custo e preco
+      const exists = await client.query<LinhaAtual & { descricaoproduto?: string | null }>(
+        "SELECT descricaoproduto, valorcustocaixa, quantidadecaixa, valorcustounitario, " +
+          "custorealcaixa, custorealunitario, imposto, ipi, frete, outroimposto, valorst, " +
+          "valorvenda1, valorvenda2, valorvenda3, valorvenda4, valorvenda5, valorvenda6 " +
+          "FROM produto WHERE idproduto = $1 LIMIT 1",
         [idproduto],
       );
       if (exists.rows.length === 0) {
         throw new NotFoundException(`Produto ${idproduto} nao encontrado`);
       }
+      const atual = exists.rows[0];
 
       // Pre-validacao FK: departamento, grupo, marca (apenas para IDs informados)
       if (dto.iddepartamento !== undefined) {
@@ -295,6 +299,8 @@ export class AthosProdutoService {
       }
 
       // Construir UPDATE dinamicamente
+      // O Map garante uma unica atribuicao por coluna (o PostgreSQL rejeita a repetida)
+      const valores = new Map<string, unknown>();
       const setClauses: string[] = [];
       const params: unknown[] = [];
       let paramIndex = 1;
@@ -325,9 +331,17 @@ export class AthosProdutoService {
       ]);
       for (const [key, value] of Object.entries(dto)) {
         if (value !== undefined && ALLOWED_UPDATE_FIELDS.has(key)) {
-          setClauses.push(`"${key}" = $${paramIndex++}`);
-          params.push(value);
+          valores.set(key, value);
         }
+      }
+      // Custos e margens dependentes do preco/custo alterado (chaves fixas no util)
+      const derivados = derivarCustosEdicao(dto, atual);
+      for (const [coluna, valor] of Object.entries(derivados)) {
+        if (!valores.has(coluna)) valores.set(coluna, valor);
+      }
+      for (const [coluna, valor] of valores) {
+        setClauses.push(`"${coluna}" = $${paramIndex++}`);
+        params.push(valor);
       }
 
       if (setClauses.length === 1) {
@@ -344,7 +358,8 @@ export class AthosProdutoService {
       );
 
       this.logger.log(
-        `editarProduto idproduto=${idproduto} campos=[${Object.keys(dto).join(",")}] idusuario=${sistemaUsuarioId}`,
+        `editarProduto idproduto=${idproduto} campos=[${Object.keys(dto).join(",")}] ` +
+          `derivados=[${Object.keys(derivados).join(",")}] idusuario=${sistemaUsuarioId}`,
       );
 
       return { idproduto };

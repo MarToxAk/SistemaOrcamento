@@ -28,6 +28,9 @@ export type LinhaCusto = {
 
 type Precos = { [K in `valorvenda${Nivel}`]?: Numerico };
 
+/** Colunas lidas da linha atual do produto para recalcular na edicao. */
+export type LinhaAtual = LinhaCusto & Precos & { custorealunitario?: Numerico };
+
 export type DadosCustoDto = Precos & {
   valorcustocaixa?: Numerico;
   quantidadecaixa?: Numerico;
@@ -94,6 +97,19 @@ export function calcularMargens(
   };
 }
 
+/**
+ * Custo unitario vigente quando a edicao nao muda o custo. Prefere o custo da caixa,
+ * sem arredondamento e correto mesmo em linhas com custorealunitario 0.01 gravado.
+ */
+function custoUnitarioAtual(atual: LinhaAtual): number | null {
+  const caixa = toNumber(atual.valorcustocaixa);
+  const realCaixa = calcularCustoRealCaixa(atual);
+  if (caixa !== null && caixa > 0 && realCaixa !== null) {
+    return realCaixa / quantidadeEfetiva(atual.quantidadecaixa);
+  }
+  return toNumber(atual.custorealunitario);
+}
+
 function atribuirMargens(
   destino: Record<string, number | null>,
   nivel: Nivel,
@@ -151,6 +167,84 @@ export function derivarCustosCriacao(dto: DadosCustoDto): Record<string, number 
   }
   // Margem explicita do operador prevalece
   if (dto.margemvenda1 != null) delete derivados.margemvenda1;
+
+  return derivados;
+}
+
+/**
+ * Colunas a derivar na edicao, a partir do DTO parcial e da linha atual do produto.
+ * Nunca devolve uma coluna enviada pelo chamador; objeto vazio quando nao ha o que derivar.
+ */
+export function derivarCustosEdicao(
+  dto: DadosCustoDto,
+  atual: LinhaAtual,
+): Record<string, number | null> {
+  const caixaInformada = toNumber(dto.valorcustocaixa);
+  const quantidadeInformada = toNumber(dto.quantidadecaixa);
+  const unitarioInformado = toNumber(dto.valorcustounitario);
+  const realCaixaInformado = toNumber(dto.custorealcaixa);
+  const realUnitarioInformado = toNumber(dto.custorealunitario);
+  const quantidade = quantidadeEfetiva(quantidadeInformada ?? atual.quantidadecaixa);
+
+  const baseCaixa =
+    caixaInformada ??
+    (unitarioInformado !== null
+      ? unitarioInformado * quantidade
+      : toNumber(atual.valorcustocaixa));
+  const mudouTabela =
+    caixaInformada !== null || quantidadeInformada !== null || unitarioInformado !== null;
+
+  const derivados: Record<string, number | null> = {};
+  let custoMudou = false;
+  let custoUnitario: number | null = null;
+
+  if (mudouTabela && baseCaixa !== null) {
+    const realCaixa =
+      realCaixaInformado ??
+      (realUnitarioInformado !== null ? realUnitarioInformado * quantidade : null) ??
+      calcularCustoRealCaixa({
+        ...atual,
+        valorcustocaixa: baseCaixa,
+        quantidadecaixa: quantidade,
+      }) ??
+      baseCaixa;
+    custoUnitario = realUnitarioInformado ?? realCaixa / quantidade;
+    custoMudou = true;
+
+    if (caixaInformada === null && unitarioInformado !== null) {
+      derivados.valorcustocaixa = paraColuna(baseCaixa, CASAS_CUSTO);
+    }
+    derivados.valorcustounitario = paraColuna(baseCaixa / quantidade, CASAS_CUSTO);
+    derivados.custorealcaixa = paraColuna(realCaixa, CASAS_CUSTO);
+    derivados.custorealunitario = paraColuna(custoUnitario, CASAS_CUSTO);
+  } else if (realCaixaInformado !== null) {
+    custoUnitario = realUnitarioInformado ?? realCaixaInformado / quantidade;
+    custoMudou = true;
+    derivados.custorealunitario = paraColuna(custoUnitario, CASAS_CUSTO);
+  } else if (realUnitarioInformado !== null) {
+    custoUnitario = realUnitarioInformado;
+    custoMudou = true;
+    derivados.custorealcaixa = paraColuna(realUnitarioInformado * quantidade, CASAS_CUSTO);
+  } else {
+    custoUnitario = custoUnitarioAtual(atual);
+  }
+
+  for (const nivel of NIVEIS_PRECO) {
+    const precoEnviado = dto[`valorvenda${nivel}`];
+    if (precoEnviado !== undefined) {
+      atribuirMargens(derivados, nivel, precoEnviado, custoUnitario);
+    } else if (custoMudou) {
+      const precoAtual = toNumber(atual[`valorvenda${nivel}`]);
+      if (precoAtual !== null && precoAtual > 0) {
+        atribuirMargens(derivados, nivel, precoAtual, custoUnitario);
+      }
+    }
+  }
+
+  // Colunas enviadas pelo chamador prevalecem (inclui margemvenda1 explicita)
+  for (const coluna of Object.keys(derivados)) {
+    if (dto[coluna as keyof DadosCustoDto] !== undefined) delete derivados[coluna];
+  }
 
   return derivados;
 }
