@@ -929,6 +929,82 @@ describe("AthosProdutoService", () => {
       expect(updateSql).not.toMatch(/chaveArbitrariaNaoPermitida/i);
       expect(updateParams).not.toContain("hack");
     });
+
+    // === Recalculo de custos e margens na edicao (261231-e27) ===
+
+    const linhaProduto = {
+      descricaoproduto: "Papel A4",
+      valorcustocaixa: "78.000",
+      quantidadecaixa: "5.000",
+      valorcustounitario: "15.600",
+      custorealcaixa: "78.000",
+      custorealunitario: "15.600",
+      imposto: null,
+      ipi: "0.00",
+      frete: null,
+      outroimposto: null,
+      valorst: null,
+      valorvenda1: "70.200",
+      valorvenda2: "21.060",
+      valorvenda3: "22.620",
+      valorvenda4: null,
+      valorvenda5: "0.000",
+      valorvenda6: null,
+    };
+
+    async function editarECapturar(dto: Parameters<AthosProdutoService["editarProduto"]>[1]) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = { query: jest.fn(), release: jest.fn() };
+      pool.connect = jest.fn().mockResolvedValue(client);
+      client.query
+        .mockResolvedValueOnce({ rows: [linhaProduto] })
+        .mockResolvedValueOnce({ rowCount: 1 });
+
+      await service.editarProduto(7, dto);
+
+      expect(client.query).toHaveBeenCalledTimes(2);
+      const [selectSql] = client.query.mock.calls[0];
+      const [sql, params] = client.query.mock.calls[1];
+      return { selectSql: String(selectSql), sql: String(sql), params: params as unknown[] };
+    }
+
+    it("CUSTO-E1: so o preco -> UPDATE com as margens do nivel 1 e sem colunas de custo", async () => {
+      const { selectSql, sql, params } = await editarECapturar({ valorvenda1: 78 });
+
+      expect(selectSql).toMatch(/SELECT .*valorcustocaixa.*valorvenda6 FROM produto/);
+      expect(sql).toBe(
+        'UPDATE produto SET idusuarioalteracao = $1, "valorvenda1" = $2, "margemvenda1" = $3, ' +
+          '"margemliquidavenda1" = $4 WHERE idproduto = $5',
+      );
+      expect(params).toEqual([1, 78, 400, 0.8, 7]);
+    });
+
+    it("CUSTO-E2: custo da caixa -> UPDATE com custos derivados e margens", async () => {
+      const { sql, params } = await editarECapturar({ valorcustocaixa: 100 });
+
+      expect(sql).toBe(
+        'UPDATE produto SET idusuarioalteracao = $1, "valorcustocaixa" = $2, "valorcustounitario" = $3, ' +
+          '"custorealcaixa" = $4, "custorealunitario" = $5, "margemvenda1" = $6, "margemliquidavenda1" = $7, ' +
+          '"margemvenda2" = $8, "margemliquidavenda2" = $9, "margemvenda3" = $10, ' +
+          '"margemliquidavenda3" = $11 WHERE idproduto = $12',
+      );
+      expect(params).toEqual([1, 100, 20, 100, 20, 251, 0.72, 5.3, 0.05, 13.1, 0.12, 7]);
+    });
+
+    it("CUSTO-E3: margemvenda1 explicita com mudanca de custo aparece uma unica vez", async () => {
+      const { sql, params } = await editarECapturar({ valorcustocaixa: 100, margemvenda1: 99 });
+
+      expect(sql.match(/"margemvenda1"/g)).toHaveLength(1);
+      expect(params).toContain(99);
+      expect(params).not.toContain(251);
+    });
+
+    it("CUSTO-E4: edicao apenas descritiva nao escreve custo nem margem", async () => {
+      const { sql, params } = await editarECapturar({ ncm: "48025590", observacao: "x" });
+
+      expect(sql).not.toMatch(/custo|margem/i);
+      expect(params).toEqual([1, "48025590", "x", 7]);
+    });
   });
 
   describe("alterarStatusProduto", () => {
