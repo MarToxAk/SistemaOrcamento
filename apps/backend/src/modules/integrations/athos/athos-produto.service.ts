@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   InternalServerErrorException,
   Logger,
@@ -12,6 +13,7 @@ import { UpdateProdutoDto } from "./dto/update-produto.dto";
 import { AthosDefaultsService } from "./athos-defaults.service";
 import { FISCAL_FIELDS } from "./athos-defaults.util";
 import { validarFkExiste } from "./athos-fk.util";
+import { derivarCustosCriacao, derivarCustosEdicao, LinhaAtual } from "./athos-produto-custo.util";
 
 @Injectable()
 export class AthosProdutoService {
@@ -56,6 +58,27 @@ export class AthosProdutoService {
     return id;
   }
 
+  /**
+   * O Athos recusa descricao repetida, mas o banco nao tem indice unico.
+   * Comparacao exata como no Athos, incluindo produtos inativos.
+   */
+  private async validarDescricaoUnica(
+    client: PoolClient,
+    descricao: string,
+    idprodutoIgnorado?: number,
+  ): Promise<void> {
+    const ignorar = idprodutoIgnorado !== undefined;
+    const result = await client.query<{ idproduto: number }>(
+      `SELECT idproduto FROM produto WHERE descricaoproduto = $1${ignorar ? " AND idproduto <> $2" : ""} LIMIT 1`,
+      ignorar ? [descricao, idprodutoIgnorado] : [descricao],
+    );
+    if (result.rows.length > 0) {
+      throw new ConflictException(
+        `Ja existe um produto com esta descricao (idproduto ${result.rows[0].idproduto})`,
+      );
+    }
+  }
+
   async criarProduto(dto: CreateProdutoDto): Promise<{ idproduto: number }> {
     const sistemaUsuarioId = this.getSistemaUsuarioId();
     const pool = this.getPool();
@@ -72,6 +95,8 @@ export class AthosProdutoService {
         await validarFkExiste(client, "produto_marca", "idmarca", dto.idmarca, "Marca");
       }
 
+      await this.validarDescricaoUnica(client, dto.descricaoproduto);
+
       // === Aplicar defaults (D-03..D-13, OBSV-01) ===
       // Buscar defaults fiscais do motor da Fase 37 (D-08, D-13 — nunca lanca excecao)
       const fiscalDefaults = await this.defaultsService.getDefaults();
@@ -86,14 +111,18 @@ export class AthosProdutoService {
       };
 
       // Defaults de custo/caixa — Athos exige esses campos preenchidos.
-      // Valores minimos (0.01) e quantidade 1 quando o operador nao informar.
-      const COST_DEFAULTS: Partial<CreateProdutoDto> = {
-        valorcustocaixa: 0.01,
-        quantidadecaixa: 1,
-        valorcustounitario: 0.01,
-        custorealcaixa: 0.01,
-        custorealunitario: 0.01,
-      };
+      // Com algum custo informado, os demais custos e as margens sao derivados dele.
+      // Os valores minimos (0.01) valem apenas quando nenhum custo e informado.
+      const custosDerivados = derivarCustosCriacao(dto);
+      const COST_DEFAULTS: Partial<CreateProdutoDto> = custosDerivados
+        ? { quantidadecaixa: 1 }
+        : {
+            valorcustocaixa: 0.01,
+            quantidadecaixa: 1,
+            valorcustounitario: 0.01,
+            custorealcaixa: 0.01,
+            custorealunitario: 0.01,
+          };
 
       // Merge: operador prevalece sempre (D-01/D-02) — undefined OU null dispara default
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -126,13 +155,6 @@ export class AthosProdutoService {
           appliedDefaults[field] = defaultVal;
         }
       }
-
-      // Construir INSERT dinamicamente com o objeto merged (nao dto original — D-05/Task3)
-      // Campos fixos: descricaoproduto ($1), datacadastro (NOW() literal), idusuariocadastro ($2), idusuarioalteracao ($2)
-      const columns: string[] = ["descricaoproduto", "datacadastro", "idusuariocadastro", "idusuarioalteracao"];
-      const valuePlaceholders: string[] = ["$1", "NOW()", "$2", "$2"];
-      const params: unknown[] = [dto.descricaoproduto, sistemaUsuarioId];
-      let paramIndex = 3;
 
       // Allowlist ampliada com os campos de default (T-38-01: sem interpolacao de input)
       const optionalFields: (keyof CreateProdutoDto)[] = [
@@ -190,13 +212,29 @@ export class AthosProdutoService {
         "cfopsat",
       ];
 
-      // Iterar sobre merged (nao dto) para incluir valores de default aplicados
+      // Iterar sobre merged (nao dto) para incluir valores de default aplicados.
+      // O Map garante uma unica atribuicao por coluna.
+      const valores = new Map<string, unknown>();
       for (const field of optionalFields) {
         if (merged[field] !== undefined) {
-          columns.push(field);
-          valuePlaceholders.push(`$${paramIndex++}`);
-          params.push(merged[field]);
+          valores.set(field, merged[field]);
         }
+      }
+      // Chaves fixas no util: margemvenda2..6 e margemliquidavendaN nunca vem do chamador
+      for (const [coluna, valor] of Object.entries(custosDerivados ?? {})) {
+        valores.set(coluna, valor);
+      }
+
+      // Construir INSERT dinamicamente com o objeto merged (nao dto original — D-05/Task3)
+      // Campos fixos: descricaoproduto ($1), datacadastro (NOW() literal), idusuariocadastro ($2), idusuarioalteracao ($2)
+      const columns: string[] = ["descricaoproduto", "datacadastro", "idusuariocadastro", "idusuarioalteracao"];
+      const valuePlaceholders: string[] = ["$1", "NOW()", "$2", "$2"];
+      const params: unknown[] = [dto.descricaoproduto, sistemaUsuarioId];
+      let paramIndex = 3;
+      for (const [coluna, valor] of valores) {
+        columns.push(coluna);
+        valuePlaceholders.push(`$${paramIndex++}`);
+        params.push(valor);
       }
 
       const sql = `INSERT INTO produto (${columns.join(", ")}) VALUES (${valuePlaceholders.join(", ")}) RETURNING idproduto`;
@@ -216,11 +254,19 @@ export class AthosProdutoService {
           : "nenhum default necessario";
       this.logger.log(`criarProduto idproduto=${idproduto} defaults aplicados: ${appliedStr}`);
 
+      if (custosDerivados && Object.keys(custosDerivados).length > 0) {
+        const derivadosStr = Object.entries(custosDerivados)
+          .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
+          .join(", ");
+        this.logger.log(`criarProduto idproduto=${idproduto} custos derivados: ${derivadosStr}`);
+      }
+
       return { idproduto };
     } catch (err) {
       this.logger.error(`Erro ao criar produto: ${err}`);
       if (
         err instanceof BadRequestException ||
+        err instanceof ConflictException ||
         err instanceof UnprocessableEntityException ||
         err instanceof NotFoundException
       ) {
@@ -253,14 +299,18 @@ export class AthosProdutoService {
     const pool = this.getPool();
     const client: PoolClient = await pool.connect();
     try {
-      // Verificar que o produto existe
-      const exists = await client.query(
-        "SELECT 1 FROM produto WHERE idproduto = $1 LIMIT 1",
+      // Verificar que o produto existe e ler os valores atuais de custo e preco
+      const exists = await client.query<LinhaAtual & { descricaoproduto?: string | null }>(
+        "SELECT descricaoproduto, valorcustocaixa, quantidadecaixa, valorcustounitario, " +
+          "custorealcaixa, custorealunitario, imposto, ipi, frete, outroimposto, valorst, " +
+          "valorvenda1, valorvenda2, valorvenda3, valorvenda4, valorvenda5, valorvenda6 " +
+          "FROM produto WHERE idproduto = $1 LIMIT 1",
         [idproduto],
       );
       if (exists.rows.length === 0) {
         throw new NotFoundException(`Produto ${idproduto} nao encontrado`);
       }
+      const atual = exists.rows[0];
 
       // Pre-validacao FK: departamento, grupo, marca (apenas para IDs informados)
       if (dto.iddepartamento !== undefined) {
@@ -273,7 +323,14 @@ export class AthosProdutoService {
         await validarFkExiste(client, "produto_marca", "idmarca", dto.idmarca, "Marca");
       }
 
+      // So ao renomear: produtos que ja compartilham descricao continuam editaveis
+      if (dto.descricaoproduto != null && dto.descricaoproduto !== atual.descricaoproduto) {
+        await this.validarDescricaoUnica(client, dto.descricaoproduto, idproduto);
+      }
+
       // Construir UPDATE dinamicamente
+      // O Map garante uma unica atribuicao por coluna (o PostgreSQL rejeita a repetida)
+      const valores = new Map<string, unknown>();
       const setClauses: string[] = [];
       const params: unknown[] = [];
       let paramIndex = 1;
@@ -304,9 +361,17 @@ export class AthosProdutoService {
       ]);
       for (const [key, value] of Object.entries(dto)) {
         if (value !== undefined && ALLOWED_UPDATE_FIELDS.has(key)) {
-          setClauses.push(`"${key}" = $${paramIndex++}`);
-          params.push(value);
+          valores.set(key, value);
         }
+      }
+      // Custos e margens dependentes do preco/custo alterado (chaves fixas no util)
+      const derivados = derivarCustosEdicao(dto, atual);
+      for (const [coluna, valor] of Object.entries(derivados)) {
+        if (!valores.has(coluna)) valores.set(coluna, valor);
+      }
+      for (const [coluna, valor] of valores) {
+        setClauses.push(`"${coluna}" = $${paramIndex++}`);
+        params.push(valor);
       }
 
       if (setClauses.length === 1) {
@@ -323,7 +388,8 @@ export class AthosProdutoService {
       );
 
       this.logger.log(
-        `editarProduto idproduto=${idproduto} campos=[${Object.keys(dto).join(",")}] idusuario=${sistemaUsuarioId}`,
+        `editarProduto idproduto=${idproduto} campos=[${Object.keys(dto).join(",")}] ` +
+          `derivados=[${Object.keys(derivados).join(",")}] idusuario=${sistemaUsuarioId}`,
       );
 
       return { idproduto };
@@ -331,6 +397,7 @@ export class AthosProdutoService {
       this.logger.error(`Erro ao editar produto: ${err}`);
       if (
         err instanceof BadRequestException ||
+        err instanceof ConflictException ||
         err instanceof UnprocessableEntityException ||
         err instanceof NotFoundException
       ) {
