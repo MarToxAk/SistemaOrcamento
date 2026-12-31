@@ -7,6 +7,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -301,4 +302,173 @@ export class CreateProdutoDto {
   @IsInt()
   origemnfe?: number;
 
+  // Campos fiscais e de IBS/CBS (261231-iuu): sem exemplo, nenhum valor fiscal e sugerido
+
+  @ApiPropertyOptional({ description: "CST de IBS/CBS (3 digitos), junto com cclasstribibscbs. Ver lookup/ibscbs" })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{3}$/)
+  cstibscbs?: string;
+
+  @ApiPropertyOptional({ description: "Classificacao tributaria de IBS/CBS (6 digitos) do CST informado. Ver lookup/ibscbs" })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{6}$/)
+  cclasstribibscbs?: string;
+
+  @ApiPropertyOptional({ description: "Aliquota de IBS (0 a 100)" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  ibsaliquota?: number;
+
+  @ApiPropertyOptional({ description: "Aliquota de CBS (0 a 100)" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  cbsaliquota?: number;
+
+  @ApiPropertyOptional({ description: "Indica se ha reducao de IBS/CBS" })
+  @IsOptional()
+  @IsBoolean()
+  utilizareducaoibscbs?: boolean;
+
+  @ApiPropertyOptional({ description: "Percentual de reducao do IBS (0 a 100). Acima de 0 exige utilizareducaoibscbs" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  porcreducaoibs?: number;
+
+  @ApiPropertyOptional({ description: "Percentual de reducao da CBS (0 a 100). Acima de 0 exige utilizareducaoibscbs" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  porcreducaocbs?: number;
+
+  @ApiPropertyOptional({ description: "CEST (7 digitos)" })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{7}$/)
+  cest?: string;
+
+  @ApiPropertyOptional({ description: "Excecao (EX) do NCM" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  ncmex?: string;
+
+  @ApiPropertyOptional({ description: "Tipo do NCM" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  ncmtipo?: number;
+
+  @ApiPropertyOptional({ description: "CFOP de saida interestadual (4 digitos comecando com 6)" })
+  @IsOptional()
+  @IsString()
+  @Matches(/^6\d{3}$/)
+  idcfopsaidaiterestadual?: string;
+
+  @ApiPropertyOptional({ description: "CFOP de troca (4 digitos)" })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}$/)
+  cfoptroca?: string;
+
+  @ApiPropertyOptional({ description: "CST do PIS na NF-e (2 digitos)" })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{2}$/)
+  piscstnfe?: string;
+
+  @ApiPropertyOptional({ description: "CST do COFINS na NF-e (2 digitos)" })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{2}$/)
+  cofinscstnfe?: string;
+
+  @ApiPropertyOptional({ description: "Aliquota de PIS (0 a 100)" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  pisaliquota?: number;
+
+  @ApiPropertyOptional({ description: "Aliquota de PIS na NF-e (0 a 100)" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  pisaliquotanfe?: number;
+
+  @ApiPropertyOptional({ description: "Aliquota de COFINS (0 a 100)" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  cofinsaliquota?: number;
+
+  @ApiPropertyOptional({ description: "Aliquota de COFINS na NF-e (0 a 100)" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  cofinsaliquotanfe?: number;
+
+  @ApiPropertyOptional({ description: "CST do IPI (2 digitos)" })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{2}$/)
+  ipicst?: string;
+
+  @ApiPropertyOptional({ description: "Aliquota de IPI na saida (0 a 100)" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  ipisaida?: number;
+
+  @ApiPropertyOptional({ description: "Codigo de enquadramento do IPI (3 digitos)" })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{3}$/)
+  codigoenquadramentoipi?: string;
+
+  @ApiPropertyOptional({ description: "Codigo de beneficio fiscal" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  codigobeneficiofiscal?: string;
+
+  @ApiPropertyOptional({ description: "Codigo de beneficio fiscal na NF-e" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  codigobeneficiofiscalnfe?: string;
+
+  @ApiPropertyOptional({ description: "Tributacao na NF-e para destinatario do Simples (2 digitos)" })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{2}$/)
+  tributacaonfesimples?: string;
+
+  @ApiPropertyOptional({ description: "Tributacao na NF-e para destinatario de lucro real ou presumido (2 digitos)" })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{2}$/)
+  tributacaonfelucro?: string;
 }
