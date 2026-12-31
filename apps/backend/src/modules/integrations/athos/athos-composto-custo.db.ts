@@ -15,6 +15,7 @@ import {
   planejarRecalculo,
   PlanoRecalculo,
 } from "./athos-composto-custo.util";
+import { ComposicaoMudouError } from "./athos-composto-trava";
 import { DadosCustoDto, LinhaCusto, NIVEIS_PRECO } from "./athos-produto-custo.util";
 
 const COLUNAS_LEITURA = [
@@ -53,17 +54,44 @@ export async function carregarComposicao(client: PoolClient): Promise<LinhaCompo
   return result.rows;
 }
 
-/** Linhas de produto por id. Com travar, segura as linhas ate o fim da transacao. */
+/**
+ * "escrita" para as linhas que podem ser gravadas, "leitura" para as que so entram na conta.
+ * NOWAIT: linha em uso por outra sessao falha na hora, sem fila e sem deadlock.
+ */
+export type TravaDeLinha = "escrita" | "leitura";
+
+const CLAUSULA_TRAVA: Record<TravaDeLinha, string> = {
+  escrita: " ORDER BY idproduto FOR UPDATE NOWAIT",
+  leitura: " ORDER BY idproduto FOR SHARE NOWAIT",
+};
+
+/** Trava o produto ate o fim da transacao; false quando ele nao existe. */
+export async function travarProduto(client: PoolClient, idproduto: number): Promise<boolean> {
+  const result = await client.query(
+    "SELECT 1 FROM produto WHERE idproduto = $1 FOR UPDATE NOWAIT",
+    [idproduto],
+  );
+  return result.rows.length > 0;
+}
+
+/** Falha quando a composicao gravada ja nao e a lida antes das travas de linha. */
+async function conferirComposicao(client: PoolClient, lida: LinhaComposicao[]): Promise<void> {
+  // Mesma consulta e mesma ordem: basta comparar as linhas serializadas
+  if (JSON.stringify(await carregarComposicao(client)) !== JSON.stringify(lida)) {
+    throw new ComposicaoMudouError();
+  }
+}
+
+/** Linhas de produto por id. Com trava, segura as linhas ate o fim da transacao. */
 export async function carregarProdutos(
   client: PoolClient,
   ids: number[],
-  travar = false,
+  trava?: TravaDeLinha,
 ): Promise<Map<number, LinhaProdutoComposto>> {
   if (ids.length === 0) return new Map();
-  // ORDER BY mantem a mesma ordem de travamento entre transacoes concorrentes
   const result = await client.query<LinhaProdutoComposto>(
     `SELECT ${COLUNAS_LEITURA} FROM produto WHERE idproduto = ANY($1::int[])` +
-      (travar ? " ORDER BY idproduto FOR UPDATE" : ""),
+      (trava ? CLAUSULA_TRAVA[trava] : ""),
     [ids],
   );
   return new Map(result.rows.map((linha) => [linha.idproduto, linha]));
@@ -88,9 +116,12 @@ export async function planejarNoBanco(
 
   let produtos: Map<number, LinhaProdutoComposto>;
   if (travar) {
-    // Somente os compostos que podem ser gravados sao travados
-    produtos = await carregarProdutos(client, avaliados, true);
-    for (const [id, linha] of await carregarProdutos(client, [...demais])) produtos.set(id, linha);
+    // Todos os custos usados na conta ficam parados ate o COMMIT
+    produtos = await carregarProdutos(client, avaliados, "escrita");
+    for (const [id, linha] of await carregarProdutos(client, [...demais], "leitura")) {
+      produtos.set(id, linha);
+    }
+    await conferirComposicao(client, escopo.composicaoDepois);
   } else {
     produtos = await carregarProdutos(client, [...avaliados, ...demais]);
   }

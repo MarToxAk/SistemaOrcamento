@@ -1204,8 +1204,10 @@ describe("AthosProdutoService", () => {
       expect(textos.indexOf("BEGIN")).toBeGreaterThanOrEqual(0);
       expect(textos.indexOf("BEGIN")).toBeLessThan(primeiroUpdate);
       expect(textos[textos.length - 1]).toBe("COMMIT");
-      const trava = client.chamadas.find((c) => c.sql.endsWith("FOR UPDATE"))!;
-      expect(trava.sql).toMatch(/ORDER BY idproduto FOR UPDATE$/);
+      const trava = client.chamadas.find((c) =>
+        c.sql.endsWith("ORDER BY idproduto FOR UPDATE NOWAIT"),
+      )!;
+      expect(trava.sql).toMatch(/ORDER BY idproduto FOR UPDATE NOWAIT$/);
       expect(trava.params[0]).toEqual([KIT, KIT_SUPERIOR]);
     });
 
