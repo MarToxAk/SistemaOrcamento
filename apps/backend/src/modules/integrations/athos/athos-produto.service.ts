@@ -59,6 +59,7 @@ const CHAVES_DE_CUSTO: Record<keyof DadosCustoDto, true> = {
   custorealcaixa: true,
   custorealunitario: true,
   margemvenda1: true,
+  ipi: true,
 };
 
 function mudaCustoOuMargem(dados: DadosCustoDto): boolean {
