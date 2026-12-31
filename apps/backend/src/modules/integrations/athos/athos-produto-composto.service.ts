@@ -152,23 +152,21 @@ export class AthosProdutoCompostoService {
   }
 
   /**
-   * Recalcula o master e tudo acima dele apos uma mudanca de composicao,
-   * dentro da transacao do chamador.
+   * Planeja o recalculo do master e de tudo acima dele apos uma mudanca de composicao, dentro
+   * da transacao do chamador. Quem grava e o chamador, com plano.escritas.
    */
-  private async recalcularAposComposicao(
+  private async planejarAposComposicao(
     client: PoolClient,
     idprodutomaster: number,
     composicaoAntes: LinhaComposicao[],
   ): Promise<PlanoRecalculo> {
-    const plano = await planejarNoBanco(client, {
+    return planejarNoBanco(client, {
       idprodutoOrigem: idprodutomaster,
       avaliarOrigem: true,
       composicaoAntes,
       composicaoDepois: await carregarComposicao(client),
       travar: true,
     });
-    await gravarRecalculo(client, plano.escritas);
-    return plano;
   }
 
   async listarPorMaster(idprodutomaster: number): Promise<ComposicaoItem[]> {
@@ -218,20 +216,22 @@ export class AthosProdutoCompostoService {
   /**
    * Adiciona um componente (detail) ao kit (master) em produto_composto.
    *
-   * Sequência de guardas (todos dentro de BEGIN/COMMIT):
+   * Sequência, dentro de comTravaDeCustos (uma transacao por tentativa):
    *   1. Auto-referência: master == detail -> 422 (antes de tocar o banco)
-   *   2. validarFkExiste master em produto -> 422
-   *   3. validarFkExiste detail em produto -> 422
-   *   4. detail inativo (statusproduto=false) -> 422
-   *   5. par (master,detail) já existente -> 409 (SELECT antes do INSERT — ÚNICA proteção, spike b)
-   *   6. Contar componentes do master (ehPrimeiro = count == 0)
-   *   7. INSERT INTO produto_composto (idprodutomaster, idprodutodetail, quantidade)
+   *   2. Travar o produto master
+   *   3. validarFkExiste master em produto -> 422
+   *   4. validarFkExiste detail em produto -> 422
+   *   5. detail inativo (statusproduto=false) -> 422
+   *   6. par (master,detail) já existente -> 409 (SELECT antes do INSERT — ÚNICA proteção, spike b)
+   *   7. Contar componentes do master (ehPrimeiro = count == 0)
+   *   8. INSERT INTO produto_composto (idprodutomaster, idprodutodetail, quantidade)
    *      VALUES ($1,$2,$3) RETURNING idprodutocomposto
-   *   8. Se ehPrimeiro: UPDATE produto SET usaprodutocomposto = true WHERE idproduto = $1
-   *   9. Recalcular o custo do master e dos compostos acima
-   *  10. COMMIT; retornar { idprodutocomposto, recalculoCompostos }
+   *   9. Planejar o recalculo do master e dos compostos acima (trava as linhas usadas)
+   *  10. Se ehPrimeiro: UPDATE produto SET usaprodutocomposto = true WHERE idproduto = $1
+   *  11. Gravar o recalculo; retornar { idprodutocomposto, recalculoCompostos }
    *
-   * Em qualquer erro: ROLLBACK + mapPgWriteError (sempre lança).
+   * O primeiro UPDATE em produto segura conf_inicial ate o COMMIT, por isso vem depois de todas
+   * as travas. Em qualquer erro: ROLLBACK (no helper) + mapPgWriteError (sempre lança).
    */
   async adicionarComponente(
     idprodutomaster: number,
@@ -246,68 +246,77 @@ export class AthosProdutoCompostoService {
 
     const client: PoolClient = await this.getPool().connect();
     try {
-      await client.query("BEGIN");
+      const gravar = async () => {
+        await travarProduto(client, idprodutomaster);
 
-      // 2. Validar existência do master em produto
-      await validarFkExiste(client, "produto", "idproduto", idprodutomaster, "Produto master");
+        // Validar existência do master em produto
+        await validarFkExiste(client, "produto", "idproduto", idprodutomaster, "Produto master");
 
-      // 3. Validar existência do detail em produto (sem FK no banco — spike b)
-      await validarFkExiste(client, "produto", "idproduto", dto.idprodutodetail, "Produto detail");
+        // Validar existência do detail em produto (sem FK no banco — spike b)
+        await validarFkExiste(client, "produto", "idproduto", dto.idprodutodetail, "Produto detail");
 
-      // 4. Verificar se detail está ativo
-      const detalheStatus = await client.query<{ statusproduto: boolean }>(
-        `SELECT statusproduto FROM produto WHERE idproduto = $1`,
-        [dto.idprodutodetail],
-      );
-      if (detalheStatus.rows[0]?.statusproduto === false) {
-        throw new UnprocessableEntityException(
-          `Produto detail ${dto.idprodutodetail} esta inativo (statusproduto=false) e nao pode compor um kit`,
+        // Verificar se detail está ativo
+        const detalheStatus = await client.query<{ statusproduto: boolean }>(
+          `SELECT statusproduto FROM produto WHERE idproduto = $1`,
+          [dto.idprodutodetail],
         );
-      }
+        if (detalheStatus.rows[0]?.statusproduto === false) {
+          throw new UnprocessableEntityException(
+            `Produto detail ${dto.idprodutodetail} esta inativo (statusproduto=false) e nao pode compor um kit`,
+          );
+        }
 
-      // 5. Pre-checagem de duplicata (NUNCA remover — nao ha UNIQUE no banco, spike b)
-      const duplicata = await client.query(
-        `SELECT 1 FROM produto_composto WHERE idprodutomaster = $1 AND idprodutodetail = $2 LIMIT 1`,
-        [idprodutomaster, dto.idprodutodetail],
-      );
-      if (duplicata.rows.length > 0) {
-        throw new ConflictException(
-          `Par (idprodutomaster=${idprodutomaster}, idprodutodetail=${dto.idprodutodetail}) ja existe em produto_composto`,
+        // Pre-checagem de duplicata (NUNCA remover — nao ha UNIQUE no banco, spike b)
+        const duplicata = await client.query(
+          `SELECT 1 FROM produto_composto WHERE idprodutomaster = $1 AND idprodutodetail = $2 LIMIT 1`,
+          [idprodutomaster, dto.idprodutodetail],
         );
-      }
+        if (duplicata.rows.length > 0) {
+          throw new ConflictException(
+            `Par (idprodutomaster=${idprodutomaster}, idprodutodetail=${dto.idprodutodetail}) ja existe em produto_composto`,
+          );
+        }
 
-      // 6. Contar componentes atuais do master (para decidir flag usaprodutocomposto)
-      const countResult = await client.query<{ total: number }>(
-        `SELECT count(*)::int AS total FROM produto_composto WHERE idprodutomaster = $1`,
-        [idprodutomaster],
-      );
-      const ehPrimeiro = (countResult.rows[0]?.total ?? 0) === 0;
-      const composicaoAntes = await carregarComposicao(client);
-
-      // 7. INSERT com colunas literais fixas + parametros $1,$2,$3 (T-40-01 anti-injection)
-      //    PK serial via RETURNING — NUNCA MAX+1 (decisao 2026-06-29)
-      const insertResult = await client.query<{ idprodutocomposto: number }>(
-        `INSERT INTO produto_composto (idprodutomaster, idprodutodetail, quantidade)
-         VALUES ($1, $2, $3)
-         RETURNING idprodutocomposto`,
-        [idprodutomaster, dto.idprodutodetail, dto.quantidade],
-      );
-      const idprodutocomposto = insertResult.rows[0].idprodutocomposto;
-
-      // 8. Se primeiro componente, ativar flag usaprodutocomposto no master (COMP-05)
-      //    dentro da MESMA transacao (T-40-04 atomicidade)
-      if (ehPrimeiro) {
-        await client.query(
-          `UPDATE produto SET usaprodutocomposto = true WHERE idproduto = $1`,
+        // Contar componentes atuais do master (para decidir flag usaprodutocomposto)
+        const countResult = await client.query<{ total: number }>(
+          `SELECT count(*)::int AS total FROM produto_composto WHERE idprodutomaster = $1`,
           [idprodutomaster],
         );
-      }
+        const ehPrimeiro = (countResult.rows[0]?.total ?? 0) === 0;
+        const composicaoAntes = await carregarComposicao(client);
 
-      const plano = await this.recalcularAposComposicao(client, idprodutomaster, composicaoAntes);
+        // INSERT com colunas literais fixas + parametros $1,$2,$3 (T-40-01 anti-injection)
+        // PK serial via RETURNING — NUNCA MAX+1 (decisao 2026-06-29)
+        const insertResult = await client.query<{ idprodutocomposto: number }>(
+          `INSERT INTO produto_composto (idprodutomaster, idprodutodetail, quantidade)
+           VALUES ($1, $2, $3)
+           RETURNING idprodutocomposto`,
+          [idprodutomaster, dto.idprodutodetail, dto.quantidade],
+        );
+        const idprodutocomposto = insertResult.rows[0].idprodutocomposto;
 
-      await client.query("COMMIT");
+        const plano = await this.planejarAposComposicao(client, idprodutomaster, composicaoAntes);
+
+        // Se primeiro componente, ativar flag usaprodutocomposto no master (COMP-05)
+        // dentro da MESMA transacao (T-40-04 atomicidade)
+        if (ehPrimeiro) {
+          await client.query(
+            `UPDATE produto SET usaprodutocomposto = true WHERE idproduto = $1`,
+            [idprodutomaster],
+          );
+        }
+        await gravarRecalculo(client, plano.escritas);
+
+        return { idprodutocomposto, ehPrimeiro, plano };
+      };
+
+      const { idprodutocomposto, ehPrimeiro, plano } = await comTravaDeCustos(
+        client,
+        this.logger,
+        gravar,
+      );
+
       registrarEscritas(this.logger, `adicionarComponente origem=${idprodutomaster}`, plano);
-
       this.logger.log(
         `adicionarComponente idprodutomaster=${idprodutomaster} idprodutodetail=${dto.idprodutodetail} ` +
         `idprodutocomposto=${idprodutocomposto} ehPrimeiro=${ehPrimeiro}`,
@@ -315,11 +324,6 @@ export class AthosProdutoCompostoService {
 
       return { idprodutocomposto, recalculoCompostos: plano.entradas };
     } catch (err) {
-      try {
-        await client.query("ROLLBACK");
-      } catch (rbErr) {
-        this.logger.error(`Erro no ROLLBACK: ${rbErr}`);
-      }
       this.mapPgWriteError(err); // sempre lança
       throw err; // unreachable — satisfaz TypeScript
     } finally {
@@ -368,10 +372,10 @@ export class AthosProdutoCompostoService {
           [dto.quantidade, idprodutomaster, idprodutodetail],
         );
 
-        return {
-          idprodutocomposto: parCheck.rows[0].idprodutocomposto,
-          plano: await this.recalcularAposComposicao(client, idprodutomaster, composicaoAntes),
-        };
+        const plano = await this.planejarAposComposicao(client, idprodutomaster, composicaoAntes);
+        await gravarRecalculo(client, plano.escritas);
+
+        return { idprodutocomposto: parCheck.rows[0].idprodutocomposto, plano };
       });
 
       // Logs somente depois do COMMIT: uma tentativa desfeita nao aparece como gravada
@@ -393,16 +397,16 @@ export class AthosProdutoCompostoService {
   /**
    * Remove fisicamente um componente de produto_composto.
    *
-   * Fluxo transacional (BEGIN/COMMIT — T-40-08 atomicidade):
-   *   1. BEGIN
-   *   2. SELECT 1 WHERE (master, detail) — 404 se par inexistente (NotFoundException dentro do BEGIN)
+   * Fluxo, dentro de comTravaDeCustos (uma transacao por tentativa — T-40-08 atomicidade):
+   *   1. Travar o produto master
+   *   2. SELECT 1 WHERE (master, detail) — 404 se par inexistente
    *   3. DELETE FROM produto_composto WHERE (master, detail) — DELETE FÍSICO (não soft-delete)
    *   4. SELECT count(*)::int AS total FROM produto_composto WHERE idprodutomaster = $1
-   *   5. Se total === 0: UPDATE produto SET usaprodutocomposto = false WHERE idproduto = $1 (COMP-05)
-   *   6. Recalcular o custo do master e dos compostos acima (sem efeito se a composicao esvaziou)
-   *   7. COMMIT; retorna { removed: true, recalculoCompostos }
+   *   5. Planejar o recalculo (sem efeito se a composicao esvaziou)
+   *   6. Se total === 0: UPDATE produto SET usaprodutocomposto = false WHERE idproduto = $1 (COMP-05)
+   *   7. Gravar o recalculo; retorna { removed: true, recalculoCompostos }
    *
-   * Em qualquer erro: ROLLBACK protegido + mapPgWriteError.
+   * Em qualquer erro: ROLLBACK (no helper) + mapPgWriteError.
    * Valores sempre via parâmetros $N (T-40-06).
    */
   async removerComponente(
@@ -411,49 +415,51 @@ export class AthosProdutoCompostoService {
   ): Promise<{ removed: true; recalculoCompostos: EntradaPlano[] }> {
     const client: PoolClient = await this.getPool().connect();
     try {
-      await client.query("BEGIN");
+      const { flagDesligado, plano } = await comTravaDeCustos(client, this.logger, async () => {
+        await travarProduto(client, idprodutomaster);
 
-      // 2. Verificar existência do par (master, detail) antes do DELETE
-      const parCheck = await client.query(
-        `SELECT 1 FROM produto_composto WHERE idprodutomaster = $1 AND idprodutodetail = $2 LIMIT 1`,
-        [idprodutomaster, idprodutodetail],
-      );
-      if (parCheck.rows.length === 0) {
-        throw new NotFoundException(
-          `Par (idprodutomaster=${idprodutomaster}, idprodutodetail=${idprodutodetail}) nao encontrado em produto_composto`,
+        // Verificar existência do par (master, detail) antes do DELETE
+        const parCheck = await client.query(
+          `SELECT 1 FROM produto_composto WHERE idprodutomaster = $1 AND idprodutodetail = $2 LIMIT 1`,
+          [idprodutomaster, idprodutodetail],
         );
-      }
+        if (parCheck.rows.length === 0) {
+          throw new NotFoundException(
+            `Par (idprodutomaster=${idprodutomaster}, idprodutodetail=${idprodutodetail}) nao encontrado em produto_composto`,
+          );
+        }
 
-      const composicaoAntes = await carregarComposicao(client);
+        const composicaoAntes = await carregarComposicao(client);
 
-      // 3. DELETE FÍSICO do par (produto_composto é tabela de composição — não usa soft-delete)
-      await client.query(
-        `DELETE FROM produto_composto WHERE idprodutomaster = $1 AND idprodutodetail = $2`,
-        [idprodutomaster, idprodutodetail],
-      );
-
-      // 4. Contar componentes restantes APÓS o DELETE (na mesma transação)
-      const countResult = await client.query<{ total: number }>(
-        `SELECT count(*)::int AS total FROM produto_composto WHERE idprodutomaster = $1`,
-        [idprodutomaster],
-      );
-      const total = countResult.rows[0]?.total ?? 0;
-
-      // 5. Se nenhum componente restou, desligar flag usaprodutocomposto no master (COMP-05)
-      //    Feito SOMENTE quando total === 0 e dentro da mesma transação (T-40-08)
-      const flagDesligado = total === 0;
-      if (flagDesligado) {
+        // DELETE FÍSICO do par (produto_composto é tabela de composição — não usa soft-delete)
         await client.query(
-          `UPDATE produto SET usaprodutocomposto = false WHERE idproduto = $1`,
+          `DELETE FROM produto_composto WHERE idprodutomaster = $1 AND idprodutodetail = $2`,
+          [idprodutomaster, idprodutodetail],
+        );
+
+        // Contar componentes restantes APÓS o DELETE (na mesma transação)
+        const countResult = await client.query<{ total: number }>(
+          `SELECT count(*)::int AS total FROM produto_composto WHERE idprodutomaster = $1`,
           [idprodutomaster],
         );
-      }
+        const flagDesligado = (countResult.rows[0]?.total ?? 0) === 0;
 
-      const plano = await this.recalcularAposComposicao(client, idprodutomaster, composicaoAntes);
+        const plano = await this.planejarAposComposicao(client, idprodutomaster, composicaoAntes);
 
-      await client.query("COMMIT");
+        // Se nenhum componente restou, desligar flag usaprodutocomposto no master (COMP-05)
+        // Feito SOMENTE quando total === 0 e dentro da mesma transação (T-40-08)
+        if (flagDesligado) {
+          await client.query(
+            `UPDATE produto SET usaprodutocomposto = false WHERE idproduto = $1`,
+            [idprodutomaster],
+          );
+        }
+        await gravarRecalculo(client, plano.escritas);
+
+        return { flagDesligado, plano };
+      });
+
       registrarEscritas(this.logger, `removerComponente origem=${idprodutomaster}`, plano);
-
       this.logger.log(
         `removerComponente idprodutomaster=${idprodutomaster} idprodutodetail=${idprodutodetail} ` +
         `flagDesligado=${flagDesligado}`,
@@ -461,11 +467,6 @@ export class AthosProdutoCompostoService {
 
       return { removed: true, recalculoCompostos: plano.entradas };
     } catch (err) {
-      try {
-        await client.query("ROLLBACK");
-      } catch (rbErr) {
-        this.logger.error(`Erro no ROLLBACK de removerComponente: ${rbErr}`);
-      }
       this.mapPgWriteError(err); // sempre lança
       throw err; // unreachable — satisfaz TypeScript
     } finally {
@@ -577,63 +578,55 @@ export class AthosProdutoCompostoService {
 
     const client: PoolClient = await this.getPool().connect();
     try {
-      await client.query("BEGIN");
+      const plano = await comTravaDeCustos(client, this.logger, async () => {
+        if (!(await travarProduto(client, idproduto))) {
+          throw new NotFoundException(`Produto ${idproduto} nao encontrado no Athos`);
+        }
 
-      const existe = await client.query("SELECT 1 FROM produto WHERE idproduto = $1 LIMIT 1", [
-        idproduto,
-      ]);
-      if (existe.rows.length === 0) {
-        throw new NotFoundException(`Produto ${idproduto} nao encontrado no Athos`);
-      }
+        const composicao = await carregarComposicao(client);
+        const plano = await planejarNoBanco(client, {
+          idprodutoOrigem: idproduto,
+          avaliarOrigem: true,
+          composicaoAntes: composicao,
+          composicaoDepois: composicao,
+          confirmados,
+          bases,
+          travar: true,
+        });
 
-      const composicao = await carregarComposicao(client);
-      const plano = await planejarNoBanco(client, {
-        idprodutoOrigem: idproduto,
-        avaliarOrigem: true,
-        composicaoAntes: composicao,
-        composicaoDepois: composicao,
-        confirmados,
-        bases,
-        travar: true,
+        for (const { idproduto: id, custoNovo } of dto.confirmacoes) {
+          const entrada = plano.entradas.find((e) => e.idproduto === id);
+          if (!entrada) {
+            throw new UnprocessableEntityException(
+              `Produto ${id} nao e um composto igual ou acima do produto ${idproduto}`,
+            );
+          }
+          if (entrada.status === "ciclo" || entrada.status === "incompleto") {
+            throw new UnprocessableEntityException(
+              `Produto ${id} nao pode ser recalculado (status ${entrada.status})`,
+            );
+          }
+          if (entrada.base === null || entrada.custoNovo === null) {
+            throw new UnprocessableEntityException(
+              `Informe a base do produto ${id}: nao da para deduzir do custo gravado se a soma ` +
+                "dos itens e de uma unidade ou da caixa",
+            );
+          }
+          if (Math.abs(entrada.custoNovo - custoNovo) > TOLERANCIA_CONFIRMACAO) {
+            throw new ConflictException(
+              `O custo do produto ${id} mudou desde a previa: calculado ${entrada.custoNovo}, ` +
+                `confirmado ${custoNovo}`,
+            );
+          }
+        }
+
+        await gravarRecalculo(client, plano.escritas);
+        return plano;
       });
-
-      for (const { idproduto: id, custoNovo } of dto.confirmacoes) {
-        const entrada = plano.entradas.find((e) => e.idproduto === id);
-        if (!entrada) {
-          throw new UnprocessableEntityException(
-            `Produto ${id} nao e um composto igual ou acima do produto ${idproduto}`,
-          );
-        }
-        if (entrada.status === "ciclo" || entrada.status === "incompleto") {
-          throw new UnprocessableEntityException(
-            `Produto ${id} nao pode ser recalculado (status ${entrada.status})`,
-          );
-        }
-        if (entrada.base === null || entrada.custoNovo === null) {
-          throw new UnprocessableEntityException(
-            `Informe a base do produto ${id}: nao da para deduzir do custo gravado se a soma ` +
-              "dos itens e de uma unidade ou da caixa",
-          );
-        }
-        if (Math.abs(entrada.custoNovo - custoNovo) > TOLERANCIA_CONFIRMACAO) {
-          throw new ConflictException(
-            `O custo do produto ${id} mudou desde a previa: calculado ${entrada.custoNovo}, ` +
-              `confirmado ${custoNovo}`,
-          );
-        }
-      }
-
-      await gravarRecalculo(client, plano.escritas);
-      await client.query("COMMIT");
       registrarEscritas(this.logger, `aplicarRecalculoCompostos origem=${idproduto}`, plano);
 
       return { idproduto, recalculoCompostos: plano.entradas };
     } catch (err) {
-      try {
-        await client.query("ROLLBACK");
-      } catch (rbErr) {
-        this.logger.error(`Erro no ROLLBACK de aplicarRecalculoCompostos: ${rbErr}`);
-      }
       this.mapPgWriteError(err); // sempre lanca
       throw err; // unreachable — satisfaz TypeScript
     } finally {

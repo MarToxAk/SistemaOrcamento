@@ -5,6 +5,7 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
   UnprocessableEntityException,
 } from "@nestjs/common";
 import { Pool, PoolClient } from "pg";
@@ -15,6 +16,7 @@ import { FISCAL_FIELDS } from "./athos-defaults.util";
 import { validarFkExiste } from "./athos-fk.util";
 import {
   arredondar,
+  DadosCustoDto,
   derivarCustosCriacao,
   derivarCustosEdicao,
   LinhaAtual,
@@ -28,6 +30,32 @@ import {
   planejarNoBanco,
   registrarEscritas,
 } from "./athos-composto-custo.db";
+import { comTravaDeCustos } from "./athos-composto-trava";
+
+/**
+ * Campos que mudam custo ou margem. Enviar qualquer um (null conta) faz a edicao passar pela
+ * trava de custos. O tipo faz o compilador recusar uma chave de DadosCustoDto ausente daqui.
+ */
+const CHAVES_DE_CUSTO: Record<keyof DadosCustoDto, true> = {
+  valorvenda1: true,
+  valorvenda2: true,
+  valorvenda3: true,
+  valorvenda4: true,
+  valorvenda5: true,
+  valorvenda6: true,
+  valorcustocaixa: true,
+  quantidadecaixa: true,
+  valorcustounitario: true,
+  custorealcaixa: true,
+  custorealunitario: true,
+  margemvenda1: true,
+};
+
+function mudaCustoOuMargem(dados: DadosCustoDto): boolean {
+  return (Object.keys(CHAVES_DE_CUSTO) as (keyof DadosCustoDto)[]).some(
+    (chave) => dados[chave] !== undefined,
+  );
+}
 
 /** Compara custos unitarios como a coluna numeric(9,3) os guardaria. */
 function custoDeColuna(valor: Numerico): number | null {
@@ -321,153 +349,36 @@ export class AthosProdutoService {
     const sistemaUsuarioId = this.getSistemaUsuarioId();
     const pool = this.getPool();
     const client: PoolClient = await pool.connect();
-    let emTransacao = false;
     try {
-      // Verificar que o produto existe e ler os valores atuais de custo e preco
-      const exists = await client.query<LinhaAtual & { descricaoproduto?: string | null }>(
-        "SELECT descricaoproduto, valorcustocaixa, quantidadecaixa, valorcustounitario, " +
-          "custorealcaixa, custorealunitario, imposto, ipi, frete, outroimposto, valorst, " +
-          "valorvenda1, valorvenda2, valorvenda3, valorvenda4, valorvenda5, valorvenda6 " +
-          "FROM produto WHERE idproduto = $1 LIMIT 1",
-        [idproduto],
-      );
-      if (exists.rows.length === 0) {
-        throw new NotFoundException(`Produto ${idproduto} nao encontrado`);
-      }
-      const atual = exists.rows[0];
+      // Edicao que mexe em custo ou margem: le e grava dentro da transacao, um de cada vez
+      const travar = mudaCustoOuMargem(dto);
+      const gravar = () => this.gravarEdicao(client, idproduto, dto, sistemaUsuarioId, travar);
+      const { nadaAlterado, derivados, plano } = travar
+        ? await comTravaDeCustos(client, this.logger, gravar)
+        : await gravar();
 
-      // Pre-validacao FK: departamento, grupo, marca (apenas para IDs informados)
-      if (dto.iddepartamento !== undefined) {
-        await validarFkExiste(client, "produto_departamento", "iddepartamento", dto.iddepartamento, "Departamento");
-      }
-      if (dto.idgrupo !== undefined) {
-        await validarFkExiste(client, "produto_grupo", "idgrupo", dto.idgrupo, "Grupo");
-      }
-      if (dto.idmarca !== undefined) {
-        await validarFkExiste(client, "produto_marca", "idmarca", dto.idmarca, "Marca");
-      }
-
-      // So ao renomear: produtos que ja compartilham descricao continuam editaveis
-      if (dto.descricaoproduto != null && dto.descricaoproduto !== atual.descricaoproduto) {
-        await this.validarDescricaoUnica(client, dto.descricaoproduto, idproduto);
-      }
-
-      // Construir UPDATE dinamicamente
-      // O Map garante uma unica atribuicao por coluna (o PostgreSQL rejeita a repetida)
-      const valores = new Map<string, unknown>();
-      const setClauses: string[] = [];
-      const params: unknown[] = [];
-      let paramIndex = 1;
-
-      // idusuarioalteracao SEMPRE incluido (Pitfall 2)
-      setClauses.push(`idusuarioalteracao = $${paramIndex++}`);
-      params.push(sistemaUsuarioId);
-
-      // Allowlist explícita — evita identifier injection mesmo que o ValidationPipe seja contornado
-      // Inclui campos da Fase 38: baixarestoque, estoqueloja e todos os 12 campos fiscais.
-      // statusproduto/vendeproduto ficam de fora: o endpoint dedicado alterarStatusProduto os gerencia.
-      const ALLOWED_UPDATE_FIELDS = new Set([
-        "descricaoproduto", "descricaocurta", "codigobarra1", "codigobarra2", "referencia",
-        "ncm", "informacaoadicional", "observacao", "idunidade", "iddepartamento", "idgrupo",
-        "idmarca", "idfornecedor", "iddeposito", "idunidadetrib", "valorvenda1", "margemvenda1",
-        "valorvenda2", "valorvenda3", "valorvenda4",
-        "valorvenda5", "valorvenda6", "valorvendapromocao", "valorvendaatacado1",
-        "valorcustounitario", "valorcustocaixa", "quantidadecaixa",
-        "custorealcaixa", "custorealunitario", "descontomaximo", "tipoproduto", "controlaestoque",
-        // Campos operacionais da Fase 38 (sem endpoint dedicado)
-        "baixarestoque", "estoqueloja",
-        // Campos liberados na quick task 260822-hg9 (segunda camada de estoque + fiscal)
-        "estoquedeposito", "estoqueminimo", "cfopsat",
-        // Campos fiscais da Fase 38 (D-08/D-10 — FISCAL_FIELDS)
-        "icms", "icmsnfe", "tributacao", "tributacaonfe",
-        "codigocsosn", "codigocsosnnfe", "origem", "origemnfe",
-        "tipoitem", "piscst", "cofinscst", "idcfopsaida",
-      ]);
-      for (const [key, value] of Object.entries(dto)) {
-        if (value !== undefined && ALLOWED_UPDATE_FIELDS.has(key)) {
-          valores.set(key, value);
-        }
-      }
-      // So a quantidade por caixa mudou: em composto consistente o custo da caixa acompanha
-      const caixaDoComposto = await caixaDoCompostoParaNovaQuantidade(client, idproduto, dto, atual);
-      if (caixaDoComposto !== null) valores.set("valorcustocaixa", caixaDoComposto);
-
-      // Custos e margens dependentes do preco/custo alterado (chaves fixas no util)
-      const derivados = derivarCustosEdicao(
-        caixaDoComposto === null ? dto : { ...dto, valorcustocaixa: caixaDoComposto },
-        atual,
-      );
-      for (const [coluna, valor] of Object.entries(derivados)) {
-        if (!valores.has(coluna)) valores.set(coluna, valor);
-      }
-      for (const [coluna, valor] of valores) {
-        setClauses.push(`"${coluna}" = $${paramIndex++}`);
-        params.push(valor);
-      }
-
-      if (setClauses.length === 1) {
+      if (nadaAlterado) {
         // Apenas idusuarioalteracao — nada a atualizar alem da alteracao registrada
         this.logger.log(
           `editarProduto idproduto=${idproduto} campos=[] idusuario=${sistemaUsuarioId} (nenhum campo alterado)`,
         );
       }
-
-      // O Athos so recalcula os compostos pela tela dele: aqui, na mesma transacao da edicao
-      const custoMudou =
-        valores.has("custorealunitario") &&
-        custoDeColuna(valores.get("custorealunitario") as Numerico) !==
-          custoDeColuna(atual.custorealunitario);
-      if (custoMudou) {
-        await client.query("BEGIN");
-        emTransacao = true;
-      }
-
-      params.push(idproduto);
-      await client.query(
-        `UPDATE produto SET ${setClauses.join(", ")} WHERE idproduto = $${paramIndex}`,
-        params,
-      );
-
-      let plano: PlanoRecalculo | null = null;
-      if (custoMudou) {
-        const composicao = await carregarComposicao(client);
-        const linha = { ...atual, idproduto };
-        plano = await planejarNoBanco(client, {
-          idprodutoOrigem: idproduto,
-          avaliarOrigem: false,
-          composicaoAntes: composicao,
-          composicaoDepois: composicao,
-          custoOrigemAnterior: custoUnitarioItem(linha),
-          custoOrigemNovo: custoUnitarioItem({ ...linha, ...Object.fromEntries(valores) }),
-          travar: true,
-        });
-        await gravarRecalculo(client, plano.escritas);
-        await client.query("COMMIT");
-        emTransacao = false;
-      }
-
       this.logger.log(
         `editarProduto idproduto=${idproduto} campos=[${Object.keys(dto).join(",")}] ` +
-          `derivados=[${Object.keys(derivados).join(",")}] idusuario=${sistemaUsuarioId}`,
+          `derivados=[${derivados.join(",")}] idusuario=${sistemaUsuarioId}`,
       );
       if (!plano) return { idproduto };
 
       registrarEscritas(this.logger, `editarProduto origem=${idproduto}`, plano);
       return { idproduto, recalculoCompostos: plano.entradas };
     } catch (err) {
-      if (emTransacao) {
-        try {
-          await client.query("ROLLBACK");
-        } catch (rbErr) {
-          this.logger.error(`Erro no ROLLBACK de editarProduto: ${rbErr}`);
-        }
-      }
       this.logger.error(`Erro ao editar produto: ${err}`);
       if (
         err instanceof BadRequestException ||
         err instanceof ConflictException ||
         err instanceof UnprocessableEntityException ||
-        err instanceof NotFoundException
+        err instanceof NotFoundException ||
+        err instanceof ServiceUnavailableException
       ) {
         throw err;
       }
@@ -489,6 +400,140 @@ export class AthosProdutoService {
     } finally {
       client.release();
     }
+  }
+
+  /**
+   * Corpo da edicao. Com travar, roda dentro de comTravaDeCustos: o produto e lido ja travado, o
+   * recalculo e planejado (travando as linhas usadas) e so entao vem o primeiro UPDATE, que
+   * segura conf_inicial ate o COMMIT. Nao registra sucesso: a tentativa ainda pode ser desfeita.
+   */
+  private async gravarEdicao(
+    client: PoolClient,
+    idproduto: number,
+    dto: UpdateProdutoDto,
+    sistemaUsuarioId: number,
+    travar: boolean,
+  ): Promise<{ nadaAlterado: boolean; derivados: string[]; plano: PlanoRecalculo | null }> {
+    // Verificar que o produto existe e ler os valores atuais de custo e preco
+    const exists = await client.query<LinhaAtual & { descricaoproduto?: string | null }>(
+      "SELECT descricaoproduto, valorcustocaixa, quantidadecaixa, valorcustounitario, " +
+        "custorealcaixa, custorealunitario, imposto, ipi, frete, outroimposto, valorst, " +
+        "valorvenda1, valorvenda2, valorvenda3, valorvenda4, valorvenda5, valorvenda6 " +
+        "FROM produto WHERE idproduto = $1 LIMIT 1" +
+        (travar ? " FOR UPDATE NOWAIT" : ""),
+      [idproduto],
+    );
+    if (exists.rows.length === 0) {
+      throw new NotFoundException(`Produto ${idproduto} nao encontrado`);
+    }
+    const atual = exists.rows[0];
+
+    // Pre-validacao FK: departamento, grupo, marca (apenas para IDs informados)
+    if (dto.iddepartamento !== undefined) {
+      await validarFkExiste(client, "produto_departamento", "iddepartamento", dto.iddepartamento, "Departamento");
+    }
+    if (dto.idgrupo !== undefined) {
+      await validarFkExiste(client, "produto_grupo", "idgrupo", dto.idgrupo, "Grupo");
+    }
+    if (dto.idmarca !== undefined) {
+      await validarFkExiste(client, "produto_marca", "idmarca", dto.idmarca, "Marca");
+    }
+
+    // So ao renomear: produtos que ja compartilham descricao continuam editaveis
+    if (dto.descricaoproduto != null && dto.descricaoproduto !== atual.descricaoproduto) {
+      await this.validarDescricaoUnica(client, dto.descricaoproduto, idproduto);
+    }
+
+    // Construir UPDATE dinamicamente
+    // O Map garante uma unica atribuicao por coluna (o PostgreSQL rejeita a repetida)
+    const valores = new Map<string, unknown>();
+    const setClauses: string[] = [];
+    const params: unknown[] = [];
+    let paramIndex = 1;
+
+    // idusuarioalteracao SEMPRE incluido (Pitfall 2)
+    setClauses.push(`idusuarioalteracao = $${paramIndex++}`);
+    params.push(sistemaUsuarioId);
+
+    // Allowlist explícita — evita identifier injection mesmo que o ValidationPipe seja contornado
+    // Inclui campos da Fase 38: baixarestoque, estoqueloja e todos os 12 campos fiscais.
+    // statusproduto/vendeproduto ficam de fora: o endpoint dedicado alterarStatusProduto os gerencia.
+    const ALLOWED_UPDATE_FIELDS = new Set([
+      "descricaoproduto", "descricaocurta", "codigobarra1", "codigobarra2", "referencia",
+      "ncm", "informacaoadicional", "observacao", "idunidade", "iddepartamento", "idgrupo",
+      "idmarca", "idfornecedor", "iddeposito", "idunidadetrib", "valorvenda1", "margemvenda1",
+      "valorvenda2", "valorvenda3", "valorvenda4",
+      "valorvenda5", "valorvenda6", "valorvendapromocao", "valorvendaatacado1",
+      "valorcustounitario", "valorcustocaixa", "quantidadecaixa",
+      "custorealcaixa", "custorealunitario", "descontomaximo", "tipoproduto", "controlaestoque",
+      // Campos operacionais da Fase 38 (sem endpoint dedicado)
+      "baixarestoque", "estoqueloja",
+      // Campos liberados na quick task 260822-hg9 (segunda camada de estoque + fiscal)
+      "estoquedeposito", "estoqueminimo", "cfopsat",
+      // Campos fiscais da Fase 38 (D-08/D-10 — FISCAL_FIELDS)
+      "icms", "icmsnfe", "tributacao", "tributacaonfe",
+      "codigocsosn", "codigocsosnnfe", "origem", "origemnfe",
+      "tipoitem", "piscst", "cofinscst", "idcfopsaida",
+    ]);
+    for (const [key, value] of Object.entries(dto)) {
+      if (value !== undefined && ALLOWED_UPDATE_FIELDS.has(key)) {
+        valores.set(key, value);
+      }
+    }
+    // So a quantidade por caixa mudou: em composto consistente o custo da caixa acompanha
+    const caixaDoComposto = await caixaDoCompostoParaNovaQuantidade(
+      client,
+      idproduto,
+      dto,
+      atual,
+      travar,
+    );
+    if (caixaDoComposto !== null) valores.set("valorcustocaixa", caixaDoComposto);
+
+    // Custos e margens dependentes do preco/custo alterado (chaves fixas no util)
+    const derivados = derivarCustosEdicao(
+      caixaDoComposto === null ? dto : { ...dto, valorcustocaixa: caixaDoComposto },
+      atual,
+    );
+    for (const [coluna, valor] of Object.entries(derivados)) {
+      if (!valores.has(coluna)) valores.set(coluna, valor);
+    }
+    for (const [coluna, valor] of valores) {
+      setClauses.push(`"${coluna}" = $${paramIndex++}`);
+      params.push(valor);
+    }
+
+    // O Athos so recalcula os compostos pela tela dele: aqui, na mesma transacao da edicao
+    const custoMudou =
+      valores.has("custorealunitario") &&
+      custoDeColuna(valores.get("custorealunitario") as Numerico) !==
+        custoDeColuna(atual.custorealunitario);
+
+    let plano: PlanoRecalculo | null = null;
+    if (custoMudou) {
+      const composicao = await carregarComposicao(client);
+      const linha = { ...atual, idproduto };
+      const colunasOrigem = Object.fromEntries(valores);
+      plano = await planejarNoBanco(client, {
+        idprodutoOrigem: idproduto,
+        avaliarOrigem: false,
+        composicaoAntes: composicao,
+        composicaoDepois: composicao,
+        custoOrigemAnterior: custoUnitarioItem(linha),
+        custoOrigemNovo: custoUnitarioItem({ ...linha, ...colunasOrigem }),
+        colunasOrigem,
+        travar,
+      });
+    }
+
+    params.push(idproduto);
+    await client.query(
+      `UPDATE produto SET ${setClauses.join(", ")} WHERE idproduto = $${paramIndex}`,
+      params,
+    );
+    if (plano) await gravarRecalculo(client, plano.escritas);
+
+    return { nadaAlterado: setClauses.length === 1, derivados: Object.keys(derivados), plano };
   }
 
   async alterarStatusProduto(

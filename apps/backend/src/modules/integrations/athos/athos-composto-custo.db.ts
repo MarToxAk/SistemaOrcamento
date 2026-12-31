@@ -97,11 +97,18 @@ export async function carregarProdutos(
   return new Map(result.rows.map((linha) => [linha.idproduto, linha]));
 }
 
+/**
+ * colunasOrigem sao os valores da origem ainda nao gravados: o plano e montado antes do UPDATE
+ * dela e a resposta mostra o produto como vai ficar.
+ */
 export async function planejarNoBanco(
   client: PoolClient,
-  entrada: Omit<EntradaRecalculo, "produtos"> & { travar: boolean },
+  entrada: Omit<EntradaRecalculo, "produtos"> & {
+    travar: boolean;
+    colunasOrigem?: Record<string, unknown>;
+  },
 ): Promise<PlanoRecalculo> {
-  const { travar, ...escopo } = entrada;
+  const { travar, colunasOrigem, ...escopo } = entrada;
   const avaliados = idsAvaliados(escopo);
   if (avaliados.length === 0) return { entradas: [], escritas: [] };
 
@@ -126,6 +133,11 @@ export async function planejarNoBanco(
     produtos = await carregarProdutos(client, [...avaliados, ...demais]);
   }
 
+  const origem = produtos.get(escopo.idprodutoOrigem);
+  if (origem && colunasOrigem) {
+    produtos.set(escopo.idprodutoOrigem, { ...origem, ...colunasOrigem } as LinhaProdutoComposto);
+  }
+
   return planejarRecalculo({ ...escopo, produtos });
 }
 
@@ -133,13 +145,14 @@ export async function planejarNoBanco(
  * Novo custo da caixa de um composto consistente quando so a quantidade por caixa muda.
  * Null (sem consultar) quando a edicao envia algum custo ou mantem a quantidade, e tambem para
  * produto sem composicao ou quando o custo deve ficar como esta (base "caixa", divergente,
- * incompleto ou em ciclo).
+ * incompleto ou em ciclo). Com travar, segura os componentes e confere a composicao.
  */
 export async function caixaDoCompostoParaNovaQuantidade(
   client: PoolClient,
   idproduto: number,
   dto: DadosCustoDto,
   atual: LinhaCusto,
+  travar = false,
 ): Promise<number | null> {
   const quantidadeNova = dto.quantidadecaixa;
   const custos = [
@@ -164,7 +177,8 @@ export async function caixaDoCompostoParaNovaQuantidade(
   for (const { idprodutodetail } of linhas) {
     if (idprodutodetail !== null) ids.add(idprodutodetail);
   }
-  const produtos = await carregarProdutos(client, [...ids]);
+  const produtos = await carregarProdutos(client, [...ids], travar ? "leitura" : undefined);
+  if (travar) await conferirComposicao(client, composicao);
   return caixaParaNovaQuantidade({ idproduto, quantidadeNova, composicao, produtos });
 }
 
