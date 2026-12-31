@@ -69,8 +69,10 @@ describe("AthosDefaultsService", () => {
       const result = await service.getDefaults();
 
       expect(result).toBeDefined();
-      expect(result.icms).toBe("12");
-      expect(result.tributacao).toBe("T");
+      expect(result.piscst).toBe("07");
+      expect(result.cofinscst).toBe("07");
+      expect(result.gruposFiscais).toHaveLength(1);
+      expect(result.gruposFiscais![0].total).toBe(5);
       expect(result.controlaestoque).toBe(true);
       expect(result.baixarestoque).toBe(true);
       expect(client.query).toHaveBeenCalledTimes(1);
