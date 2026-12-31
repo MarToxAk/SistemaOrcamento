@@ -4,16 +4,25 @@ import {
   InternalServerErrorException,
   NotFoundException,
   UnprocessableEntityException,
+  ValidationPipe,
 } from "@nestjs/common";
 import { AthosProdutoCompostoService } from "./athos-produto-composto.service";
+import { AthosProdutoService } from "./athos-produto.service";
+import {
+  AplicarRecalculoCompostosDto,
+  PreviaRecalculoCompostosDto,
+} from "./dto/recalculo-compostos.dto";
 import {
   casoDoDocumento,
   clienteFalso,
+  componente,
   escritasEmProduto,
   ITEM,
   ITEM_AVULSO,
   KIT,
   KIT_SUPERIOR,
+  produtoComCusto,
+  produtoRow,
 } from "./__fixtures__/composto.fixtures";
 
 // Mock do módulo pg — deve vir antes dos imports do serviço
@@ -774,6 +783,260 @@ describe("AthosProdutoCompostoService", () => {
 
       expect(sqls(client)).toContain("ROLLBACK");
       expect(sqls(client)).not.toContain("COMMIT");
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Previa e confirmacao do recalculo (261231-eto)
+  // ---------------------------------------------------------------------------
+
+  type Dados = ReturnType<typeof casoDoDocumento>;
+
+  function prepararDados(dados: Dados) {
+    const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+    const client = clienteFalso(dados);
+    pool.connect = jest.fn().mockResolvedValue(client);
+    return client;
+  }
+
+  /** Caso do documento, com linhas de produto substituidas. */
+  function casoCom(...substitutos: Dados["produtos"]): Dados {
+    const caso = casoDoDocumento();
+    caso.produtos = caso.produtos.map(
+      (p) => substitutos.find((s) => s.idproduto === p.idproduto) ?? p,
+    );
+    return caso;
+  }
+
+  /** 90002 gravado em 7 para soma 6 (divergente); 90003 consistente com o 7 gravado. */
+  const casoDivergente = () =>
+    casoCom(produtoComCusto(KIT, 7), produtoComCusto(KIT_SUPERIOR, 7.457));
+
+  const semEscrita = (client: ReturnType<typeof clienteFalso>) =>
+    expect(client.chamadas.filter((c) => c.sql.startsWith("UPDATE"))).toEqual([]);
+
+  const resumo = (entradas: { idproduto: number; status: string; custoNovo: number | null }[]) =>
+    entradas.map((e) => [e.idproduto, e.status, e.custoNovo]);
+
+  describe("previaRecalculoCompostos", () => {
+    it("ETO-P1: corpo vazio avalia o produto e o que esta acima, so com SELECT", async () => {
+      const client = prepararDados(casoDivergente());
+
+      const previa = await service.previaRecalculoCompostos(KIT, {});
+
+      expect(previa.idproduto).toBe(KIT);
+      expect(previa.recalculoCompostos[0]).toMatchObject({
+        idproduto: KIT,
+        status: "sem_mudanca",
+        divergente: true,
+        custoAtual: 7,
+        custoNovo: 6,
+        diferenca: -1,
+      });
+      expect(previa.recalculoCompostos.map((e) => e.idproduto)).toEqual([KIT, KIT_SUPERIOR]);
+      for (const { sql } of client.chamadas) {
+        expect(sql).toMatch(/^SELECT /);
+        expect(sql).not.toContain("FOR UPDATE");
+      }
+    });
+
+    it("ETO-P2: custo novo do item mostra os dois niveis sem gravar", async () => {
+      const client = prepararDados(casoDoDocumento());
+
+      const previa = await service.previaRecalculoCompostos(ITEM, { valorcustocaixa: 4 });
+
+      expect(resumo(previa.recalculoCompostos)).toEqual([
+        [KIT, "atualizar", 8],
+        [KIT_SUPERIOR, "atualizar", 8.457],
+      ]);
+      expect(previa.recalculoCompostos[0].precos).toEqual([
+        { nivel: 1, preco: 30, margemAtual: 400, margemNova: 275 },
+      ]);
+      semEscrita(client);
+    });
+
+    it("ETO-P3: com campo de custo, so os compostos acima sao avaliados", async () => {
+      prepararDados(casoDoDocumento());
+
+      const previa = await service.previaRecalculoCompostos(KIT, { valorcustocaixa: 7 });
+
+      expect(resumo(previa.recalculoCompostos)).toEqual([[KIT_SUPERIOR, "atualizar", 7.457]]);
+    });
+
+    it("ETO-P4: composicao simulada avalia o produto e o que esta acima", async () => {
+      const client = prepararDados(casoDoDocumento());
+
+      const previa = await service.previaRecalculoCompostos(KIT, {
+        composicao: [{ idprodutodetail: ITEM, quantidade: 3 }],
+      });
+
+      expect(resumo(previa.recalculoCompostos)).toEqual([
+        [KIT, "atualizar", 9],
+        [KIT_SUPERIOR, "atualizar", 9.457],
+      ]);
+      semEscrita(client);
+    });
+
+    it("ETO-P5: confirmar mostra o resultado de confirmar o composto divergente", async () => {
+      prepararDados(casoDivergente());
+
+      const previa = await service.previaRecalculoCompostos(KIT, { confirmar: [KIT] });
+
+      expect(resumo(previa.recalculoCompostos)).toEqual([
+        [KIT, "atualizar", 6],
+        [KIT_SUPERIOR, "atualizar", 6.457],
+      ]);
+    });
+
+    it("ETO-P6: so a quantidade por caixa mostra o mesmo resultado da edicao", async () => {
+      // Composto divergente: a edicao mantem a caixa e o unitario cai pela metade
+      const dados = () => ({
+        produtos: [
+          produtoComCusto(1, 0.25),
+          produtoComCusto(10, 8, {}, 10),
+          produtoComCusto(20, 0.8),
+        ],
+        composicao: [componente(10, 1, 2), componente(20, 10, 1)],
+      });
+      prepararDados(dados());
+      const previa = await service.previaRecalculoCompostos(10, { quantidadecaixa: 20 });
+      prepararDados(dados());
+      const edicao = await new AthosProdutoService({} as never).editarProduto(10, {
+        quantidadecaixa: 20,
+      });
+
+      expect(resumo(previa.recalculoCompostos)).toEqual([[20, "atualizar", 0.4]]);
+      expect(previa.recalculoCompostos).toEqual(edicao.recalculoCompostos);
+    });
+
+    it.each([
+      [
+        "custo e composicao juntos",
+        KIT,
+        { valorcustocaixa: 4, composicao: [{ idprodutodetail: ITEM, quantidade: 1 }] },
+        UnprocessableEntityException,
+      ],
+      [
+        "componente simulado igual ao produto",
+        KIT,
+        { composicao: [{ idprodutodetail: KIT, quantidade: 1 }] },
+        UnprocessableEntityException,
+      ],
+      ["confirmar fora do calculo", KIT, { confirmar: [ITEM] }, UnprocessableEntityException],
+      ["produto inexistente", 12345, {}, NotFoundException],
+    ])("ETO-P7 (%s): recusa sem gravar", async (_caso, idproduto, dto, erro) => {
+      const client = prepararDados(casoDoDocumento());
+
+      await expect(service.previaRecalculoCompostos(idproduto, dto)).rejects.toThrow(erro);
+      semEscrita(client);
+    });
+  });
+
+  describe("aplicarRecalculoCompostos", () => {
+    it("ETO-A1: confirmado grava mesmo sem mudar a soma, e propaga para cima", async () => {
+      const client = prepararDados(casoDivergente());
+
+      const resposta = await service.aplicarRecalculoCompostos(KIT, {
+        confirmacoes: [{ idproduto: KIT, custoNovo: 6 }],
+      });
+
+      expect(
+        escritasEmProduto(client).map((e) => [e.idproduto, e.colunas.valorcustocaixa]),
+      ).toEqual([
+        [KIT, 6],
+        [KIT_SUPERIOR, 6.457],
+      ]);
+      expect(resposta.idproduto).toBe(KIT);
+      expect(resposta.recalculoCompostos.map((e) => e.status)).toEqual(["atualizar", "atualizar"]);
+      expect(client.chamadas[0].sql).toBe("BEGIN");
+      expect(client.chamadas[client.chamadas.length - 1].sql).toBe("COMMIT");
+      expect(client.chamadas.some((c) => c.sql.endsWith("ORDER BY idproduto FOR UPDATE"))).toBe(true);
+    });
+
+    it("ETO-A2: custoNovo desatualizado -> 409, ROLLBACK e nada gravado", async () => {
+      const client = prepararDados(casoDivergente());
+
+      const promessa = service.aplicarRecalculoCompostos(KIT, {
+        confirmacoes: [{ idproduto: KIT, custoNovo: 6.001 }],
+      });
+
+      await expect(promessa).rejects.toThrow(ConflictException);
+      await expect(promessa).rejects.toThrow("6");
+      expect(client.chamadas.map((c) => c.sql)).toContain("ROLLBACK");
+      semEscrita(client);
+    });
+
+    const comCiclo = (): Dados => {
+      const caso = casoDoDocumento();
+      caso.composicao.push(componente(KIT, KIT_SUPERIOR, 1));
+      return caso;
+    };
+
+    it.each([
+      ["id abaixo do produto", casoDivergente, KIT, [[ITEM, 3]]],
+      ["produto nao composto", casoDoDocumento, ITEM, [[ITEM_AVULSO, 1]]],
+      ["o proprio item, sem composicao", casoDoDocumento, ITEM, [[ITEM, 3]]],
+      ["composto em ciclo", comCiclo, KIT, [[KIT, 6]]],
+      ["composto incompleto", () => casoCom(produtoRow(ITEM)), KIT, [[KIT, 6]]],
+      ["id repetido", casoDivergente, KIT, [[KIT, 6], [KIT, 6]]],
+    ])("ETO-A3 (%s): 422 sem gravar", async (_caso, dados, idproduto, confirmacoes) => {
+      const client = prepararDados(dados());
+
+      await expect(
+        service.aplicarRecalculoCompostos(idproduto, {
+          confirmacoes: confirmacoes.map(([id, custoNovo]) => ({ idproduto: id, custoNovo })),
+        }),
+      ).rejects.toThrow(UnprocessableEntityException);
+      semEscrita(client);
+    });
+
+    it("ETO-A4: produto inexistente -> 404 sem gravar", async () => {
+      const client = prepararDados(casoDoDocumento());
+
+      await expect(
+        service.aplicarRecalculoCompostos(12345, {
+          confirmacoes: [{ idproduto: KIT, custoNovo: 6 }],
+        }),
+      ).rejects.toThrow(NotFoundException);
+      semEscrita(client);
+    });
+  });
+
+  describe("DTOs do recalculo", () => {
+    // Mesmas opcoes do ValidationPipe global (main.ts)
+    const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
+    const validar = (metatype: new () => object, body: unknown) =>
+      pipe.transform(body, { type: "body", metatype });
+
+    it("aceita a previa vazia, com custo ou com composicao, e a confirmacao", async () => {
+      await expect(validar(PreviaRecalculoCompostosDto, {})).resolves.toEqual({});
+      await expect(
+        validar(PreviaRecalculoCompostosDto, {
+          valorcustocaixa: "4",
+          composicao: [{ idprodutodetail: 1, quantidade: 2 }],
+          confirmar: [10],
+        }),
+      ).resolves.toMatchObject({ valorcustocaixa: 4, confirmar: [10] });
+      await expect(
+        validar(AplicarRecalculoCompostosDto, { confirmacoes: [{ idproduto: 1, custoNovo: 2 }] }),
+      ).resolves.toBeDefined();
+    });
+
+    it.each([
+      ["campo desconhecido", PreviaRecalculoCompostosDto, { valorvenda1: 10 }],
+      ["custo negativo", PreviaRecalculoCompostosDto, { custorealunitario: -1 }],
+      ["componente invalido", PreviaRecalculoCompostosDto, { composicao: [{ quantidade: 1 }] }],
+      ["confirmar nao inteiro", PreviaRecalculoCompostosDto, { confirmar: [1.5] }],
+      ["sem confirmacoes", AplicarRecalculoCompostosDto, {}],
+      ["confirmacoes vazias", AplicarRecalculoCompostosDto, { confirmacoes: [] }],
+      ["confirmacao sem custoNovo", AplicarRecalculoCompostosDto, { confirmacoes: [{ idproduto: 1 }] }],
+      [
+        "campo extra na confirmacao",
+        AplicarRecalculoCompostosDto,
+        { confirmacoes: [{ idproduto: 1, custoNovo: 1, valorvenda1: 2 }] },
+      ],
+    ])("recusa %s", async (_caso, metatype, body) => {
+      await expect(validar(metatype, body)).rejects.toThrow();
     });
   });
 });
