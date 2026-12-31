@@ -1,9 +1,12 @@
 /**
  * Planejamento do recalculo de custo dos produtos compostos do Athos (puro: sem NestJS, pg ou I/O).
  *
- *   somaNova        = soma de quantidade x custo real unitario de cada componente
- *                     (custo de UMA unidade do composto, nunca da caixa)
- *   valorcustocaixa = somaNova x quantidadecaixa
+ *   somaNova = soma de quantidade x custo real unitario de cada componente
+ *
+ * Com quantidadecaixa > 1 a soma tem dois sentidos no cadastro, e o banco nao diz qual:
+ *   base "unidade": valorcustocaixa = somaNova x quantidadecaixa   (pacote de papel, ex.: 29213)
+ *   base "caixa":   valorcustocaixa = somaNova                     (folha que rende N, ex.: 29420)
+ * A base e deduzida do custo gravado antes da mudanca; sem deducao, o operador informa.
  *
  * Os demais custos e as margens saem de derivarCustosEdicao. Preco de venda nunca muda.
  */
@@ -40,6 +43,9 @@ export type StatusRecalculo = "atualizar" | "sem_mudanca" | "divergente" | "inco
 
 export type MotivoIncompleto = "item_sem_custo" | "fora_do_limite";
 
+/** O que a soma dos componentes representa: uma unidade do composto ou a caixa inteira. */
+export type BaseSoma = "unidade" | "caixa";
+
 export type ItemComposicao = {
   idproduto: number | null;
   descricao: string | null;
@@ -64,7 +70,11 @@ export type EntradaPlano = {
   divergente: boolean;
   quantidadecaixa: number;
   custoAtual: number | null;
+  /** Null quando a base nao foi deduzida nem informada: ver custoNovoPorBase. */
   custoNovo: number | null;
+  base: BaseSoma | null;
+  /** Custo da caixa em cada base, para o operador escolher; null sem soma. */
+  custoNovoPorBase: Record<BaseSoma, number> | null;
   diferenca: number | null;
   custoUnitarioAtual: number | null;
   custoUnitarioNovo: number | null;
@@ -92,6 +102,8 @@ export type EntradaRecalculo = EscopoRecalculo & {
   custoOrigemAnterior?: number | null;
   custoOrigemNovo?: number | null;
   confirmados?: Set<number>;
+  /** Base informada pelo operador; prevalece sobre a deduzida. */
+  bases?: Map<number, BaseSoma>;
 };
 
 /** Folga do custo gravado em relacao a soma: uma unidade da 3a casa. */
@@ -217,12 +229,30 @@ function somarComponentes(
   };
 }
 
-/** Custo gravado da caixa que nao bate com a soma dos componentes. */
-function estaDivergente(produto: LinhaProdutoComposto, soma: number | null): boolean {
-  const gravado = numero(produto.valorcustocaixa);
-  if (soma === null || gravado === null) return true;
-  const unidade = gravado / quantidadeEfetiva(produto.quantidadecaixa);
-  return Math.abs(unidade - soma) > TOLERANCIA_DIVERGENCIA + EPSILON;
+/**
+ * Base que explica o custo gravado a partir da soma dos componentes.
+ * Null quando nenhuma explica (divergente), quando as duas explicam ou quando a propria
+ * linha e incoerente (valorcustounitario diferente de valorcustocaixa / quantidadecaixa).
+ */
+export function detectarBase(produto: LinhaProdutoComposto, soma: number | null): BaseSoma | null {
+  const caixa = numero(produto.valorcustocaixa);
+  if (soma === null || caixa === null) return null;
+  const quantidade = quantidadeEfetiva(produto.quantidadecaixa);
+  const iguais = (x: number, y: number): boolean =>
+    Math.abs(x - y) <= TOLERANCIA_DIVERGENCIA + EPSILON;
+
+  const porUnidade = iguais(caixa / quantidade, soma);
+  if (quantidade === 1) return porUnidade ? "unidade" : null;
+
+  const unitario = numero(produto.valorcustounitario);
+  if (unitario !== null && !iguais(caixa / quantidade, unitario)) return null;
+  const porCaixa = iguais(caixa, soma);
+  if (porUnidade === porCaixa) return null;
+  return porCaixa ? "caixa" : "unidade";
+}
+
+function custoDaCaixa(soma: number, quantidade: number, base: BaseSoma): number {
+  return arredondar(base === "caixa" ? soma : soma * quantidade, CASAS_CUSTO);
 }
 
 /** Colunas a gravar para o novo custo da caixa; null quando nao cabem em numeric(9,3). */
@@ -244,6 +274,7 @@ function colunasDoCusto(
 /**
  * Novo custo da caixa quando so a quantidade por caixa muda em um composto consistente.
  * Null para produto sem composicao, divergente, incompleto ou em ciclo: o custo fica como esta.
+ * Tambem null na base "caixa": a soma ja e o custo da caixa e so o unitario muda.
  */
 export function caixaParaNovaQuantidade(entrada: {
   idproduto: number;
@@ -258,7 +289,7 @@ export function caixaParaNovaQuantidade(entrada: {
   if (!linhas || !produto || alcancaASiMesmo(mapa, idproduto)) return null;
 
   const { soma } = somarComponentes(linhas, produtos, (id) => custoUnitarioItem(produtos.get(id)));
-  if (soma === null || estaDivergente(produto, soma)) return null;
+  if (soma === null || detectarBase(produto, soma) !== "unidade") return null;
 
   return paraColuna(soma * quantidadeEfetiva(quantidadeNova), CASAS_CUSTO);
 }
@@ -318,10 +349,14 @@ export function planejarRecalculo(entrada: EntradaRecalculo): PlanoRecalculo {
 
     const quantidade = quantidadeEfetiva(produto.quantidadecaixa);
     const custoAtual = numero(produto.valorcustocaixa);
+    const baseDeduzida = ciclo ? null : detectarBase(produto, anterior);
+    const base = ciclo
+      ? null
+      : (entrada.bases?.get(id) ?? baseDeduzida ?? (quantidade === 1 ? "unidade" : null));
     const custoNovo =
-      ciclo || novo.soma === null ? null : arredondar(novo.soma * quantidade, CASAS_CUSTO);
+      base === null || novo.soma === null ? null : custoDaCaixa(novo.soma, quantidade, base);
     const colunas = custoNovo === null ? null : colunasDoCusto(produto, custoNovo);
-    const divergente = ciclo ? false : estaDivergente(produto, anterior);
+    const divergente = !ciclo && baseDeduzida === null;
 
     let status: StatusRecalculo;
     let motivo: MotivoIncompleto | undefined;
@@ -330,10 +365,10 @@ export function planejarRecalculo(entrada: EntradaRecalculo): PlanoRecalculo {
     } else if (novo.soma === null) {
       status = "incompleto";
       motivo = "item_sem_custo";
-    } else if (colunas === null) {
+    } else if (base !== null && colunas === null) {
       status = "incompleto";
       motivo = "fora_do_limite";
-    } else if (confirmados.has(id)) {
+    } else if (base !== null && confirmados.has(id)) {
       status = "atualizar";
     } else if (anterior !== null && Math.abs(novo.soma - anterior) <= EPSILON) {
       status = "sem_mudanca";
@@ -355,6 +390,14 @@ export function planejarRecalculo(entrada: EntradaRecalculo): PlanoRecalculo {
       quantidadecaixa: quantidade,
       custoAtual,
       custoNovo: custoExibido,
+      base,
+      custoNovoPorBase:
+        ciclo || novo.soma === null
+          ? null
+          : {
+              unidade: custoDaCaixa(novo.soma, quantidade, "unidade"),
+              caixa: custoDaCaixa(novo.soma, quantidade, "caixa"),
+            },
       diferenca:
         custoExibido === null || custoAtual === null
           ? null
