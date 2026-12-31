@@ -241,3 +241,124 @@ describe("athos-produto-custo.util", () => {
     });
   });
 });
+
+describe("ipi no custo (261231-iuu)", () => {
+  const criacao = { quantidadecaixa: 10 };
+
+  describe("derivarCustosCriacao", () => {
+    it("custo de tabela da caixa: o custo real inclui o ipi", () => {
+      expect(derivarCustosCriacao({ valorcustocaixa: 100, ipi: 10, valorvenda1: 220 })).toEqual({
+        valorcustounitario: 100,
+        custorealcaixa: 110,
+        custorealunitario: 110,
+        margemvenda1: 100,
+        margemliquidavenda1: 0.5,
+      });
+    });
+
+    it("custo de tabela unitario: caixa de tabela e custo real com ipi", () => {
+      expect(derivarCustosCriacao({ ...criacao, valorcustounitario: 10, ipi: 10 })).toEqual({
+        valorcustocaixa: 100,
+        custorealcaixa: 110,
+        custorealunitario: 11,
+      });
+    });
+
+    it.each([
+      ["custo real da caixa", { custorealcaixa: 110 }, { custorealunitario: 11 }],
+      ["custo real unitario", { custorealunitario: 11 }, { custorealcaixa: 110 }],
+    ])("so o %s: o custo de tabela sai sem o ipi", (_nome, enviado, outroReal) => {
+      expect(derivarCustosCriacao({ ...criacao, ...enviado, ipi: 10 })).toEqual({
+        valorcustocaixa: 100,
+        valorcustounitario: 10,
+        ...outroReal,
+      });
+    });
+
+    it("custo real explicito prevalece sobre o ipi", () => {
+      expect(derivarCustosCriacao({ valorcustocaixa: 100, custorealcaixa: 130, ipi: 10 })).toEqual({
+        valorcustounitario: 100,
+        custorealunitario: 130,
+      });
+    });
+
+    it("ipi tem 2 casas como a coluna e null conta como 0", () => {
+      expect(derivarCustosCriacao({ valorcustocaixa: 1000, ipi: 10.004 })).toMatchObject({
+        custorealcaixa: 1100,
+      });
+      for (const ipi of [null, undefined, 0]) {
+        expect(derivarCustosCriacao({ valorcustocaixa: 100, ipi })).toMatchObject({
+          custorealcaixa: 100,
+          custorealunitario: 100,
+        });
+        expect(derivarCustosCriacao({ custorealcaixa: 100, ipi })).toMatchObject({
+          valorcustocaixa: 100,
+        });
+      }
+    });
+
+    it("so o ipi nao e custo", () => {
+      expect(derivarCustosCriacao({ ipi: 10 })).toBeNull();
+    });
+  });
+
+  describe("derivarCustosEdicao", () => {
+    const semIpi = {
+      valorcustocaixa: "100.000",
+      quantidadecaixa: "10.000",
+      custorealcaixa: "100.000",
+      custorealunitario: "10.000",
+      ipi: "0.00",
+      valorvenda1: "22.000",
+    };
+    const comIpi = { ...semIpi, ipi: "10.00", custorealcaixa: "110.000", custorealunitario: "11.000" };
+    const margens = { margemvenda1: 100, margemliquidavenda1: 0.5 };
+
+    it("so o ipi: custos reais e margens seguem a caixa gravada, sem escrever o custo de tabela", () => {
+      expect(derivarCustosEdicao({ ipi: 10 }, semIpi)).toEqual({
+        custorealcaixa: 110,
+        custorealunitario: 11,
+        ...margens,
+      });
+    });
+
+    it("ipi null conta como 0", () => {
+      expect(derivarCustosEdicao({ ipi: null }, comIpi)).toEqual({
+        custorealcaixa: 100,
+        custorealunitario: 10,
+        margemvenda1: 120,
+        margemliquidavenda1: 0.55,
+      });
+    });
+
+    it("reenviar o ipi gravado recalcula o custo real", () => {
+      const digitado = { ...comIpi, custorealcaixa: "150.000", custorealunitario: "15.000" };
+
+      expect(derivarCustosEdicao({ ipi: 10 }, digitado)).toMatchObject({ custorealcaixa: 110 });
+    });
+
+    it("custo real enviado prevalece", () => {
+      expect(derivarCustosEdicao({ ipi: 10, custorealcaixa: 130 }, semIpi)).toMatchObject({
+        custorealunitario: 13,
+      });
+      expect(derivarCustosEdicao({ ipi: 10, custorealcaixa: 130 }, semIpi)).not.toHaveProperty(
+        "custorealcaixa",
+      );
+      expect(derivarCustosEdicao({ ipi: 10, custorealunitario: 13 }, semIpi)).toMatchObject({
+        custorealcaixa: 130,
+      });
+    });
+
+    it("com custo de tabela enviado o calculo usa o ipi novo", () => {
+      expect(derivarCustosEdicao({ ipi: 10, valorcustocaixa: 200 }, semIpi)).toMatchObject({
+        valorcustounitario: 20,
+        custorealcaixa: 220,
+        custorealunitario: 22,
+      });
+    });
+
+    it.each([null, "0.000"])("caixa gravada %s: o ipi nao mexe em custo", (valorcustocaixa) => {
+      expect(derivarCustosEdicao({ ipi: 10 }, { ...semIpi, valorcustocaixa })).toEqual({});
+    });
+  });
+});

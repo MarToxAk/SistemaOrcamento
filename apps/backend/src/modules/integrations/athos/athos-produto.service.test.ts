@@ -544,6 +544,7 @@ describe("AthosProdutoService", () => {
         utilizareducaoibscbs: false,
         porcreducaoibs: 0,
         porcreducaocbs: 0,
+        ipi: 0,
       });
 
       const logCalls: string[] = logSpy.mock.calls.map((args) => String(args[0]));
@@ -1817,6 +1818,96 @@ describe("AthosProdutoService", () => {
       expect(textos()).not.toContain("BEGIN");
       expect(textos().some((s) => CONSULTA.test(s))).toBe(false);
       expect(mockDefaultsService.getDefaults).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("ipi no custo (261231-iuu)", () => {
+    function prepararCaso(ipiDoItem: string | null = null) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const caso = casoDoDocumento();
+      if (ipiDoItem !== null) {
+        const item = caso.produtos.find((p) => p.idproduto === ITEM)!;
+        Object.assign(item, { ipi: ipiDoItem, custorealcaixa: "3.300", custorealunitario: "3.300" });
+      }
+      const client = clienteFalso(caso);
+      pool.connect = jest.fn().mockResolvedValue(client);
+      return client;
+    }
+
+    it("criacao grava ipi 0 por padrao e o enviado entra no custo", async () => {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = { query: jest.fn(), release: jest.fn() };
+      pool.connect = jest.fn().mockResolvedValue(client);
+      client.query.mockImplementation(async (sql: string) =>
+        sql.startsWith("INSERT INTO produto") ? { rows: [{ idproduto: 42 }] } : { rows: [] },
+      );
+      const inserido = () => {
+        const [sql, params] = client.query.mock.calls
+          .filter(([texto]: [string]) => String(texto).startsWith("INSERT INTO produto"))
+          .pop()!;
+        return (nome: string) => getInsertColValue(String(sql), params as unknown[], nome);
+      };
+
+      await service.criarProduto({ descricaoproduto: "Sem ipi", valorcustocaixa: 100 });
+      expect(inserido()("ipi")).toBe(0);
+      expect(inserido()("custorealcaixa")).toBe(100);
+
+      await service.criarProduto({ descricaoproduto: "Com ipi", valorcustocaixa: 100, ipi: 10 });
+      expect(inserido()("ipi")).toBe(10);
+      expect(inserido()("custorealcaixa")).toBe(110);
+      expect(inserido()("custorealunitario")).toBe(110);
+    });
+
+    it("so o ipi passa pela trava e recalcula os dois niveis na mesma transacao", async () => {
+      const client = prepararCaso();
+
+      const resposta = await service.editarProduto(ITEM, { ipi: 10 });
+
+      const [item, kit, superior] = escritasEmProduto(client);
+      expect(item.colunas).toEqual({
+        idusuarioalteracao: 1,
+        ipi: 10,
+        custorealcaixa: 3.3,
+        custorealunitario: 3.3,
+      });
+      expect(kit).toMatchObject({ idproduto: KIT, colunas: { valorcustocaixa: 6.6 } });
+      expect(superior).toMatchObject({ idproduto: KIT_SUPERIOR, colunas: { valorcustocaixa: 7.057 } });
+      expect(client.travas.map((c) => c.sql).join(" ")).toContain("pg_try_advisory_lock");
+      expect(client.chamadas[0].sql).toBe("BEGIN");
+      expect(client.chamadas[client.chamadas.length - 1].sql).toBe("COMMIT");
+      expect(resposta.recalculoCompostos).toHaveLength(2);
+    });
+
+    it("ipi null tira o ipi do custo e os compostos voltam", async () => {
+      // Kit consistente com o item ja com ipi: 2 x 3.3
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = clienteFalso({
+        produtos: [
+          produtoComCusto(ITEM, 3, {
+            ipi: "10.00",
+            custorealcaixa: "3.300",
+            custorealunitario: "3.300",
+          }),
+          produtoComCusto(KIT, 6.6),
+        ],
+        composicao: [componente(KIT, ITEM, 2)],
+      });
+      pool.connect = jest.fn().mockResolvedValue(client);
+
+      await service.editarProduto(ITEM, { ipi: null as unknown as number });
+
+      const [item, kit] = escritasEmProduto(client);
+      expect(item.colunas).toMatchObject({ ipi: null, custorealcaixa: 3, custorealunitario: 3 });
+      expect(kit).toMatchObject({ idproduto: KIT, colunas: { valorcustocaixa: 6 } });
+    });
+
+    it("reenviar o ipi que ja explica o custo nao consulta a composicao", async () => {
+      const client = prepararCaso("10.00");
+
+      await service.editarProduto(ITEM, { ipi: 10 });
+
+      expect(escritasEmProduto(client)).toHaveLength(1);
+      expect(client.chamadas.some((c) => c.sql.includes("FROM produto_composto"))).toBe(false);
     });
   });
 

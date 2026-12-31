@@ -421,4 +421,87 @@ rodar("IT clone athos-teste: campos fiscais do produto", () => {
       expect(csts.map((c) => c.cst).sort()).toEqual([...new Set(classificacoes.map((c) => c.cst))].sort());
     });
   });
+
+  describe("ipi no custo", () => {
+    const custos = async (idproduto: number) => {
+      const gravada = await linha(idproduto);
+      return Object.fromEntries(
+        [
+          "ipi",
+          "valorcustocaixa",
+          "valorcustounitario",
+          "custorealcaixa",
+          "custorealunitario",
+          "margemvenda1",
+        ].map((coluna) => [coluna, gravada[coluna] === null ? null : Number(gravada[coluna])]),
+      );
+    };
+
+    it("A7: criar com ipi grava custos e margens, inclusive a partir do custo real", async () => {
+      const doCustoDeTabela = await criar({
+        valorcustocaixa: 100,
+        quantidadecaixa: 10,
+        ipi: 10,
+        valorvenda1: 22,
+      });
+      const doCustoReal = await criar({ custorealcaixa: 110, quantidadecaixa: 10, ipi: 10 });
+
+      expect(await custos(doCustoDeTabela.idproduto)).toEqual({
+        ipi: 10,
+        valorcustocaixa: 100,
+        valorcustounitario: 10,
+        custorealcaixa: 110,
+        custorealunitario: 11,
+        margemvenda1: 100,
+      });
+      expect(await custos(doCustoReal.idproduto)).toMatchObject({
+        valorcustocaixa: 100,
+        valorcustounitario: 10,
+        custorealcaixa: 110,
+        custorealunitario: 11,
+      });
+    });
+
+    it("A7: editar o ipi do item atualiza custo, margem e o composto acima", async () => {
+      const item = await criar({ valorcustocaixa: 100, valorvenda1: 220 });
+      const kit = await criar({ valorcustocaixa: 200, valorvenda1: 440 });
+      const composicao = await pg.query<{ idprodutocomposto: number }>(
+        `INSERT INTO produto_composto (idprodutomaster, idprodutodetail, quantidade)
+         VALUES ($1, $2, 2) RETURNING idprodutocomposto`,
+        [kit.idproduto, item.idproduto],
+      );
+      idsComposicao.push(composicao.rows[0].idprodutocomposto);
+
+      const comIpi = await produtos.editarProduto(item.idproduto, { ipi: 10 });
+
+      expect(comIpi.recalculoCompostos).toEqual([
+        expect.objectContaining({ idproduto: kit.idproduto, status: "atualizar" }),
+      ]);
+      expect(await custos(item.idproduto)).toMatchObject({
+        ipi: 10,
+        valorcustocaixa: 100,
+        custorealcaixa: 110,
+        custorealunitario: 110,
+        margemvenda1: 100,
+      });
+      expect(await custos(kit.idproduto)).toMatchObject({
+        valorcustocaixa: 220,
+        custorealunitario: 220,
+        margemvenda1: 100,
+      });
+
+      await produtos.editarProduto(item.idproduto, { ipi: null as unknown as number });
+
+      expect(await custos(item.idproduto)).toMatchObject({
+        ipi: null,
+        custorealunitario: 100,
+        margemvenda1: 120,
+      });
+      expect(await custos(kit.idproduto)).toMatchObject({
+        valorcustocaixa: 200,
+        custorealunitario: 200,
+        margemvenda1: 120,
+      });
+    });
+  });
 });
