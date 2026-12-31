@@ -389,18 +389,7 @@ export class AthosProdutoService {
         }
       }
       // So a quantidade por caixa mudou: em composto consistente o custo da caixa acompanha
-      const soQuantidade =
-        dto.quantidadecaixa != null &&
-        Number(dto.quantidadecaixa) !== Number(atual.quantidadecaixa) &&
-        [
-          dto.valorcustocaixa,
-          dto.valorcustounitario,
-          dto.custorealcaixa,
-          dto.custorealunitario,
-        ].every((valor) => valor == null);
-      const caixaDoComposto = soQuantidade
-        ? await caixaDoCompostoParaNovaQuantidade(client, idproduto, dto.quantidadecaixa)
-        : null;
+      const caixaDoComposto = await caixaDoCompostoParaNovaQuantidade(client, idproduto, dto, atual);
       if (caixaDoComposto !== null) valores.set("valorcustocaixa", caixaDoComposto);
 
       // Custos e margens dependentes do preco/custo alterado (chaves fixas no util)

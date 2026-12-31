@@ -15,7 +15,7 @@ import {
   planejarRecalculo,
   PlanoRecalculo,
 } from "./athos-composto-custo.util";
-import { NIVEIS_PRECO, Numerico } from "./athos-produto-custo.util";
+import { DadosCustoDto, LinhaCusto, NIVEIS_PRECO } from "./athos-produto-custo.util";
 
 const COLUNAS_LEITURA = [
   "idproduto",
@@ -100,13 +100,30 @@ export async function planejarNoBanco(
 
 /**
  * Novo custo da caixa de um composto consistente quando so a quantidade por caixa muda.
- * Null para produto sem composicao ou quando o custo deve ficar como esta.
+ * Null (sem consultar) quando a edicao envia algum custo ou mantem a quantidade, e tambem para
+ * produto sem composicao ou quando o custo deve ficar como esta.
  */
 export async function caixaDoCompostoParaNovaQuantidade(
   client: PoolClient,
   idproduto: number,
-  quantidadeNova: Numerico,
+  dto: DadosCustoDto,
+  atual: LinhaCusto,
 ): Promise<number | null> {
+  const quantidadeNova = dto.quantidadecaixa;
+  const custos = [
+    dto.valorcustocaixa,
+    dto.valorcustounitario,
+    dto.custorealcaixa,
+    dto.custorealunitario,
+  ];
+  if (
+    quantidadeNova == null ||
+    Number(quantidadeNova) === Number(atual.quantidadecaixa) ||
+    custos.some((valor) => valor != null)
+  ) {
+    return null;
+  }
+
   const composicao = await carregarComposicao(client);
   const linhas = composicao.filter((linha) => linha.idprodutomaster === idproduto);
   if (linhas.length === 0) return null;

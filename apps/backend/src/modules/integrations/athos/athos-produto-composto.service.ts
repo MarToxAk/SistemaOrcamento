@@ -9,15 +9,44 @@ import {
 } from "@nestjs/common";
 import { Pool, PoolClient } from "pg";
 import { validarFkExiste } from "./athos-fk.util";
-import { EntradaPlano, LinhaComposicao, PlanoRecalculo } from "./athos-composto-custo.util";
 import {
+  custoUnitarioItem,
+  EntradaPlano,
+  LinhaComposicao,
+  LinhaProdutoComposto,
+  PlanoRecalculo,
+} from "./athos-composto-custo.util";
+import { arredondar, derivarCustosEdicao } from "./athos-produto-custo.util";
+import {
+  caixaDoCompostoParaNovaQuantidade,
   carregarComposicao,
+  carregarProdutos,
   gravarRecalculo,
   planejarNoBanco,
   registrarEscritas,
 } from "./athos-composto-custo.db";
 import { CreateProdutoCompostoDto } from "./dto/create-produto-composto.dto";
 import { UpdateProdutoCompostoDto } from "./dto/update-produto-composto.dto";
+import {
+  AplicarRecalculoCompostosDto,
+  PreviaRecalculoCompostosDto,
+} from "./dto/recalculo-compostos.dto";
+
+const CAMPOS_CUSTO = [
+  "valorcustocaixa",
+  "quantidadecaixa",
+  "valorcustounitario",
+  "custorealcaixa",
+  "custorealunitario",
+] as const;
+
+/** custoNovo confirmado pode diferir do calculado no maximo por arredondamento. */
+const TOLERANCIA_CONFIRMACAO = 0.0005;
+
+export interface RecalculoCompostos {
+  idproduto: number;
+  recalculoCompostos: EntradaPlano[];
+}
 
 interface ComposicaoItem {
   idprodutocomposto: number;
@@ -423,6 +452,167 @@ export class AthosProdutoCompostoService {
         this.logger.error(`Erro no ROLLBACK de removerComponente: ${rbErr}`);
       }
       this.mapPgWriteError(err); // sempre lança
+      throw err; // unreachable — satisfaz TypeScript
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Simula o recalculo dos compostos sem gravar nada (somente SELECT, sem transacao).
+   *
+   *   - com campos de custo: simula a edicao do produto e avalia os compostos acima
+   *   - com composicao: simula a nova composicao e avalia o produto e os de cima
+   *   - sem nenhum: avalia o produto (se for composto) e os de cima como estao
+   */
+  async previaRecalculoCompostos(
+    idproduto: number,
+    dto: PreviaRecalculoCompostosDto,
+  ): Promise<RecalculoCompostos> {
+    const campos = Object.fromEntries(
+      CAMPOS_CUSTO.filter((campo) => dto[campo] != null).map((campo) => [campo, dto[campo]!]),
+    );
+    const simulaCusto = Object.keys(campos).length > 0;
+    if (simulaCusto && dto.composicao) {
+      throw new UnprocessableEntityException(
+        "Simule o custo ou a composicao, um de cada vez",
+      );
+    }
+    if (dto.composicao?.some((item) => item.idprodutodetail === idproduto)) {
+      throw new UnprocessableEntityException("Um produto nao pode ser componente de si mesmo");
+    }
+
+    const client: PoolClient = await this.getPool().connect();
+    try {
+      const atual = (await carregarProdutos(client, [idproduto])).get(idproduto);
+      if (!atual) {
+        throw new NotFoundException(`Produto ${idproduto} nao encontrado no Athos`);
+      }
+
+      const composicaoAntes = await carregarComposicao(client);
+      const composicaoDepois = dto.composicao
+        ? [
+            ...composicaoAntes.filter((linha) => linha.idprodutomaster !== idproduto),
+            ...dto.composicao.map((item, indice) => ({
+              idprodutocomposto: -(indice + 1),
+              idprodutomaster: idproduto,
+              idprodutodetail: item.idprodutodetail,
+              quantidade: arredondar(item.quantidade, 3),
+            })),
+          ]
+        : composicaoAntes;
+
+      const plano = await planejarNoBanco(client, {
+        idprodutoOrigem: idproduto,
+        avaliarOrigem: !simulaCusto,
+        composicaoAntes,
+        composicaoDepois,
+        ...(simulaCusto ? await this.custosDaOrigem(client, atual, campos) : {}),
+        confirmados: new Set(dto.confirmar),
+        travar: false,
+      });
+
+      const foraDoCalculo = dto.confirmar?.find(
+        (id) => !plano.entradas.some((entrada) => entrada.idproduto === id),
+      );
+      if (foraDoCalculo !== undefined) {
+        throw new UnprocessableEntityException(
+          `Produto ${foraDoCalculo} nao faz parte deste recalculo`,
+        );
+      }
+
+      return { idproduto, recalculoCompostos: plano.entradas };
+    } catch (err) {
+      this.mapPgWriteError(err); // sempre lanca
+      throw err; // unreachable — satisfaz TypeScript
+    } finally {
+      client.release();
+    }
+  }
+
+  /** Custo unitario do produto antes e depois de uma edicao simulada, como editarProduto faria. */
+  private async custosDaOrigem(
+    client: PoolClient,
+    atual: LinhaProdutoComposto,
+    campos: Partial<Record<(typeof CAMPOS_CUSTO)[number], number>>,
+  ) {
+    const caixa = await caixaDoCompostoParaNovaQuantidade(client, atual.idproduto, campos, atual);
+    const enviados = caixa === null ? campos : { ...campos, valorcustocaixa: caixa };
+    const depois = { ...atual, ...enviados, ...derivarCustosEdicao(enviados, atual) };
+    return {
+      custoOrigemAnterior: custoUnitarioItem(atual),
+      custoOrigemNovo: custoUnitarioItem(depois),
+    };
+  }
+
+  /**
+   * Grava o recalculo com os compostos confirmados (inclusive divergentes) e os consistentes
+   * acima deles. Trabalha sobre a composicao atual; nao ha simulacao.
+   *
+   * Cada confirmacao traz o custoNovo da previa: se o calculado mudou, 409 e nada e gravado.
+   */
+  async aplicarRecalculoCompostos(
+    idproduto: number,
+    dto: AplicarRecalculoCompostosDto,
+  ): Promise<RecalculoCompostos> {
+    const confirmados = new Set(dto.confirmacoes.map((c) => c.idproduto));
+    if (confirmados.size !== dto.confirmacoes.length) {
+      throw new UnprocessableEntityException("idproduto repetido em confirmacoes");
+    }
+
+    const client: PoolClient = await this.getPool().connect();
+    try {
+      await client.query("BEGIN");
+
+      const existe = await client.query("SELECT 1 FROM produto WHERE idproduto = $1 LIMIT 1", [
+        idproduto,
+      ]);
+      if (existe.rows.length === 0) {
+        throw new NotFoundException(`Produto ${idproduto} nao encontrado no Athos`);
+      }
+
+      const composicao = await carregarComposicao(client);
+      const plano = await planejarNoBanco(client, {
+        idprodutoOrigem: idproduto,
+        avaliarOrigem: true,
+        composicaoAntes: composicao,
+        composicaoDepois: composicao,
+        confirmados,
+        travar: true,
+      });
+
+      for (const { idproduto: id, custoNovo } of dto.confirmacoes) {
+        const entrada = plano.entradas.find((e) => e.idproduto === id);
+        if (!entrada) {
+          throw new UnprocessableEntityException(
+            `Produto ${id} nao e um composto igual ou acima do produto ${idproduto}`,
+          );
+        }
+        if (entrada.status === "ciclo" || entrada.custoNovo === null) {
+          throw new UnprocessableEntityException(
+            `Produto ${id} nao pode ser recalculado (status ${entrada.status})`,
+          );
+        }
+        if (Math.abs(entrada.custoNovo - custoNovo) > TOLERANCIA_CONFIRMACAO) {
+          throw new ConflictException(
+            `O custo do produto ${id} mudou desde a previa: calculado ${entrada.custoNovo}, ` +
+              `confirmado ${custoNovo}`,
+          );
+        }
+      }
+
+      await gravarRecalculo(client, plano.escritas);
+      await client.query("COMMIT");
+      registrarEscritas(this.logger, `aplicarRecalculoCompostos origem=${idproduto}`, plano);
+
+      return { idproduto, recalculoCompostos: plano.entradas };
+    } catch (err) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rbErr) {
+        this.logger.error(`Erro no ROLLBACK de aplicarRecalculoCompostos: ${rbErr}`);
+      }
+      this.mapPgWriteError(err); // sempre lanca
       throw err; // unreachable — satisfaz TypeScript
     } finally {
       client.release();
