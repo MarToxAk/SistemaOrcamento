@@ -42,6 +42,7 @@ const CASOS: Caso[] = [
   percentual("pisaliquotanfe"),
   percentual("cofinsaliquota"),
   percentual("cofinsaliquotanfe"),
+  percentual("ipi"),
   digitos("ipicst", ["99"], ["9", "999", "9A"]),
   percentual("ipisaida"),
   digitos("codigoenquadramentoipi", ["999"], ["99", "9999", "99A"]),
