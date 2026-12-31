@@ -101,7 +101,8 @@ export async function planejarNoBanco(
 /**
  * Novo custo da caixa de um composto consistente quando so a quantidade por caixa muda.
  * Null (sem consultar) quando a edicao envia algum custo ou mantem a quantidade, e tambem para
- * produto sem composicao ou quando o custo deve ficar como esta.
+ * produto sem composicao ou quando o custo deve ficar como esta (base "caixa", divergente,
+ * incompleto ou em ciclo).
  */
 export async function caixaDoCompostoParaNovaQuantidade(
   client: PoolClient,
@@ -174,7 +175,7 @@ export function registrarEscritas(logger: Logger, origem: string, plano: PlanoRe
     if (e.status !== "atualizar") continue;
     logger.log(
       `recalculoCompostos ${origem} idproduto=${e.idproduto} ` +
-        `custoAtual=${e.custoAtual} custoNovo=${e.custoNovo}`,
+        `base=${e.base} custoAtual=${e.custoAtual} custoNovo=${e.custoNovo}`,
     );
   }
 }

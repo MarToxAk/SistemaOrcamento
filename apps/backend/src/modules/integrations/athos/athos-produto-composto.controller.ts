@@ -180,7 +180,11 @@ export class ProdutoCompostoController {
       "Lista, para cada composto afetado, custo atual, custo novo, diferenca, precos com margem " +
       "atual e nova, e os itens. Corpo com campos de custo simula a edicao do produto e mostra os " +
       "compostos acima; com composicao simula a nova composicao; vazio avalia o produto e os de cima. " +
-      "custoNovo e o custo da CAIXA (soma dos itens x quantidadecaixa). status: atualizar (seria " +
+      "custoNovo e o custo da CAIXA. A soma dos itens pode ser o custo de uma unidade (base " +
+      "unidade: caixa = soma x quantidadecaixa) ou da caixa inteira (base caixa: caixa = soma). " +
+      "A base e deduzida do custo gravado; quando nao da para deduzir, base e custoNovo vem null, " +
+      "custoNovoPorBase mostra os dois valores e a base escolhida vai em confirmar. " +
+      "status: atualizar (seria " +
       "gravado), sem_mudanca, divergente (o custo gravado ja nao batia com a soma: so grava com " +
       "confirmacao), incompleto (item sem custo ou valor fora do limite) e ciclo (nunca gravam). " +
       "O campo divergente indica a diferenca mesmo em outros status; aguardando lista os compostos " +
@@ -204,7 +208,8 @@ export class ProdutoCompostoController {
     summary: "Confirmar o recalculo de compostos divergentes",
     description:
       "Fluxo: chame a previa e envie em confirmacoes o idproduto e o custoNovo exibido de cada " +
-      "composto a gravar. Para confirmar varios niveis de uma vez, passe os mesmos ids em confirmar " +
+      "composto a gravar, com base (unidade ou caixa) quando a previa trouxer base null (422 sem " +
+      "ela). Para confirmar varios niveis de uma vez, passe os mesmos ids (e bases) em confirmar " +
       "na previa, para os valores de cima ja considerarem os de baixo. Grava os confirmados e os " +
       "compostos consistentes acima deles. Nao ha simulacao aqui: faca antes a mudanca real de " +
       "custo ou composicao. 409 se o custo calculado mudou desde a previa (nada e gravado).",

@@ -104,7 +104,12 @@ export class ProdutoController {
       "Para desativar/reativar um produto, use o endpoint dedicado PATCH :idproduto/status. " +
       "Alterar preco ou custo tambem recalcula os custos e margens que dependem dele. " +
       "Quando o custo unitario muda, os compostos acima sao recalculados na mesma transacao e a " +
-      "resposta traz recalculoCompostos (ver a previa em :idproduto/recalculo-compostos/previa).",
+      "resposta traz recalculoCompostos (ver a previa em :idproduto/recalculo-compostos/previa). " +
+      "Em produto composto consistente, mudar so quantidadecaixa: na base unidade (inclui todo " +
+      "composto que tinha quantidadecaixa 1) o custo da caixa vira soma dos itens x " +
+      "quantidadecaixa e o custo unitario nao muda; na base caixa o custo da caixa fica e o " +
+      "unitario muda. Para uma folha que passa a render N pecas, envie valorcustocaixa junto com " +
+      "quantidadecaixa.",
   })
   @ApiParam({ name: "idproduto", example: "123" })
   @ApiBody({ type: UpdateProdutoDto })

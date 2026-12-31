@@ -102,7 +102,10 @@ export type EntradaRecalculo = EscopoRecalculo & {
   custoOrigemAnterior?: number | null;
   custoOrigemNovo?: number | null;
   confirmados?: Set<number>;
-  /** Base informada pelo operador; prevalece sobre a deduzida. */
+  /**
+   * Base informada pelo operador. Vale quando a deducao falha; sobre uma base deduzida, so
+   * prevalece em composto confirmado.
+   */
   bases?: Map<number, BaseSoma>;
 };
 
@@ -350,9 +353,12 @@ export function planejarRecalculo(entrada: EntradaRecalculo): PlanoRecalculo {
     const quantidade = quantidadeEfetiva(produto.quantidadecaixa);
     const custoAtual = numero(produto.valorcustocaixa);
     const baseDeduzida = ciclo ? null : detectarBase(produto, anterior);
+    // Sem confirmacao a base informada nao troca a deduzida: sozinha, ela nao grava nada
+    const informada =
+      baseDeduzida === null || confirmados.has(id) ? entrada.bases?.get(id) : undefined;
     const base = ciclo
       ? null
-      : (entrada.bases?.get(id) ?? baseDeduzida ?? (quantidade === 1 ? "unidade" : null));
+      : (informada ?? baseDeduzida ?? (quantidade === 1 ? "unidade" : null));
     const custoNovo =
       base === null || novo.soma === null ? null : custoDaCaixa(novo.soma, quantidade, base);
     const colunas = custoNovo === null ? null : colunasDoCusto(produto, custoNovo);

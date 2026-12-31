@@ -3,6 +3,7 @@ import { Type } from "class-transformer";
 import {
   ArrayNotEmpty,
   IsArray,
+  IsIn,
   IsInt,
   IsNumber,
   IsOptional,
@@ -10,7 +11,28 @@ import {
   ValidateNested,
 } from "class-validator";
 
+import { BaseSoma } from "../athos-composto-custo.util";
 import { CreateProdutoCompostoDto } from "./create-produto-composto.dto";
+
+const BASES_SOMA: BaseSoma[] = ["unidade", "caixa"];
+
+/** Composto escolhido pelo operador e, quando preciso, o que a soma dos itens representa. */
+export class EscolhaRecalculoDto {
+  @ApiProperty({ example: 29562, description: "ID do composto" })
+  @Type(() => Number)
+  @IsInt()
+  idproduto!: number;
+
+  @ApiPropertyOptional({
+    enum: BASES_SOMA,
+    description:
+      "unidade: caixa = soma x quantidadecaixa; caixa: caixa = soma. " +
+      "Obrigatoria para gravar quando a previa traz base null",
+  })
+  @IsOptional()
+  @IsIn(BASES_SOMA)
+  base?: BaseSoma;
+}
 
 export class PreviaRecalculoCompostosDto {
   @ApiPropertyOptional({ example: 4, description: "Novo custo da caixa a simular" })
@@ -59,23 +81,21 @@ export class PreviaRecalculoCompostosDto {
   composicao?: CreateProdutoCompostoDto[];
 
   @ApiPropertyOptional({
-    type: [Number],
-    example: [29562],
-    description: "Compostos a considerar confirmados na simulacao",
+    type: [EscolhaRecalculoDto],
+    description: "Compostos a considerar confirmados na simulacao, com a base escolhida",
   })
   @IsOptional()
   @IsArray()
-  @IsInt({ each: true })
-  confirmar?: number[];
+  @ValidateNested({ each: true })
+  @Type(() => EscolhaRecalculoDto)
+  confirmar?: EscolhaRecalculoDto[];
 }
 
-export class ConfirmacaoRecalculoDto {
-  @ApiProperty({ example: 29562, description: "ID do composto a gravar" })
-  @Type(() => Number)
-  @IsInt()
-  idproduto!: number;
-
-  @ApiProperty({ example: 8, description: "custoNovo (da caixa) exibido pela previa" })
+export class ConfirmacaoRecalculoDto extends EscolhaRecalculoDto {
+  @ApiProperty({
+    example: 8,
+    description: "custoNovo (da caixa) exibido pela previa para a base escolhida",
+  })
   @Type(() => Number)
   @IsNumber()
   @Min(0)

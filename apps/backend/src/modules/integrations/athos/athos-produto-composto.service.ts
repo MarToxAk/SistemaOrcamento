@@ -10,6 +10,7 @@ import {
 import { Pool, PoolClient } from "pg";
 import { validarFkExiste } from "./athos-fk.util";
 import {
+  BaseSoma,
   custoUnitarioItem,
   EntradaPlano,
   LinhaComposicao,
@@ -29,6 +30,7 @@ import { CreateProdutoCompostoDto } from "./dto/create-produto-composto.dto";
 import { UpdateProdutoCompostoDto } from "./dto/update-produto-composto.dto";
 import {
   AplicarRecalculoCompostosDto,
+  EscolhaRecalculoDto,
   PreviaRecalculoCompostosDto,
 } from "./dto/recalculo-compostos.dto";
 
@@ -42,6 +44,19 @@ const CAMPOS_CUSTO = [
 
 /** custoNovo confirmado pode diferir do calculado no maximo por arredondamento. */
 const TOLERANCIA_CONFIRMACAO = 0.0005;
+
+/** Separa os compostos confirmados e as bases escolhidas; recusa id repetido. */
+function separarEscolhas(escolhas: EscolhaRecalculoDto[] = []) {
+  const confirmados = new Set(escolhas.map((e) => e.idproduto));
+  if (confirmados.size !== escolhas.length) {
+    throw new UnprocessableEntityException("idproduto repetido nas confirmacoes");
+  }
+  const bases = new Map<number, BaseSoma>();
+  for (const { idproduto, base } of escolhas) {
+    if (base != null) bases.set(idproduto, base);
+  }
+  return { confirmados, bases };
+}
 
 export interface RecalculoCompostos {
   idproduto: number;
@@ -481,6 +496,7 @@ export class AthosProdutoCompostoService {
     if (dto.composicao?.some((item) => item.idprodutodetail === idproduto)) {
       throw new UnprocessableEntityException("Um produto nao pode ser componente de si mesmo");
     }
+    const { confirmados, bases } = separarEscolhas(dto.confirmar);
 
     const client: PoolClient = await this.getPool().connect();
     try {
@@ -508,11 +524,12 @@ export class AthosProdutoCompostoService {
         composicaoAntes,
         composicaoDepois,
         ...(simulaCusto ? await this.custosDaOrigem(client, atual, campos) : {}),
-        confirmados: new Set(dto.confirmar),
+        confirmados,
+        bases,
         travar: false,
       });
 
-      const foraDoCalculo = dto.confirmar?.find(
+      const foraDoCalculo = [...confirmados].find(
         (id) => !plano.entradas.some((entrada) => entrada.idproduto === id),
       );
       if (foraDoCalculo !== undefined) {
@@ -549,16 +566,14 @@ export class AthosProdutoCompostoService {
    * Grava o recalculo com os compostos confirmados (inclusive divergentes) e os consistentes
    * acima deles. Trabalha sobre a composicao atual; nao ha simulacao.
    *
-   * Cada confirmacao traz o custoNovo da previa: se o calculado mudou, 409 e nada e gravado.
+   * Cada confirmacao traz o custoNovo da previa e, se preciso, a base: sem base dedutivel nem
+   * informada, 422; se o calculado para a base mudou, 409. Em ambos nada e gravado.
    */
   async aplicarRecalculoCompostos(
     idproduto: number,
     dto: AplicarRecalculoCompostosDto,
   ): Promise<RecalculoCompostos> {
-    const confirmados = new Set(dto.confirmacoes.map((c) => c.idproduto));
-    if (confirmados.size !== dto.confirmacoes.length) {
-      throw new UnprocessableEntityException("idproduto repetido em confirmacoes");
-    }
+    const { confirmados, bases } = separarEscolhas(dto.confirmacoes);
 
     const client: PoolClient = await this.getPool().connect();
     try {
@@ -578,6 +593,7 @@ export class AthosProdutoCompostoService {
         composicaoAntes: composicao,
         composicaoDepois: composicao,
         confirmados,
+        bases,
         travar: true,
       });
 
@@ -588,9 +604,15 @@ export class AthosProdutoCompostoService {
             `Produto ${id} nao e um composto igual ou acima do produto ${idproduto}`,
           );
         }
-        if (entrada.status === "ciclo" || entrada.custoNovo === null) {
+        if (entrada.status === "ciclo" || entrada.status === "incompleto") {
           throw new UnprocessableEntityException(
             `Produto ${id} nao pode ser recalculado (status ${entrada.status})`,
+          );
+        }
+        if (entrada.base === null || entrada.custoNovo === null) {
+          throw new UnprocessableEntityException(
+            `Informe a base do produto ${id}: nao da para deduzir do custo gravado se a soma ` +
+              "dos itens e de uma unidade ou da caixa",
           );
         }
         if (Math.abs(entrada.custoNovo - custoNovo) > TOLERANCIA_CONFIRMACAO) {
