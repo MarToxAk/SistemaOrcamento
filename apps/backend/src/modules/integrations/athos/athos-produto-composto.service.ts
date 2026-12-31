@@ -9,6 +9,13 @@ import {
 } from "@nestjs/common";
 import { Pool, PoolClient } from "pg";
 import { validarFkExiste } from "./athos-fk.util";
+import { EntradaPlano, LinhaComposicao, PlanoRecalculo } from "./athos-composto-custo.util";
+import {
+  carregarComposicao,
+  gravarRecalculo,
+  planejarNoBanco,
+  registrarEscritas,
+} from "./athos-composto-custo.db";
 import { CreateProdutoCompostoDto } from "./dto/create-produto-composto.dto";
 import { UpdateProdutoCompostoDto } from "./dto/update-produto-composto.dto";
 
@@ -98,6 +105,26 @@ export class AthosProdutoCompostoService {
     }
   }
 
+  /**
+   * Recalcula o master e tudo acima dele apos uma mudanca de composicao,
+   * dentro da transacao do chamador.
+   */
+  private async recalcularAposComposicao(
+    client: PoolClient,
+    idprodutomaster: number,
+    composicaoAntes: LinhaComposicao[],
+  ): Promise<PlanoRecalculo> {
+    const plano = await planejarNoBanco(client, {
+      idprodutoOrigem: idprodutomaster,
+      avaliarOrigem: true,
+      composicaoAntes,
+      composicaoDepois: await carregarComposicao(client),
+      travar: true,
+    });
+    await gravarRecalculo(client, plano.escritas);
+    return plano;
+  }
+
   async listarPorMaster(idprodutomaster: number): Promise<ComposicaoItem[]> {
     const client: PoolClient = await this.getPool().connect();
     try {
@@ -155,14 +182,15 @@ export class AthosProdutoCompostoService {
    *   7. INSERT INTO produto_composto (idprodutomaster, idprodutodetail, quantidade)
    *      VALUES ($1,$2,$3) RETURNING idprodutocomposto
    *   8. Se ehPrimeiro: UPDATE produto SET usaprodutocomposto = true WHERE idproduto = $1
-   *   9. COMMIT; retornar { idprodutocomposto }
+   *   9. Recalcular o custo do master e dos compostos acima
+   *  10. COMMIT; retornar { idprodutocomposto, recalculoCompostos }
    *
    * Em qualquer erro: ROLLBACK + mapPgWriteError (sempre lança).
    */
   async adicionarComponente(
     idprodutomaster: number,
     dto: CreateProdutoCompostoDto,
-  ): Promise<{ idprodutocomposto: number }> {
+  ): Promise<{ idprodutocomposto: number; recalculoCompostos: EntradaPlano[] }> {
     // 1. Guarda de auto-referência — sem tocar o banco
     if (idprodutomaster === dto.idprodutodetail) {
       throw new UnprocessableEntityException(
@@ -208,6 +236,7 @@ export class AthosProdutoCompostoService {
         [idprodutomaster],
       );
       const ehPrimeiro = (countResult.rows[0]?.total ?? 0) === 0;
+      const composicaoAntes = await carregarComposicao(client);
 
       // 7. INSERT com colunas literais fixas + parametros $1,$2,$3 (T-40-01 anti-injection)
       //    PK serial via RETURNING — NUNCA MAX+1 (decisao 2026-06-29)
@@ -228,14 +257,17 @@ export class AthosProdutoCompostoService {
         );
       }
 
+      const plano = await this.recalcularAposComposicao(client, idprodutomaster, composicaoAntes);
+
       await client.query("COMMIT");
+      registrarEscritas(this.logger, `adicionarComponente origem=${idprodutomaster}`, plano);
 
       this.logger.log(
         `adicionarComponente idprodutomaster=${idprodutomaster} idprodutodetail=${dto.idprodutodetail} ` +
         `idprodutocomposto=${idprodutocomposto} ehPrimeiro=${ehPrimeiro}`,
       );
 
-      return { idprodutocomposto };
+      return { idprodutocomposto, recalculoCompostos: plano.entradas };
     } catch (err) {
       try {
         await client.query("ROLLBACK");
@@ -253,21 +285,24 @@ export class AthosProdutoCompostoService {
    * Atualiza a quantidade de um componente existente em produto_composto.
    *
    * Fluxo:
-   *   1. SELECT idprodutocomposto WHERE (master, detail) — 404 se par inexistente
-   *   2. UPDATE produto_composto SET quantidade=$1 WHERE idprodutomaster=$2 AND idprodutodetail=$3
-   *   3. Retorna { idprodutocomposto } do par encontrado no passo 1.
+   *   1. BEGIN
+   *   2. SELECT idprodutocomposto WHERE (master, detail) — 404 se par inexistente
+   *   3. UPDATE produto_composto SET quantidade=$1 WHERE idprodutomaster=$2 AND idprodutodetail=$3
+   *   4. Recalcular o custo do master e dos compostos acima
+   *   5. COMMIT; retorna { idprodutocomposto, recalculoCompostos }
    *
-   * Sem transação multi-statement explícita (operação single-UPDATE), mas erros pg
-   * são mapeados via mapPgWriteError (incluindo 22003 -> 422).
+   * Em qualquer erro: ROLLBACK + mapPgWriteError (incluindo 22003 -> 422).
    * Valores sempre via parâmetros $N — nunca interpolados na string SQL (T-40-06).
    */
   async atualizarQuantidade(
     idprodutomaster: number,
     idprodutodetail: number,
     dto: UpdateProdutoCompostoDto,
-  ): Promise<{ idprodutocomposto: number }> {
+  ): Promise<{ idprodutocomposto: number; recalculoCompostos: EntradaPlano[] }> {
     const client: PoolClient = await this.getPool().connect();
     try {
+      await client.query("BEGIN");
+
       // 1. Verificar existência do par (master, detail) em produto_composto
       const parCheck = await client.query<{ idprodutocomposto: number }>(
         `SELECT idprodutocomposto FROM produto_composto WHERE idprodutomaster = $1 AND idprodutodetail = $2 LIMIT 1`,
@@ -279,6 +314,7 @@ export class AthosProdutoCompostoService {
         );
       }
       const idprodutocomposto = parCheck.rows[0].idprodutocomposto;
+      const composicaoAntes = await carregarComposicao(client);
 
       // 2. Atualizar a quantidade — todos os valores via parâmetros $N (T-40-06)
       await client.query(
@@ -286,13 +322,23 @@ export class AthosProdutoCompostoService {
         [dto.quantidade, idprodutomaster, idprodutodetail],
       );
 
+      const plano = await this.recalcularAposComposicao(client, idprodutomaster, composicaoAntes);
+
+      await client.query("COMMIT");
+      registrarEscritas(this.logger, `atualizarQuantidade origem=${idprodutomaster}`, plano);
+
       this.logger.log(
         `atualizarQuantidade idprodutomaster=${idprodutomaster} idprodutodetail=${idprodutodetail} ` +
         `idprodutocomposto=${idprodutocomposto} quantidade=${dto.quantidade}`,
       );
 
-      return { idprodutocomposto };
+      return { idprodutocomposto, recalculoCompostos: plano.entradas };
     } catch (err) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rbErr) {
+        this.logger.error(`Erro no ROLLBACK de atualizarQuantidade: ${rbErr}`);
+      }
       this.mapPgWriteError(err); // re-lança HttpException ou mapeia pg -> HTTP; sempre lança
       throw err; // unreachable — satisfaz TypeScript
     } finally {
@@ -309,7 +355,8 @@ export class AthosProdutoCompostoService {
    *   3. DELETE FROM produto_composto WHERE (master, detail) — DELETE FÍSICO (não soft-delete)
    *   4. SELECT count(*)::int AS total FROM produto_composto WHERE idprodutomaster = $1
    *   5. Se total === 0: UPDATE produto SET usaprodutocomposto = false WHERE idproduto = $1 (COMP-05)
-   *   6. COMMIT; retorna { removed: true }
+   *   6. Recalcular o custo do master e dos compostos acima (sem efeito se a composicao esvaziou)
+   *   7. COMMIT; retorna { removed: true, recalculoCompostos }
    *
    * Em qualquer erro: ROLLBACK protegido + mapPgWriteError.
    * Valores sempre via parâmetros $N (T-40-06).
@@ -317,7 +364,7 @@ export class AthosProdutoCompostoService {
   async removerComponente(
     idprodutomaster: number,
     idprodutodetail: number,
-  ): Promise<{ removed: true }> {
+  ): Promise<{ removed: true; recalculoCompostos: EntradaPlano[] }> {
     const client: PoolClient = await this.getPool().connect();
     try {
       await client.query("BEGIN");
@@ -332,6 +379,8 @@ export class AthosProdutoCompostoService {
           `Par (idprodutomaster=${idprodutomaster}, idprodutodetail=${idprodutodetail}) nao encontrado em produto_composto`,
         );
       }
+
+      const composicaoAntes = await carregarComposicao(client);
 
       // 3. DELETE FÍSICO do par (produto_composto é tabela de composição — não usa soft-delete)
       await client.query(
@@ -356,14 +405,17 @@ export class AthosProdutoCompostoService {
         );
       }
 
+      const plano = await this.recalcularAposComposicao(client, idprodutomaster, composicaoAntes);
+
       await client.query("COMMIT");
+      registrarEscritas(this.logger, `removerComponente origem=${idprodutomaster}`, plano);
 
       this.logger.log(
         `removerComponente idprodutomaster=${idprodutomaster} idprodutodetail=${idprodutodetail} ` +
         `flagDesligado=${flagDesligado}`,
       );
 
-      return { removed: true };
+      return { removed: true, recalculoCompostos: plano.entradas };
     } catch (err) {
       try {
         await client.query("ROLLBACK");

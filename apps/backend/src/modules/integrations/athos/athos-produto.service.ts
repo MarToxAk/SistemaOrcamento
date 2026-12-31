@@ -22,6 +22,7 @@ import {
 } from "./athos-produto-custo.util";
 import { custoUnitarioItem, EntradaPlano, PlanoRecalculo } from "./athos-composto-custo.util";
 import {
+  caixaDoCompostoParaNovaQuantidade,
   carregarComposicao,
   gravarRecalculo,
   planejarNoBanco,
@@ -387,8 +388,26 @@ export class AthosProdutoService {
           valores.set(key, value);
         }
       }
+      // So a quantidade por caixa mudou: em composto consistente o custo da caixa acompanha
+      const soQuantidade =
+        dto.quantidadecaixa != null &&
+        Number(dto.quantidadecaixa) !== Number(atual.quantidadecaixa) &&
+        [
+          dto.valorcustocaixa,
+          dto.valorcustounitario,
+          dto.custorealcaixa,
+          dto.custorealunitario,
+        ].every((valor) => valor == null);
+      const caixaDoComposto = soQuantidade
+        ? await caixaDoCompostoParaNovaQuantidade(client, idproduto, dto.quantidadecaixa)
+        : null;
+      if (caixaDoComposto !== null) valores.set("valorcustocaixa", caixaDoComposto);
+
       // Custos e margens dependentes do preco/custo alterado (chaves fixas no util)
-      const derivados = derivarCustosEdicao(dto, atual);
+      const derivados = derivarCustosEdicao(
+        caixaDoComposto === null ? dto : { ...dto, valorcustocaixa: caixaDoComposto },
+        atual,
+      );
       for (const [coluna, valor] of Object.entries(derivados)) {
         if (!valores.has(coluna)) valores.set(coluna, valor);
       }

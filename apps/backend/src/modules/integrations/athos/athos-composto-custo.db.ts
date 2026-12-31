@@ -6,6 +6,7 @@ import { InternalServerErrorException, Logger } from "@nestjs/common";
 import { PoolClient } from "pg";
 
 import {
+  caixaParaNovaQuantidade,
   EntradaRecalculo,
   EscritaPlano,
   idsAvaliados,
@@ -14,7 +15,7 @@ import {
   planejarRecalculo,
   PlanoRecalculo,
 } from "./athos-composto-custo.util";
-import { NIVEIS_PRECO } from "./athos-produto-custo.util";
+import { NIVEIS_PRECO, Numerico } from "./athos-produto-custo.util";
 
 const COLUNAS_LEITURA = [
   "idproduto",
@@ -95,6 +96,27 @@ export async function planejarNoBanco(
   }
 
   return planejarRecalculo({ ...escopo, produtos });
+}
+
+/**
+ * Novo custo da caixa de um composto consistente quando so a quantidade por caixa muda.
+ * Null para produto sem composicao ou quando o custo deve ficar como esta.
+ */
+export async function caixaDoCompostoParaNovaQuantidade(
+  client: PoolClient,
+  idproduto: number,
+  quantidadeNova: Numerico,
+): Promise<number | null> {
+  const composicao = await carregarComposicao(client);
+  const linhas = composicao.filter((linha) => linha.idprodutomaster === idproduto);
+  if (linhas.length === 0) return null;
+
+  const ids = new Set([idproduto]);
+  for (const { idprodutodetail } of linhas) {
+    if (idprodutodetail !== null) ids.add(idprodutodetail);
+  }
+  const produtos = await carregarProdutos(client, [...ids]);
+  return caixaParaNovaQuantidade({ idproduto, quantidadeNova, composicao, produtos });
 }
 
 function getSistemaUsuarioId(): number {
