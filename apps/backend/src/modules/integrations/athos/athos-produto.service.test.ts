@@ -103,7 +103,12 @@ describe("AthosProdutoService", () => {
 
       const result = await service.criarProduto({ descricaoproduto: "Papel A4" });
 
-      expect(result).toEqual({ idproduto: 42 });
+      expect(result).toEqual({
+        idproduto: 42,
+        padroesAplicados: expect.any(Object),
+        origemPadraoFiscal: "geral",
+        avisos: expect.any(Array),
+      });
       expect(client.release).toHaveBeenCalled();
     });
 
@@ -311,7 +316,7 @@ describe("AthosProdutoService", () => {
       const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
-      mockDefaultsService.getDefaults.mockResolvedValueOnce({ icms: "NAO", tributacao: "60" });
+      mockDefaultsService.getDefaults.mockResolvedValueOnce({ piscst: "Z1", tipoitem: "Z9" });
       client.query
         .mockResolvedValueOnce({ rows: [] }) // descricao livre
         .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
@@ -325,8 +330,10 @@ describe("AthosProdutoService", () => {
       const insertSql = String(insertCall[0]);
       const insertParams = insertCall[1] as unknown[];
 
-      expect(getInsertColValue(insertSql, insertParams, "icms")).toBe("NAO");
-      expect(getInsertColValue(insertSql, insertParams, "tributacao")).toBe("60");
+      expect(getInsertColValue(insertSql, insertParams, "piscst")).toBe("Z1");
+      expect(getInsertColValue(insertSql, insertParams, "tipoitem")).toBe("Z9");
+      expect(getInsertColValue(insertSql, insertParams, "icms")).toBe("FF");
+      expect(getInsertColValue(insertSql, insertParams, "tributacao")).toBe("00");
     });
 
     it("DFIS-omitido: getDefaults retorna {} -> coluna fiscal ausente do INSERT", async () => {
@@ -347,8 +354,11 @@ describe("AthosProdutoService", () => {
       const insertSql = String(insertCall[0]);
       const insertParams = insertCall[1] as unknown[];
 
-      // Campo fiscal sem moda nao deve aparecer no INSERT
-      expect(getInsertColValue(insertSql, insertParams, "icms")).toBeUndefined();
+      // O conjunto geral entra mesmo sem moda; campo fiscal sem moda nao aparece no INSERT
+      expect(getInsertColValue(insertSql, insertParams, "icms")).toBe("FF");
+      for (const coluna of ["piscst", "tipoitem", "ncm"]) {
+        expect(getInsertColValue(insertSql, insertParams, coluna)).toBeUndefined();
+      }
     });
 
     it("D-13: getDefaults retorna {} -> criarProduto resolve normalmente sem lancar excecao", async () => {
@@ -362,7 +372,12 @@ describe("AthosProdutoService", () => {
 
       const result = await service.criarProduto({ descricaoproduto: "Papel A4" });
 
-      expect(result).toEqual({ idproduto: 42 });
+      expect(result).toEqual({
+        idproduto: 42,
+        padroesAplicados: expect.any(Object),
+        origemPadraoFiscal: "geral",
+        avisos: expect.any(Array),
+      });
     });
 
     it("OVRD-01/03: statusproduto=false no DTO -> INSERT grava false, nunca o default true", async () => {
@@ -500,6 +515,14 @@ describe("AthosProdutoService", () => {
         valorcustounitario: 0.5,
         custorealcaixa: 5,
         custorealunitario: 0.5,
+        icms: "FF",
+        icmsnfe: "FF",
+        tributacao: "00",
+        tributacaonfe: "00",
+        codigocsosn: "102",
+        codigocsosnnfe: "102",
+        idcfopsaida: "5102",
+        cfopsat: "5102",
       });
 
       const logCalls: string[] = logSpy.mock.calls.map((args) => String(args[0]));
@@ -682,6 +705,106 @@ describe("AthosProdutoService", () => {
       expect(String(sql)).toBe("SELECT idproduto FROM produto WHERE descricaoproduto = $1 LIMIT 1");
       expect(params).toEqual([descricao]);
       expect(client.release).toHaveBeenCalled();
+    });
+  });
+
+  describe("criarProduto: conjunto fiscal (261231-iuu)", () => {
+    const st = {
+      icms: "FF",
+      icmsnfe: "FF",
+      tributacao: "60",
+      tributacaonfe: "60",
+      codigocsosn: "500",
+      codigocsosnnfe: "500",
+      idcfopsaida: "5405",
+      cfopsat: "5405",
+    };
+
+    async function criar(
+      dto: Parameters<AthosProdutoService["criarProduto"]>[0],
+      defaults: Record<string, unknown> = {},
+    ) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = { query: jest.fn(), release: jest.fn() };
+      pool.connect = jest.fn().mockResolvedValue(client);
+      mockDefaultsService.getDefaults.mockResolvedValueOnce(defaults);
+      client.query.mockImplementation(async (sql: string) =>
+        sql.startsWith("INSERT INTO produto") ? { rows: [{ idproduto: 42 }] } : { rows: [] },
+      );
+
+      const resposta = await service.criarProduto(dto);
+
+      const [sql, params] = client.query.mock.calls.find(([texto]: [string]) =>
+        String(texto).startsWith("INSERT INTO produto"),
+      )!;
+      return {
+        resposta,
+        col: (nome: string) => getInsertColValue(String(sql), params as unknown[], nome),
+      };
+    }
+
+    const colunasDoConjunto = Object.keys(st);
+
+    it("sem dado fiscal grava o conjunto geral e avisa", async () => {
+      const { col, resposta } = await criar({ descricaoproduto: "Papel A4" }, { ncm: "99000009" });
+
+      expect(colunasDoConjunto.map(col)).toEqual(["FF", "FF", "00", "00", "102", "102", "5102", "5102"]);
+      expect(resposta.origemPadraoFiscal).toBe("geral");
+      expect(resposta.padroesAplicados).toMatchObject({ codigocsosn: "102", ncm: "99000009" });
+      expect(resposta.avisos).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("NCM nao informado"),
+          expect.stringContaining("Padrao fiscal geral"),
+        ]),
+      );
+    });
+
+    it("NCM enviado com conjunto dominante usa o conjunto do NCM", async () => {
+      const gruposFiscais = [{ ...st, ncm: "99000001", total: 5 }];
+
+      const { col, resposta } = await criar(
+        { descricaoproduto: "Papel A4", ncm: "99000001" },
+        { gruposFiscais },
+      );
+
+      expect(colunasDoConjunto.map(col)).toEqual(Object.values(st));
+      expect(resposta.origemPadraoFiscal).toBe("ncm");
+      expect(resposta.avisos.join(" ")).not.toMatch(/NCM nao informado|Padrao fiscal geral/);
+    });
+
+    it("o NCM da moda da loja nao escolhe o conjunto", async () => {
+      const gruposFiscais = [{ ...st, ncm: "99000001", total: 5 }];
+
+      const { col, resposta } = await criar(
+        { descricaoproduto: "Papel A4" },
+        { ncm: "99000001", gruposFiscais },
+      );
+
+      expect(col("codigocsosn")).toBe("102");
+      expect(resposta.origemPadraoFiscal).toBe("geral");
+    });
+
+    it("so CSOSN 500 sem referencia nao grava CFOP 5102 nem tributacao 00", async () => {
+      const { col, resposta } = await criar({ descricaoproduto: "Papel A4", codigocsosn: "500" });
+
+      expect(col("codigocsosn")).toBe("500");
+      expect(col("codigocsosnnfe")).toBe("500");
+      for (const coluna of ["icms", "tributacao", "tributacaonfe", "idcfopsaida", "cfopsat"]) {
+        expect(col(coluna)).toBeUndefined();
+      }
+      expect(resposta.origemPadraoFiscal).toBe("enviado");
+      expect(resposta.avisos.join(" ")).toContain("conjunto fiscal ficou vazio");
+    });
+
+    it("null conta como ausente e o INSERT nao leva coluna null", async () => {
+      const { col } = await criar({
+        descricaoproduto: "Papel A4",
+        codigocsosn: null as unknown as string,
+        referencia: null as unknown as string,
+      });
+
+      expect(col("codigocsosn")).toBe("102");
+      expect(col("referencia")).toBeUndefined();
     });
   });
 
