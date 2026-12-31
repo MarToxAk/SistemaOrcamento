@@ -880,7 +880,9 @@ describe("AthosProdutoCompostoService", () => {
     it("ETO-P5: confirmar mostra o resultado de confirmar o composto divergente", async () => {
       prepararDados(casoDivergente());
 
-      const previa = await service.previaRecalculoCompostos(KIT, { confirmar: [KIT] });
+      const previa = await service.previaRecalculoCompostos(KIT, {
+        confirmar: [{ idproduto: KIT }],
+      });
 
       expect(resumo(previa.recalculoCompostos)).toEqual([
         [KIT, "atualizar", 6],
@@ -922,7 +924,12 @@ describe("AthosProdutoCompostoService", () => {
         { composicao: [{ idprodutodetail: KIT, quantidade: 1 }] },
         UnprocessableEntityException,
       ],
-      ["confirmar fora do calculo", KIT, { confirmar: [ITEM] }, UnprocessableEntityException],
+      [
+        "confirmar fora do calculo",
+        KIT,
+        { confirmar: [{ idproduto: ITEM }] },
+        UnprocessableEntityException,
+      ],
       ["produto inexistente", 12345, {}, NotFoundException],
     ])("ETO-P7 (%s): recusa sem gravar", async (_caso, idproduto, dto, erro) => {
       const client = prepararDados(casoDoDocumento());
@@ -1002,6 +1009,99 @@ describe("AthosProdutoCompostoService", () => {
     });
   });
 
+  describe("base da soma: unidade ou caixa", () => {
+    // 90013: gravado 167.000 com 5 por caixa, soma 32.400: nenhuma base explica
+    const PACOTE = 90013;
+    const FOLHA = 90015;
+    const semBase = (): Dados => ({
+      produtos: [produtoComCusto(FOLHA, 0.324), produtoComCusto(PACOTE, 167, {}, 5)],
+      composicao: [componente(PACOTE, FOLHA, 100)],
+    });
+
+    const confirmar = (custoNovo: number, base?: "unidade" | "caixa") =>
+      service.aplicarRecalculoCompostos(PACOTE, {
+        confirmacoes: [{ idproduto: PACOTE, custoNovo, ...(base ? { base } : {}) }],
+      });
+
+    it("ETO-B1: a previa sem base dedutivel mostra os dois valores", async () => {
+      prepararDados(semBase());
+
+      const previa = await service.previaRecalculoCompostos(PACOTE, {});
+
+      expect(previa.recalculoCompostos[0]).toMatchObject({
+        base: null,
+        custoNovo: null,
+        custoNovoPorBase: { unidade: 162, caixa: 32.4 },
+        divergente: true,
+      });
+    });
+
+    it.each([
+      ["unidade", 162],
+      ["caixa", 32.4],
+    ] as const)("ETO-B2: a previa com base %s mostra %s e nao grava", async (base, custoNovo) => {
+      const client = prepararDados(semBase());
+
+      const previa = await service.previaRecalculoCompostos(PACOTE, {
+        confirmar: [{ idproduto: PACOTE, base }],
+      });
+
+      expect(previa.recalculoCompostos[0]).toMatchObject({ status: "atualizar", base, custoNovo });
+      semEscrita(client);
+    });
+
+    it("ETO-B3: confirmar sem base quando nao ha deducao -> 422 sem gravar", async () => {
+      const client = prepararDados(semBase());
+
+      const promessa = confirmar(162);
+
+      await expect(promessa).rejects.toThrow(UnprocessableEntityException);
+      await expect(promessa).rejects.toThrow("base");
+      expect(client.chamadas.map((c) => c.sql)).toContain("ROLLBACK");
+      semEscrita(client);
+    });
+
+    it("ETO-B4: custoNovo que nao bate com a base escolhida -> 409 sem gravar", async () => {
+      const client = prepararDados(semBase());
+
+      await expect(confirmar(162, "caixa")).rejects.toThrow(ConflictException);
+      semEscrita(client);
+    });
+
+    it.each([
+      ["unidade", 162, 32.4],
+      ["caixa", 32.4, 6.48],
+    ] as const)("ETO-B5: confirmar na base %s grava caixa %s", async (base, caixa, unitario) => {
+      const client = prepararDados(semBase());
+
+      await confirmar(caixa, base);
+
+      expect(escritasEmProduto(client)).toEqual([
+        expect.objectContaining({
+          idproduto: PACOTE,
+          colunas: expect.objectContaining({
+            valorcustocaixa: caixa,
+            custorealunitario: unitario,
+          }),
+        }),
+      ]);
+    });
+
+    it("ETO-B6: id repetido em confirmar -> 422 sem gravar", async () => {
+      const client = prepararDados(semBase());
+
+      await expect(
+        service.previaRecalculoCompostos(PACOTE, {
+          confirmar: [
+            { idproduto: PACOTE, base: "unidade" },
+            { idproduto: PACOTE, base: "caixa" },
+          ],
+        }),
+      ).rejects.toThrow(UnprocessableEntityException);
+      semEscrita(client);
+    });
+  });
+
   describe("DTOs do recalculo", () => {
     // Mesmas opcoes do ValidationPipe global (main.ts)
     const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
@@ -1014,11 +1114,13 @@ describe("AthosProdutoCompostoService", () => {
         validar(PreviaRecalculoCompostosDto, {
           valorcustocaixa: "4",
           composicao: [{ idprodutodetail: 1, quantidade: 2 }],
-          confirmar: [10],
+          confirmar: [{ idproduto: 10, base: "caixa" }],
         }),
-      ).resolves.toMatchObject({ valorcustocaixa: 4, confirmar: [10] });
+      ).resolves.toMatchObject({ valorcustocaixa: 4, confirmar: [{ idproduto: 10, base: "caixa" }] });
       await expect(
-        validar(AplicarRecalculoCompostosDto, { confirmacoes: [{ idproduto: 1, custoNovo: 2 }] }),
+        validar(AplicarRecalculoCompostosDto, {
+          confirmacoes: [{ idproduto: 1, custoNovo: 2, base: "unidade" }],
+        }),
       ).resolves.toBeDefined();
     });
 
@@ -1026,7 +1128,18 @@ describe("AthosProdutoCompostoService", () => {
       ["campo desconhecido", PreviaRecalculoCompostosDto, { valorvenda1: 10 }],
       ["custo negativo", PreviaRecalculoCompostosDto, { custorealunitario: -1 }],
       ["componente invalido", PreviaRecalculoCompostosDto, { composicao: [{ quantidade: 1 }] }],
-      ["confirmar nao inteiro", PreviaRecalculoCompostosDto, { confirmar: [1.5] }],
+      ["confirmar nao inteiro", PreviaRecalculoCompostosDto, { confirmar: [{ idproduto: 1.5 }] }],
+      ["confirmar sem objeto", PreviaRecalculoCompostosDto, { confirmar: [1] }],
+      [
+        "base invalida na previa",
+        PreviaRecalculoCompostosDto,
+        { confirmar: [{ idproduto: 1, base: "peca" }] },
+      ],
+      [
+        "base invalida na confirmacao",
+        AplicarRecalculoCompostosDto,
+        { confirmacoes: [{ idproduto: 1, custoNovo: 1, base: "peca" }] },
+      ],
       ["sem confirmacoes", AplicarRecalculoCompostosDto, {}],
       ["confirmacoes vazias", AplicarRecalculoCompostosDto, { confirmacoes: [] }],
       ["confirmacao sem custoNovo", AplicarRecalculoCompostosDto, { confirmacoes: [{ idproduto: 1 }] }],

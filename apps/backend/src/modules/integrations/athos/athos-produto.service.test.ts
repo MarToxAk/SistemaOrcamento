@@ -1303,6 +1303,60 @@ describe("AthosProdutoService", () => {
     });
   });
 
+  describe("editarProduto: quantidadecaixa em composto (261231-eto)", () => {
+    // 10 = 1 x 1 (soma 1.480); 20 = 10 x 1
+    function preparar(quantidade: number) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = clienteFalso({
+        produtos: [
+          produtoComCusto(1, 1.48),
+          produtoComCusto(10, 1.48, {}, quantidade),
+          produtoComCusto(20, Number((1.48 / quantidade).toFixed(3))),
+        ],
+        composicao: [componente(10, 1, 1), componente(20, 10, 1)],
+      });
+      pool.connect = jest.fn().mockResolvedValue(client);
+      return client;
+    }
+
+    it("ETO-Q5: de 1 para 4 e base unidade: caixa 5.920, unitario 1.480, nada acima", async () => {
+      const client = preparar(1);
+
+      const resposta = await service.editarProduto(10, { quantidadecaixa: 4 });
+
+      const escritas = escritasEmProduto(client);
+      expect(escritas).toHaveLength(1);
+      expect(escritas[0].colunas).toMatchObject({
+        quantidadecaixa: 4,
+        valorcustocaixa: 5.92,
+        valorcustounitario: 1.48,
+        custorealunitario: 1.48,
+      });
+      expect(resposta).toEqual({ idproduto: 10 });
+    });
+
+    it("ETO-Q6: folha que rende N envia valorcustocaixa junto: unitario 0.37", async () => {
+      const client = preparar(1);
+
+      await service.editarProduto(10, { quantidadecaixa: 4, valorcustocaixa: 1.48 });
+
+      const [folha, acima] = escritasEmProduto(client);
+      expect(folha.colunas).toMatchObject({ valorcustocaixa: 1.48, custorealunitario: 0.37 });
+      expect(acima).toMatchObject({ idproduto: 20, colunas: { valorcustocaixa: 0.37 } });
+    });
+
+    it("ETO-Q7: na base caixa, mudar a quantidade mantem a caixa e muda o unitario", async () => {
+      const client = preparar(4);
+
+      await service.editarProduto(10, { quantidadecaixa: 5 });
+
+      const [folha, acima] = escritasEmProduto(client);
+      expect(folha.colunas).not.toHaveProperty("valorcustocaixa");
+      expect(folha.colunas).toMatchObject({ custorealunitario: 0.296 });
+      expect(acima).toMatchObject({ idproduto: 20, colunas: { valorcustocaixa: 0.296 } });
+    });
+  });
+
   describe("alterarStatusProduto", () => {
     it("deactivate seta statusproduto e vendeproduto false (DPROD-01)", async () => {
       const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();

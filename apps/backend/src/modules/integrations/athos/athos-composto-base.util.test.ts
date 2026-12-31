@@ -103,6 +103,14 @@ describe("base da soma dos componentes (quantidadecaixa > 1)", () => {
     expect(plano.escritas).toEqual([]);
   });
 
+  it("base informada sem confirmacao nao troca a base deduzida de um consistente", () => {
+    const { entradas, escritas } = planejar(90018, 0.25, panfleto, composicaoPanfleto, {
+      bases: [[90011, "unidade"]],
+    });
+    expect(entradas[0]).toMatchObject({ base: "caixa", custoNovo: 1.6 });
+    expect(escritas[0].colunas).toMatchObject({ valorcustocaixa: 1.6 });
+  });
+
   it("linha incoerente (caixa igual ao unitario com quantidade 5) nao deduz base", () => {
     const linhaIncoerente = produto(90017, 12.7, 5, { valorcustounitario: "12.700", custorealunitario: "12.700" });
     expect(detectarBase(linhaIncoerente, 12.7)).toBeNull();
