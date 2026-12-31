@@ -13,7 +13,26 @@ import { UpdateProdutoDto } from "./dto/update-produto.dto";
 import { AthosDefaultsService } from "./athos-defaults.service";
 import { FISCAL_FIELDS } from "./athos-defaults.util";
 import { validarFkExiste } from "./athos-fk.util";
-import { derivarCustosCriacao, derivarCustosEdicao, LinhaAtual } from "./athos-produto-custo.util";
+import {
+  arredondar,
+  derivarCustosCriacao,
+  derivarCustosEdicao,
+  LinhaAtual,
+  Numerico,
+} from "./athos-produto-custo.util";
+import { custoUnitarioItem, EntradaPlano, PlanoRecalculo } from "./athos-composto-custo.util";
+import {
+  caixaDoCompostoParaNovaQuantidade,
+  carregarComposicao,
+  gravarRecalculo,
+  planejarNoBanco,
+  registrarEscritas,
+} from "./athos-composto-custo.db";
+
+/** Compara custos unitarios como a coluna numeric(9,3) os guardaria. */
+function custoDeColuna(valor: Numerico): number | null {
+  return valor === null || valor === undefined ? null : arredondar(Number(valor), 3);
+}
 
 @Injectable()
 export class AthosProdutoService {
@@ -294,10 +313,15 @@ export class AthosProdutoService {
     }
   }
 
-  async editarProduto(idproduto: number, dto: UpdateProdutoDto): Promise<{ idproduto: number }> {
+  /** recalculoCompostos so vem quando a edicao muda o custo unitario do produto. */
+  async editarProduto(
+    idproduto: number,
+    dto: UpdateProdutoDto,
+  ): Promise<{ idproduto: number; recalculoCompostos?: EntradaPlano[] }> {
     const sistemaUsuarioId = this.getSistemaUsuarioId();
     const pool = this.getPool();
     const client: PoolClient = await pool.connect();
+    let emTransacao = false;
     try {
       // Verificar que o produto existe e ler os valores atuais de custo e preco
       const exists = await client.query<LinhaAtual & { descricaoproduto?: string | null }>(
@@ -364,8 +388,15 @@ export class AthosProdutoService {
           valores.set(key, value);
         }
       }
+      // So a quantidade por caixa mudou: em composto consistente o custo da caixa acompanha
+      const caixaDoComposto = await caixaDoCompostoParaNovaQuantidade(client, idproduto, dto, atual);
+      if (caixaDoComposto !== null) valores.set("valorcustocaixa", caixaDoComposto);
+
       // Custos e margens dependentes do preco/custo alterado (chaves fixas no util)
-      const derivados = derivarCustosEdicao(dto, atual);
+      const derivados = derivarCustosEdicao(
+        caixaDoComposto === null ? dto : { ...dto, valorcustocaixa: caixaDoComposto },
+        atual,
+      );
       for (const [coluna, valor] of Object.entries(derivados)) {
         if (!valores.has(coluna)) valores.set(coluna, valor);
       }
@@ -381,19 +412,56 @@ export class AthosProdutoService {
         );
       }
 
+      // O Athos so recalcula os compostos pela tela dele: aqui, na mesma transacao da edicao
+      const custoMudou =
+        valores.has("custorealunitario") &&
+        custoDeColuna(valores.get("custorealunitario") as Numerico) !==
+          custoDeColuna(atual.custorealunitario);
+      if (custoMudou) {
+        await client.query("BEGIN");
+        emTransacao = true;
+      }
+
       params.push(idproduto);
       await client.query(
         `UPDATE produto SET ${setClauses.join(", ")} WHERE idproduto = $${paramIndex}`,
         params,
       );
 
+      let plano: PlanoRecalculo | null = null;
+      if (custoMudou) {
+        const composicao = await carregarComposicao(client);
+        const linha = { ...atual, idproduto };
+        plano = await planejarNoBanco(client, {
+          idprodutoOrigem: idproduto,
+          avaliarOrigem: false,
+          composicaoAntes: composicao,
+          composicaoDepois: composicao,
+          custoOrigemAnterior: custoUnitarioItem(linha),
+          custoOrigemNovo: custoUnitarioItem({ ...linha, ...Object.fromEntries(valores) }),
+          travar: true,
+        });
+        await gravarRecalculo(client, plano.escritas);
+        await client.query("COMMIT");
+        emTransacao = false;
+      }
+
       this.logger.log(
         `editarProduto idproduto=${idproduto} campos=[${Object.keys(dto).join(",")}] ` +
           `derivados=[${Object.keys(derivados).join(",")}] idusuario=${sistemaUsuarioId}`,
       );
+      if (!plano) return { idproduto };
 
-      return { idproduto };
+      registrarEscritas(this.logger, `editarProduto origem=${idproduto}`, plano);
+      return { idproduto, recalculoCompostos: plano.entradas };
     } catch (err) {
+      if (emTransacao) {
+        try {
+          await client.query("ROLLBACK");
+        } catch (rbErr) {
+          this.logger.error(`Erro no ROLLBACK de editarProduto: ${rbErr}`);
+        }
+      }
       this.logger.error(`Erro ao editar produto: ${err}`);
       if (
         err instanceof BadRequestException ||

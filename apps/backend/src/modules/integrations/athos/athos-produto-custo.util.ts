@@ -59,13 +59,13 @@ export function arredondar(valor: number, casas: number): number {
 }
 
 /** Valor pronto para uma coluna: arredondado, ou null se nao couber nela. */
-function paraColuna(valor: number | null, casas: number): number | null {
+export function paraColuna(valor: number | null, casas: number): number | null {
   if (valor === null || !Number.isFinite(valor)) return null;
   const arredondado = arredondar(valor, casas);
   return Math.abs(arredondado) <= LIMITE_COLUNA ? arredondado : null;
 }
 
-function quantidadeEfetiva(quantidade: Numerico): number {
+export function quantidadeEfetiva(quantidade: Numerico): number {
   const n = toNumber(quantidade);
   return n !== null && n > 0 ? n : 1;
 }

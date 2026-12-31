@@ -6,6 +6,16 @@ import {
 } from "@nestjs/common";
 import { AthosProdutoService } from "./athos-produto.service";
 import { AthosDefaultsService } from "./athos-defaults.service";
+import {
+  casoDoDocumento,
+  clienteFalso,
+  componente,
+  escritasEmProduto,
+  ITEM,
+  KIT,
+  KIT_SUPERIOR,
+  produtoComCusto,
+} from "./__fixtures__/composto.fixtures";
 
 // Mock do módulo pg — deve vir antes dos imports do serviço
 jest.mock("pg", () => {
@@ -1015,19 +1025,25 @@ describe("AthosProdutoService", () => {
       valorvenda6: null,
     };
 
-    async function editarECapturar(dto: Parameters<AthosProdutoService["editarProduto"]>[1]) {
+    // Quando o custo muda: SELECT, BEGIN, UPDATE, composicao, COMMIT (5 chamadas)
+    async function editarECapturar(
+      dto: Parameters<AthosProdutoService["editarProduto"]>[1],
+      chamadas = 2,
+    ) {
       const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       client.query
         .mockResolvedValueOnce({ rows: [linhaProduto] })
-        .mockResolvedValueOnce({ rowCount: 1 });
+        .mockResolvedValue({ rows: [] });
 
       await service.editarProduto(7, dto);
 
-      expect(client.query).toHaveBeenCalledTimes(2);
+      expect(client.query).toHaveBeenCalledTimes(chamadas);
       const [selectSql] = client.query.mock.calls[0];
-      const [sql, params] = client.query.mock.calls[1];
+      const [sql, params] = client.query.mock.calls.find(([texto]: [string]) =>
+        String(texto).startsWith("UPDATE produto SET"),
+      )!;
       return { selectSql: String(selectSql), sql: String(sql), params: params as unknown[] };
     }
 
@@ -1043,7 +1059,7 @@ describe("AthosProdutoService", () => {
     });
 
     it("CUSTO-E2: custo da caixa -> UPDATE com custos derivados e margens", async () => {
-      const { sql, params } = await editarECapturar({ valorcustocaixa: 100 });
+      const { sql, params } = await editarECapturar({ valorcustocaixa: 100 }, 5);
 
       expect(sql).toBe(
         'UPDATE produto SET idusuarioalteracao = $1, "valorcustocaixa" = $2, "valorcustounitario" = $3, ' +
@@ -1055,7 +1071,7 @@ describe("AthosProdutoService", () => {
     });
 
     it("CUSTO-E3: margemvenda1 explicita com mudanca de custo aparece uma unica vez", async () => {
-      const { sql, params } = await editarECapturar({ valorcustocaixa: 100, margemvenda1: 99 });
+      const { sql, params } = await editarECapturar({ valorcustocaixa: 100, margemvenda1: 99 }, 5);
 
       expect(sql.match(/"margemvenda1"/g)).toHaveLength(1);
       expect(params).toContain(99);
@@ -1124,6 +1140,220 @@ describe("AthosProdutoService", () => {
       await service.editarProduto(7, { observacao: "x" });
 
       expect(client.query).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("editarProduto: recalculo dos compostos (261231-eto)", () => {
+    function prepararCaso(falharEm?: (sql: string, params: unknown[]) => unknown) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = clienteFalso({ ...casoDoDocumento(), falharEm });
+      pool.connect = jest.fn().mockResolvedValue(client);
+      return client;
+    }
+
+    const sqls = (client: ReturnType<typeof clienteFalso>) => client.chamadas.map((c) => c.sql);
+
+    it("ETO-E1: custo do item 3 -> 4 regrava os dois niveis, de baixo para cima", async () => {
+      const client = prepararCaso();
+
+      const resposta = await service.editarProduto(ITEM, { valorcustocaixa: 4 });
+
+      const [item, kit, superior] = escritasEmProduto(client);
+      expect(item.idproduto).toBe(ITEM);
+      expect(kit.idproduto).toBe(KIT);
+      expect(kit.colunas).toMatchObject({
+        idusuarioalteracao: 1,
+        valorcustocaixa: 8,
+        custorealunitario: 8,
+        margemvenda1: 275,
+        margemliquidavenda1: 0.73,
+      });
+      expect(superior.idproduto).toBe(KIT_SUPERIOR);
+      expect(superior.colunas).toMatchObject({ valorcustocaixa: 8.457, margemvenda1: 491.23 });
+      expect(resposta).toEqual({
+        idproduto: ITEM,
+        recalculoCompostos: [
+          expect.objectContaining({ idproduto: KIT, status: "atualizar", custoAtual: 6, custoNovo: 8 }),
+          expect.objectContaining({
+            idproduto: KIT_SUPERIOR,
+            status: "atualizar",
+            custoAtual: 6.457,
+            custoNovo: 8.457,
+          }),
+        ],
+      });
+    });
+
+    it("ETO-E2: o recalculo nunca escreve preco de venda", async () => {
+      const client = prepararCaso();
+
+      await service.editarProduto(ITEM, { valorcustocaixa: 4 });
+
+      const recalculos = escritasEmProduto(client).slice(1);
+      expect(recalculos).toHaveLength(2);
+      for (const { sql } of recalculos) expect(sql).not.toMatch(/valorvenda/);
+    });
+
+    it("ETO-E3: transacao unica, com travamento dos compostos em ordem de idproduto", async () => {
+      const client = prepararCaso();
+
+      await service.editarProduto(ITEM, { valorcustocaixa: 4 });
+
+      const textos = sqls(client);
+      const primeiroUpdate = textos.findIndex((s) => s.startsWith("UPDATE produto SET"));
+      expect(textos.indexOf("BEGIN")).toBeGreaterThanOrEqual(0);
+      expect(textos.indexOf("BEGIN")).toBeLessThan(primeiroUpdate);
+      expect(textos[textos.length - 1]).toBe("COMMIT");
+      const trava = client.chamadas.find((c) => c.sql.endsWith("FOR UPDATE"))!;
+      expect(trava.sql).toMatch(/ORDER BY idproduto FOR UPDATE$/);
+      expect(trava.params[0]).toEqual([KIT, KIT_SUPERIOR]);
+    });
+
+    it("ETO-E4: falha ao gravar um composto desfaz a edicao", async () => {
+      const client = prepararCaso((sql, params) =>
+        sql.startsWith("UPDATE produto SET") && params[params.length - 1] === KIT
+          ? new Error("falha simulada")
+          : null,
+      );
+
+      await expect(service.editarProduto(ITEM, { valorcustocaixa: 4 })).rejects.toThrow(
+        InternalServerErrorException,
+      );
+
+      expect(sqls(client)).toContain("ROLLBACK");
+      expect(sqls(client)).not.toContain("COMMIT");
+    });
+
+    it("ETO-E5: edicao que nao muda o custo unitario nao consulta nada a mais", async () => {
+      const client = prepararCaso();
+
+      const resposta = await service.editarProduto(ITEM, { valorcustocaixa: 3 });
+
+      expect(client.chamadas).toHaveLength(2);
+      expect(sqls(client)[1]).toMatch(/^UPDATE produto SET/);
+      expect(resposta).toEqual({ idproduto: ITEM });
+    });
+  });
+
+  describe("editarProduto: so a quantidade por caixa (261231-eto)", () => {
+    // 10 = 1 x 2 (soma 0.5), caixa com 10; 20 = 10 x 1
+    function prepararCaixa(custoGravado: number) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const unidade = custoGravado / 10;
+      const client = clienteFalso({
+        produtos: [
+          produtoComCusto(1, 0.25),
+          produtoComCusto(10, custoGravado, {}, 10),
+          produtoComCusto(20, unidade),
+        ],
+        composicao: [componente(10, 1, 2), componente(20, 10, 1)],
+      });
+      pool.connect = jest.fn().mockResolvedValue(client);
+      return client;
+    }
+
+    it("ETO-Q1: composto consistente reescala a caixa e nao mexe acima", async () => {
+      const client = prepararCaixa(5);
+
+      const resposta = await service.editarProduto(10, { quantidadecaixa: 20 });
+
+      const [escrita, ...acima] = escritasEmProduto(client);
+      expect(escrita.colunas).toMatchObject({
+        quantidadecaixa: 20,
+        valorcustocaixa: 10,
+        valorcustounitario: 0.5,
+        custorealcaixa: 10,
+        custorealunitario: 0.5,
+      });
+      expect(acima).toEqual([]);
+      expect(resposta).toEqual({ idproduto: 10 });
+      expect(client.chamadas.map((c) => c.sql)).not.toContain("BEGIN");
+    });
+
+    it("ETO-Q2: composto divergente mantem o custo da caixa e propaga o novo unitario", async () => {
+      const client = prepararCaixa(8);
+
+      const resposta = await service.editarProduto(10, { quantidadecaixa: 20 });
+
+      const [escrita, acima] = escritasEmProduto(client);
+      expect(escrita.colunas).not.toHaveProperty("valorcustocaixa");
+      expect(escrita.colunas).toMatchObject({ custorealunitario: 0.4 });
+      expect(acima).toMatchObject({ idproduto: 20, colunas: { valorcustocaixa: 0.4 } });
+      expect(resposta.recalculoCompostos).toHaveLength(1);
+    });
+
+    it("ETO-Q3: produto sem composicao nao tem o custo da caixa reescalado", async () => {
+      const client = prepararCaixa(5);
+
+      await service.editarProduto(1, { quantidadecaixa: 2 });
+
+      const [escrita] = escritasEmProduto(client);
+      expect(escrita.colunas).not.toHaveProperty("valorcustocaixa");
+      expect(client.chamadas[1].sql).toMatch(/FROM produto_composto ORDER BY/);
+      expect(client.chamadas[2].sql).toBe("BEGIN");
+    });
+
+    it("ETO-Q4: quantidade enviada junto com um custo nao consulta a composicao antes", async () => {
+      const client = prepararCaixa(5);
+
+      await service.editarProduto(10, { quantidadecaixa: 20, valorcustocaixa: 5 });
+
+      expect(client.chamadas[1].sql).toBe("BEGIN");
+      expect(escritasEmProduto(client)[0].colunas).toMatchObject({ valorcustocaixa: 5 });
+    });
+  });
+
+  describe("editarProduto: quantidadecaixa em composto (261231-eto)", () => {
+    // 10 = 1 x 1 (soma 1.480); 20 = 10 x 1
+    function preparar(quantidade: number) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = clienteFalso({
+        produtos: [
+          produtoComCusto(1, 1.48),
+          produtoComCusto(10, 1.48, {}, quantidade),
+          produtoComCusto(20, Number((1.48 / quantidade).toFixed(3))),
+        ],
+        composicao: [componente(10, 1, 1), componente(20, 10, 1)],
+      });
+      pool.connect = jest.fn().mockResolvedValue(client);
+      return client;
+    }
+
+    it("ETO-Q5: de 1 para 4 e base unidade: caixa 5.920, unitario 1.480, nada acima", async () => {
+      const client = preparar(1);
+
+      const resposta = await service.editarProduto(10, { quantidadecaixa: 4 });
+
+      const escritas = escritasEmProduto(client);
+      expect(escritas).toHaveLength(1);
+      expect(escritas[0].colunas).toMatchObject({
+        quantidadecaixa: 4,
+        valorcustocaixa: 5.92,
+        valorcustounitario: 1.48,
+        custorealunitario: 1.48,
+      });
+      expect(resposta).toEqual({ idproduto: 10 });
+    });
+
+    it("ETO-Q6: folha que rende N envia valorcustocaixa junto: unitario 0.37", async () => {
+      const client = preparar(1);
+
+      await service.editarProduto(10, { quantidadecaixa: 4, valorcustocaixa: 1.48 });
+
+      const [folha, acima] = escritasEmProduto(client);
+      expect(folha.colunas).toMatchObject({ valorcustocaixa: 1.48, custorealunitario: 0.37 });
+      expect(acima).toMatchObject({ idproduto: 20, colunas: { valorcustocaixa: 0.37 } });
+    });
+
+    it("ETO-Q7: na base caixa, mudar a quantidade mantem a caixa e muda o unitario", async () => {
+      const client = preparar(4);
+
+      await service.editarProduto(10, { quantidadecaixa: 5 });
+
+      const [folha, acima] = escritasEmProduto(client);
+      expect(folha.colunas).not.toHaveProperty("valorcustocaixa");
+      expect(folha.colunas).toMatchObject({ custorealunitario: 0.296 });
+      expect(acima).toMatchObject({ idproduto: 20, colunas: { valorcustocaixa: 0.296 } });
     });
   });
 
