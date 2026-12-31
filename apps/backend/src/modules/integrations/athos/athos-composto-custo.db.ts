@@ -15,6 +15,7 @@ import {
   planejarRecalculo,
   PlanoRecalculo,
 } from "./athos-composto-custo.util";
+import { ComposicaoMudouError } from "./athos-composto-trava";
 import { DadosCustoDto, LinhaCusto, NIVEIS_PRECO } from "./athos-produto-custo.util";
 
 const COLUNAS_LEITURA = [
@@ -53,27 +54,61 @@ export async function carregarComposicao(client: PoolClient): Promise<LinhaCompo
   return result.rows;
 }
 
-/** Linhas de produto por id. Com travar, segura as linhas ate o fim da transacao. */
+/**
+ * "escrita" para as linhas que podem ser gravadas, "leitura" para as que so entram na conta.
+ * NOWAIT: linha em uso por outra sessao falha na hora, sem fila e sem deadlock.
+ */
+export type TravaDeLinha = "escrita" | "leitura";
+
+const CLAUSULA_TRAVA: Record<TravaDeLinha, string> = {
+  escrita: " ORDER BY idproduto FOR UPDATE NOWAIT",
+  leitura: " ORDER BY idproduto FOR SHARE NOWAIT",
+};
+
+/** Trava o produto ate o fim da transacao; false quando ele nao existe. */
+export async function travarProduto(client: PoolClient, idproduto: number): Promise<boolean> {
+  const result = await client.query(
+    "SELECT 1 FROM produto WHERE idproduto = $1 FOR UPDATE NOWAIT",
+    [idproduto],
+  );
+  return result.rows.length > 0;
+}
+
+/** Falha quando a composicao gravada ja nao e a lida antes das travas de linha. */
+async function conferirComposicao(client: PoolClient, lida: LinhaComposicao[]): Promise<void> {
+  // Mesma consulta e mesma ordem: basta comparar as linhas serializadas
+  if (JSON.stringify(await carregarComposicao(client)) !== JSON.stringify(lida)) {
+    throw new ComposicaoMudouError();
+  }
+}
+
+/** Linhas de produto por id. Com trava, segura as linhas ate o fim da transacao. */
 export async function carregarProdutos(
   client: PoolClient,
   ids: number[],
-  travar = false,
+  trava?: TravaDeLinha,
 ): Promise<Map<number, LinhaProdutoComposto>> {
   if (ids.length === 0) return new Map();
-  // ORDER BY mantem a mesma ordem de travamento entre transacoes concorrentes
   const result = await client.query<LinhaProdutoComposto>(
     `SELECT ${COLUNAS_LEITURA} FROM produto WHERE idproduto = ANY($1::int[])` +
-      (travar ? " ORDER BY idproduto FOR UPDATE" : ""),
+      (trava ? CLAUSULA_TRAVA[trava] : ""),
     [ids],
   );
   return new Map(result.rows.map((linha) => [linha.idproduto, linha]));
 }
 
+/**
+ * colunasOrigem sao os valores da origem ainda nao gravados: o plano e montado antes do UPDATE
+ * dela e a resposta mostra o produto como vai ficar.
+ */
 export async function planejarNoBanco(
   client: PoolClient,
-  entrada: Omit<EntradaRecalculo, "produtos"> & { travar: boolean },
+  entrada: Omit<EntradaRecalculo, "produtos"> & {
+    travar: boolean;
+    colunasOrigem?: Record<string, unknown>;
+  },
 ): Promise<PlanoRecalculo> {
-  const { travar, ...escopo } = entrada;
+  const { travar, colunasOrigem, ...escopo } = entrada;
   const avaliados = idsAvaliados(escopo);
   if (avaliados.length === 0) return { entradas: [], escritas: [] };
 
@@ -88,11 +123,19 @@ export async function planejarNoBanco(
 
   let produtos: Map<number, LinhaProdutoComposto>;
   if (travar) {
-    // Somente os compostos que podem ser gravados sao travados
-    produtos = await carregarProdutos(client, avaliados, true);
-    for (const [id, linha] of await carregarProdutos(client, [...demais])) produtos.set(id, linha);
+    // Todos os custos usados na conta ficam parados ate o COMMIT
+    produtos = await carregarProdutos(client, avaliados, "escrita");
+    for (const [id, linha] of await carregarProdutos(client, [...demais], "leitura")) {
+      produtos.set(id, linha);
+    }
+    await conferirComposicao(client, escopo.composicaoDepois);
   } else {
     produtos = await carregarProdutos(client, [...avaliados, ...demais]);
+  }
+
+  const origem = produtos.get(escopo.idprodutoOrigem);
+  if (origem && colunasOrigem) {
+    produtos.set(escopo.idprodutoOrigem, { ...origem, ...colunasOrigem } as LinhaProdutoComposto);
   }
 
   return planejarRecalculo({ ...escopo, produtos });
@@ -102,13 +145,14 @@ export async function planejarNoBanco(
  * Novo custo da caixa de um composto consistente quando so a quantidade por caixa muda.
  * Null (sem consultar) quando a edicao envia algum custo ou mantem a quantidade, e tambem para
  * produto sem composicao ou quando o custo deve ficar como esta (base "caixa", divergente,
- * incompleto ou em ciclo).
+ * incompleto ou em ciclo). Com travar, segura os componentes e confere a composicao.
  */
 export async function caixaDoCompostoParaNovaQuantidade(
   client: PoolClient,
   idproduto: number,
   dto: DadosCustoDto,
   atual: LinhaCusto,
+  travar = false,
 ): Promise<number | null> {
   const quantidadeNova = dto.quantidadecaixa;
   const custos = [
@@ -133,7 +177,8 @@ export async function caixaDoCompostoParaNovaQuantidade(
   for (const { idprodutodetail } of linhas) {
     if (idprodutodetail !== null) ids.add(idprodutodetail);
   }
-  const produtos = await carregarProdutos(client, [...ids]);
+  const produtos = await carregarProdutos(client, [...ids], travar ? "leitura" : undefined);
+  if (travar) await conferirComposicao(client, composicao);
   return caixaParaNovaQuantidade({ idproduto, quantidadeNova, composicao, produtos });
 }
 

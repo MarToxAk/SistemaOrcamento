@@ -9,6 +9,7 @@ import { AthosDefaultsService } from "./athos-defaults.service";
 import {
   casoDoDocumento,
   clienteFalso,
+  comTravaFalsa,
   componente,
   escritasEmProduto,
   ITEM,
@@ -688,19 +689,19 @@ describe("AthosProdutoService", () => {
     it("edita precos parciais gerando UPDATE correto (EPROD-01)", async () => {
       const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
       const client = { query: jest.fn(), release: jest.fn() };
-      pool.connect = jest.fn().mockResolvedValue(client);
+      pool.connect = jest.fn().mockResolvedValue(comTravaFalsa(client));
 
-      // [0] SELECT 1 (existência) → produto existe
-      // [1] UPDATE → rowCount: 1
-      client.query
-        .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] })
-        .mockResolvedValueOnce({ rowCount: 1 });
+      client.query.mockImplementation(async (sql: string) =>
+        sql.startsWith("SELECT descricaoproduto, valorcustocaixa")
+          ? { rows: [{ "?column?": 1 }] }
+          : { rows: [], rowCount: 1 },
+      );
 
       await service.editarProduto(7, { valorvenda1: 9.9, valorvendapromocao: 8.5 });
 
       const allCalls = client.query.mock.calls;
       const updateCall = allCalls.find(([sql]: [string]) =>
-        String(sql).toUpperCase().includes("UPDATE"),
+        String(sql).startsWith("UPDATE produto SET"),
       );
       expect(updateCall).toBeDefined();
       const updateSql = String(updateCall![0]);
@@ -941,11 +942,13 @@ describe("AthosProdutoService", () => {
     it("HG9-T2: os seis campos liberados (iddeposito, estoquedeposito, cfopsat, idunidadetrib, margemvenda1, estoqueminimo) sao gravados juntos no UPDATE", async () => {
       const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
       const client = { query: jest.fn(), release: jest.fn() };
-      pool.connect = jest.fn().mockResolvedValue(client);
+      pool.connect = jest.fn().mockResolvedValue(comTravaFalsa(client));
 
-      client.query
-        .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] })
-        .mockResolvedValueOnce({ rowCount: 1 });
+      client.query.mockImplementation(async (sql: string) =>
+        sql.startsWith("SELECT descricaoproduto, valorcustocaixa")
+          ? { rows: [{ "?column?": 1 }] }
+          : { rows: [], rowCount: 1 },
+      );
 
       await service.editarProduto(12, {
         iddeposito: 1,
@@ -958,7 +961,7 @@ describe("AthosProdutoService", () => {
 
       const allCalls = client.query.mock.calls;
       const updateCall = allCalls.find(([sql]: [string]) =>
-        String(sql).toUpperCase().includes("UPDATE"),
+        String(sql).startsWith("UPDATE produto SET"),
       );
       expect(updateCall).toBeDefined();
       const updateSql = String(updateCall![0]);
@@ -1025,22 +1028,26 @@ describe("AthosProdutoService", () => {
       valorvenda6: null,
     };
 
-    // Quando o custo muda: SELECT, BEGIN, UPDATE, composicao, COMMIT (5 chamadas)
+    // Preco: BEGIN, SELECT, UPDATE, COMMIT (4). Custo: mais a composicao (5). So cadastro: 2
     async function editarECapturar(
       dto: Parameters<AthosProdutoService["editarProduto"]>[1],
-      chamadas = 2,
+      chamadas = 4,
     ) {
       const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
       const client = { query: jest.fn(), release: jest.fn() };
-      pool.connect = jest.fn().mockResolvedValue(client);
-      client.query
-        .mockResolvedValueOnce({ rows: [linhaProduto] })
-        .mockResolvedValue({ rows: [] });
+      pool.connect = jest.fn().mockResolvedValue(comTravaFalsa(client));
+      client.query.mockImplementation(async (sql: string) =>
+        sql.startsWith("SELECT descricaoproduto, valorcustocaixa")
+          ? { rows: [linhaProduto] }
+          : { rows: [] },
+      );
 
       await service.editarProduto(7, dto);
 
       expect(client.query).toHaveBeenCalledTimes(chamadas);
-      const [selectSql] = client.query.mock.calls[0];
+      const [selectSql] = client.query.mock.calls.find(([texto]: [string]) =>
+        String(texto).startsWith("SELECT descricaoproduto, valorcustocaixa"),
+      )!;
       const [sql, params] = client.query.mock.calls.find(([texto]: [string]) =>
         String(texto).startsWith("UPDATE produto SET"),
       )!;
@@ -1079,7 +1086,7 @@ describe("AthosProdutoService", () => {
     });
 
     it("CUSTO-E4: edicao apenas descritiva nao escreve custo nem margem", async () => {
-      const { sql, params } = await editarECapturar({ ncm: "48025590", observacao: "x" });
+      const { sql, params } = await editarECapturar({ ncm: "48025590", observacao: "x" }, 2);
 
       expect(sql).not.toMatch(/custo|margem/i);
       expect(params).toEqual([1, "48025590", "x", 7]);
@@ -1204,8 +1211,10 @@ describe("AthosProdutoService", () => {
       expect(textos.indexOf("BEGIN")).toBeGreaterThanOrEqual(0);
       expect(textos.indexOf("BEGIN")).toBeLessThan(primeiroUpdate);
       expect(textos[textos.length - 1]).toBe("COMMIT");
-      const trava = client.chamadas.find((c) => c.sql.endsWith("FOR UPDATE"))!;
-      expect(trava.sql).toMatch(/ORDER BY idproduto FOR UPDATE$/);
+      const trava = client.chamadas.find((c) =>
+        c.sql.endsWith("ORDER BY idproduto FOR UPDATE NOWAIT"),
+      )!;
+      expect(trava.sql).toMatch(/ORDER BY idproduto FOR UPDATE NOWAIT$/);
       expect(trava.params[0]).toEqual([KIT, KIT_SUPERIOR]);
     });
 
@@ -1229,8 +1238,10 @@ describe("AthosProdutoService", () => {
 
       const resposta = await service.editarProduto(ITEM, { valorcustocaixa: 3 });
 
-      expect(client.chamadas).toHaveLength(2);
-      expect(sqls(client)[1]).toMatch(/^UPDATE produto SET/);
+      expect(client.chamadas).toHaveLength(4);
+      expect(sqls(client)[0]).toBe("BEGIN");
+      expect(sqls(client)[2]).toMatch(/^UPDATE produto SET/);
+      expect(sqls(client)[3]).toBe("COMMIT");
       expect(resposta).toEqual({ idproduto: ITEM });
     });
   });
@@ -1267,7 +1278,8 @@ describe("AthosProdutoService", () => {
       });
       expect(acima).toEqual([]);
       expect(resposta).toEqual({ idproduto: 10 });
-      expect(client.chamadas.map((c) => c.sql)).not.toContain("BEGIN");
+      expect(client.chamadas[0].sql).toBe("BEGIN");
+      expect(client.chamadas[client.chamadas.length - 1].sql).toBe("COMMIT");
     });
 
     it("ETO-Q2: composto divergente mantem o custo da caixa e propaga o novo unitario", async () => {
@@ -1289,8 +1301,7 @@ describe("AthosProdutoService", () => {
 
       const [escrita] = escritasEmProduto(client);
       expect(escrita.colunas).not.toHaveProperty("valorcustocaixa");
-      expect(client.chamadas[1].sql).toMatch(/FROM produto_composto ORDER BY/);
-      expect(client.chamadas[2].sql).toBe("BEGIN");
+      expect(client.chamadas[2].sql).toMatch(/FROM produto_composto ORDER BY/);
     });
 
     it("ETO-Q4: quantidade enviada junto com um custo nao consulta a composicao antes", async () => {
@@ -1298,7 +1309,7 @@ describe("AthosProdutoService", () => {
 
       await service.editarProduto(10, { quantidadecaixa: 20, valorcustocaixa: 5 });
 
-      expect(client.chamadas[1].sql).toBe("BEGIN");
+      expect(client.chamadas[3].sql).toMatch(/ORDER BY idproduto FOR UPDATE NOWAIT$/);
       expect(escritasEmProduto(client)[0].colunas).toMatchObject({ valorcustocaixa: 5 });
     });
   });

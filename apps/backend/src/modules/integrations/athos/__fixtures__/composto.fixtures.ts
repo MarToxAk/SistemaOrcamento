@@ -120,6 +120,38 @@ export function casoDoDocumento(): {
 export type ChamadaPg = { sql: string; params: unknown[] };
 
 /**
+ * Comandos da trava de custos (athos-composto-trava): trava consultiva obtida e solta na hora e
+ * SET LOCAL aceito. Null para qualquer outro comando.
+ */
+function respostaDaTrava(sql: string): { rows: unknown[]; rowCount: number } | null {
+  if (sql.includes("pg_try_advisory_lock")) return { rows: [{ obtida: true }], rowCount: 1 };
+  if (sql.includes("pg_advisory_unlock")) return { rows: [{ solta: true }], rowCount: 1 };
+  if (sql.startsWith("SET LOCAL")) return { rows: [], rowCount: 0 };
+  return null;
+}
+
+/**
+ * Envolve um cliente de jest.fn: responde a trava de custos e a trava do produto e repassa o
+ * resto, para as respostas em sequencia (mockResolvedValueOnce) nao mudarem de posicao.
+ */
+export function comTravaFalsa<A extends unknown[]>(client: {
+  query: (...args: A) => unknown;
+  release: () => unknown;
+}) {
+  return {
+    async query(...args: A) {
+      const sql = String(args[0]);
+      if (sql === "SELECT 1 FROM produto WHERE idproduto = $1 FOR UPDATE NOWAIT") {
+        return { rows: [{ "?column?": 1 }], rowCount: 1 };
+      }
+      return respostaDaTrava(sql) ?? client.query(...args);
+    },
+    release: () => client.release(),
+    async end() {},
+  };
+}
+
+/**
  * Cliente pg falso: responde pelo texto do SQL e registra todas as chamadas.
  * As escritas em produto_composto alteram a composicao em memoria, para que a
  * leitura "depois" de um endpoint de composicao enxergue a mudanca.
@@ -130,6 +162,8 @@ export function clienteFalso(dados: {
   falharEm?: (sql: string, params: unknown[]) => unknown;
 }) {
   const chamadas: ChamadaPg[] = [];
+  /** Comandos da trava de custos, fora de chamadas. */
+  const travas: ChamadaPg[] = [];
   let composicao = dados.composicao.map((linha) => ({ ...linha }));
   const porId = new Map(dados.produtos.map((p) => [p.idproduto, p]));
 
@@ -185,11 +219,14 @@ export function clienteFalso(dados: {
 
   const client = {
     chamadas,
+    travas,
     async query(sql: string, params: unknown[] = []) {
       const texto = sql.replace(/\s+/g, " ").trim();
-      chamadas.push({ sql: texto, params });
+      const daTrava = respostaDaTrava(texto);
+      (daTrava ? travas : chamadas).push({ sql: texto, params });
       const erro = dados.falharEm?.(texto, params);
       if (erro) throw erro;
+      if (daTrava) return daTrava;
       const rows = responder(texto, params);
       return { rows, rowCount: rows.length };
     },

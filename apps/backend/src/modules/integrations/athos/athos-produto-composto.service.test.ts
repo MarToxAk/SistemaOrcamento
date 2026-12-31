@@ -16,6 +16,7 @@ import {
   casoDoDocumento,
   clienteFalso,
   componente,
+  comTravaFalsa,
   escritasEmProduto,
   ITEM,
   ITEM_AVULSO,
@@ -164,7 +165,7 @@ describe("AthosProdutoCompostoService", () => {
   function makeClient() {
     const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
     const client = { query: jest.fn(), release: jest.fn() };
-    pool.connect = jest.fn().mockResolvedValue(client);
+    pool.connect = jest.fn().mockResolvedValue(comTravaFalsa(client));
     return client;
   }
 
@@ -957,7 +958,7 @@ describe("AthosProdutoCompostoService", () => {
       expect(resposta.recalculoCompostos.map((e) => e.status)).toEqual(["atualizar", "atualizar"]);
       expect(client.chamadas[0].sql).toBe("BEGIN");
       expect(client.chamadas[client.chamadas.length - 1].sql).toBe("COMMIT");
-      expect(client.chamadas.some((c) => c.sql.endsWith("ORDER BY idproduto FOR UPDATE"))).toBe(true);
+      expect(client.chamadas.some((c) => c.sql.endsWith("ORDER BY idproduto FOR UPDATE NOWAIT"))).toBe(true);
     });
 
     it("ETO-A2: custoNovo desatualizado -> 409, ROLLBACK e nada gravado", async () => {
