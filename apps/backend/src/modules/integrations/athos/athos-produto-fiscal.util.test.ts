@@ -1,11 +1,15 @@
 import {
   agruparConjuntos,
+  CAMPOS_FISCAIS_NOVOS,
   COLUNAS_CONJUNTO,
   CONJUNTO_GERAL,
   escolherConjunto,
   GrupoFiscal,
+  lerPadraoIbsCbs,
   NCM_COBERTURA_MINIMA,
   NCM_MINIMO_PRODUTOS,
+  padroesFiscais,
+  problemaReducao,
 } from "./athos-produto-fiscal.util";
 
 const NCM = "99000001";
@@ -241,5 +245,176 @@ describe("escolherConjunto: NCM e geral", () => {
     const base = grupos(linhas({ ...ST, ncm: NCM }, 9));
 
     expect(escolherConjunto({ codigocsosn: null, icms: undefined }, NCM, base).origem).toBe("ncm");
+  });
+});
+
+describe("CAMPOS_FISCAIS_NOVOS", () => {
+  it("lista as colunas novas, sem repetir", () => {
+    expect([...CAMPOS_FISCAIS_NOVOS].sort()).toEqual(
+      [
+        "cstibscbs",
+        "cclasstribibscbs",
+        "ibsaliquota",
+        "cbsaliquota",
+        "utilizareducaoibscbs",
+        "porcreducaoibs",
+        "porcreducaocbs",
+        "cest",
+        "ncmex",
+        "ncmtipo",
+        "idcfopsaidaiterestadual",
+        "cfoptroca",
+        "piscstnfe",
+        "cofinscstnfe",
+        "pisaliquota",
+        "pisaliquotanfe",
+        "cofinsaliquota",
+        "cofinsaliquotanfe",
+        "ipicst",
+        "ipisaida",
+        "codigoenquadramentoipi",
+        "codigobeneficiofiscal",
+        "codigobeneficiofiscalnfe",
+        "tributacaonfesimples",
+        "tributacaonfelucro",
+      ].sort(),
+    );
+  });
+});
+
+describe("padroesFiscais", () => {
+  const fixos = {
+    pisaliquota: 0,
+    pisaliquotanfe: 0,
+    cofinsaliquota: 0,
+    cofinsaliquotanfe: 0,
+    ncmtipo: 0,
+    utilizareducaoibscbs: false,
+    porcreducaoibs: 0,
+    porcreducaocbs: 0,
+  };
+
+  it("espelha PIS, COFINS e tributacao e preenche o CFOP interestadual da venda 5102", () => {
+    const resultado = padroesFiscais({
+      piscst: "91",
+      cofinscst: "92",
+      tributacaonfe: "90",
+      idcfopsaida: "5102",
+    });
+
+    expect(resultado).toEqual({
+      valores: {
+        ...fixos,
+        piscstnfe: "91",
+        cofinscstnfe: "92",
+        tributacaonfesimples: "90",
+        tributacaonfelucro: "90",
+        idcfopsaidaiterestadual: "6102",
+      },
+      semCfopInterestadual: false,
+    });
+  });
+
+  it("sem origem do espelho nao inventa valor; outro CFOP fica sem interestadual", () => {
+    expect(padroesFiscais({ idcfopsaida: "5405" })).toEqual({
+      valores: fixos,
+      semCfopInterestadual: true,
+    });
+    expect(padroesFiscais({ piscst: null }).valores).toEqual(fixos);
+  });
+
+  it("CFOP interestadual informado nao gera aviso", () => {
+    const resultado = padroesFiscais({ idcfopsaida: "5405", idcfopsaidaiterestadual: "6999" });
+
+    expect(resultado.semCfopInterestadual).toBe(false);
+  });
+
+  it("nunca da padrao aos campos que e melhor deixar vazios nem a IBS/CBS", () => {
+    const { valores } = padroesFiscais({ idcfopsaida: "5102", piscst: "91" });
+
+    for (const campo of [
+      "cest",
+      "ncmex",
+      "ipicst",
+      "ipisaida",
+      "codigoenquadramentoipi",
+      "codigobeneficiofiscal",
+      "codigobeneficiofiscalnfe",
+      "cfoptroca",
+      "cstibscbs",
+      "cclasstribibscbs",
+      "ibsaliquota",
+      "cbsaliquota",
+    ]) {
+      expect(valores).not.toHaveProperty(campo);
+    }
+  });
+});
+
+describe("lerPadraoIbsCbs", () => {
+  const CST_DE_TESTE = "999";
+  const CLASSE_DE_TESTE = "999999";
+  const completo = {
+    ATHOS_PADRAO_IBSCBS_CST: CST_DE_TESTE,
+    ATHOS_PADRAO_IBSCBS_CCLASSTRIB: CLASSE_DE_TESTE,
+    ATHOS_PADRAO_IBS_ALIQUOTA: "1.5",
+    ATHOS_PADRAO_CBS_ALIQUOTA: "2",
+  };
+  const variaveis = Object.keys(completo) as (keyof typeof completo)[];
+
+  it("as quatro vazias ou ausentes: ausente", () => {
+    expect(lerPadraoIbsCbs({})).toEqual({ estado: "ausente" });
+    expect(
+      lerPadraoIbsCbs(Object.fromEntries(variaveis.map((nome) => [nome, "  "]))),
+    ).toEqual({ estado: "ausente" });
+  });
+
+  it.each(variaveis)("sem %s: parcial", (nome) => {
+    expect(lerPadraoIbsCbs({ ...completo, [nome]: "" })).toEqual({ estado: "parcial" });
+    expect(lerPadraoIbsCbs({ [nome]: completo[nome] })).toEqual({ estado: "parcial" });
+  });
+
+  it("completo: apara os espacos e converte as aliquotas", () => {
+    expect(
+      lerPadraoIbsCbs({ ...completo, ATHOS_PADRAO_IBSCBS_CST: ` ${CST_DE_TESTE} ` }),
+    ).toEqual({
+      estado: "ok",
+      valores: {
+        cstibscbs: CST_DE_TESTE,
+        cclasstribibscbs: CLASSE_DE_TESTE,
+        ibsaliquota: 1.5,
+        cbsaliquota: 2,
+      },
+    });
+    expect(
+      lerPadraoIbsCbs({ ...completo, ATHOS_PADRAO_IBS_ALIQUOTA: "0", ATHOS_PADRAO_CBS_ALIQUOTA: "100" }),
+    ).toMatchObject({ estado: "ok" });
+  });
+
+  it.each([
+    ["ATHOS_PADRAO_IBSCBS_CST", "99"],
+    ["ATHOS_PADRAO_IBSCBS_CST", "99A"],
+    ["ATHOS_PADRAO_IBSCBS_CCLASSTRIB", "99999"],
+    ["ATHOS_PADRAO_IBS_ALIQUOTA", "1,5"],
+    ["ATHOS_PADRAO_IBS_ALIQUOTA", "-1"],
+    ["ATHOS_PADRAO_CBS_ALIQUOTA", "100.001"],
+    ["ATHOS_PADRAO_CBS_ALIQUOTA", "1e1"],
+    ["ATHOS_PADRAO_CBS_ALIQUOTA", "1."],
+  ])("%s = %s: invalido", (nome, valor) => {
+    expect(lerPadraoIbsCbs({ ...completo, [nome]: valor })).toEqual({ estado: "invalido" });
+  });
+});
+
+describe("problemaReducao", () => {
+  it("reducao acima de 0 exige utilizar a reducao", () => {
+    expect(problemaReducao(false, 10, 0)).toContain("utilizareducaoibscbs");
+    expect(problemaReducao(null, 0, 10)).toContain("utilizareducaoibscbs");
+    expect(problemaReducao(undefined, "10", null)).toContain("utilizareducaoibscbs");
+  });
+
+  it("aceita com a reducao ligada ou sem percentual", () => {
+    expect(problemaReducao(true, 10, 20)).toBeNull();
+    expect(problemaReducao(false, 0, 0)).toBeNull();
+    expect(problemaReducao(null, null, undefined)).toBeNull();
   });
 });

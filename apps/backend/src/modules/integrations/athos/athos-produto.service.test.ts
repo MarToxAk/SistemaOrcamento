@@ -49,6 +49,14 @@ describe("AthosProdutoService", () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    for (const variavel of [
+      "ATHOS_PADRAO_IBSCBS_CST",
+      "ATHOS_PADRAO_IBSCBS_CCLASSTRIB",
+      "ATHOS_PADRAO_IBS_ALIQUOTA",
+      "ATHOS_PADRAO_CBS_ALIQUOTA",
+    ]) {
+      delete process.env[variavel];
+    }
     mockDefaultsService = {
       getDefaults: jest.fn().mockResolvedValue({}),
     };
@@ -523,6 +531,19 @@ describe("AthosProdutoService", () => {
         codigocsosnnfe: "102",
         idcfopsaida: "5102",
         cfopsat: "5102",
+        piscstnfe: "99",
+        cofinscstnfe: "99",
+        pisaliquota: 0,
+        pisaliquotanfe: 0,
+        cofinsaliquota: 0,
+        cofinsaliquotanfe: 0,
+        ncmtipo: 0,
+        idcfopsaidaiterestadual: "6102",
+        tributacaonfesimples: "00",
+        tributacaonfelucro: "00",
+        utilizareducaoibscbs: false,
+        porcreducaoibs: 0,
+        porcreducaocbs: 0,
       });
 
       const logCalls: string[] = logSpy.mock.calls.map((args) => String(args[0]));
@@ -1488,6 +1509,314 @@ describe("AthosProdutoService", () => {
       expect(folha.colunas).not.toHaveProperty("valorcustocaixa");
       expect(folha.colunas).toMatchObject({ custorealunitario: 0.296 });
       expect(acima).toMatchObject({ idproduto: 20, colunas: { valorcustocaixa: 0.296 } });
+    });
+  });
+
+  describe("campos fiscais novos e IBS/CBS (261231-iuu)", () => {
+    // Codigos e aliquotas inventados: o mock responde a consulta das tabelas
+    const CST_DE_TESTE = "999";
+    const CLASSE_DE_TESTE = "999999";
+    const ALIQUOTA_IBS_DE_TESTE = 1.5;
+    const ALIQUOTA_CBS_DE_TESTE = 2;
+    const TODOS_EXISTEM = { cst_existe: true, classe_existe: true, classe_nota: true };
+    const CONSULTA = /EXISTS .*FROM cst_ibscbs/;
+
+    type Consulta = Record<string, boolean> | Error;
+
+    function preparar(consulta: Consulta = TODOS_EXISTEM, linha: Record<string, unknown> = {}) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = { query: jest.fn(), release: jest.fn() };
+      pool.connect = jest.fn().mockResolvedValue(comTravaFalsa(client));
+      client.query.mockImplementation(async (sql: string) => {
+        if (CONSULTA.test(sql)) {
+          if (consulta instanceof Error) throw consulta;
+          return { rows: [consulta] };
+        }
+        if (sql.startsWith("INSERT INTO produto")) return { rows: [{ idproduto: 42 }] };
+        if (sql.startsWith("SELECT descricaoproduto, valorcustocaixa")) return { rows: [linha] };
+        return { rows: [] };
+      });
+      const textos = () => client.query.mock.calls.map(([sql]: [string]) => String(sql));
+      const escrita = (inicio: string) =>
+        client.query.mock.calls.find(([sql]: [string]) => String(sql).startsWith(inicio));
+      return { client, textos, escrita };
+    }
+
+    async function criar(campos: Record<string, unknown> = {}, consulta?: Consulta) {
+      const cenario = preparar(consulta);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const avisar = jest.spyOn((service as any)["logger"], "warn").mockImplementation(() => {});
+      const resposta = await service.criarProduto({ descricaoproduto: "Papel A4", ...campos });
+      const [sql, params] = cenario.escrita("INSERT INTO produto")!;
+      return {
+        ...cenario,
+        resposta,
+        avisar,
+        col: (nome: string) => getInsertColValue(String(sql), params as unknown[], nome),
+      };
+    }
+
+    function configurar(parcial: Record<string, string> = {}) {
+      Object.assign(process.env, {
+        ATHOS_PADRAO_IBSCBS_CST: CST_DE_TESTE,
+        ATHOS_PADRAO_IBSCBS_CCLASSTRIB: CLASSE_DE_TESTE,
+        ATHOS_PADRAO_IBS_ALIQUOTA: String(ALIQUOTA_IBS_DE_TESTE),
+        ATHOS_PADRAO_CBS_ALIQUOTA: String(ALIQUOTA_CBS_DE_TESTE),
+        ...parcial,
+      });
+    }
+
+    const IBSCBS = ["cstibscbs", "cclasstribibscbs", "ibsaliquota", "cbsaliquota"];
+
+    it("aplica os padroes da secao 3.2 e os registra", async () => {
+      mockDefaultsService.getDefaults.mockResolvedValueOnce({ piscst: "91", cofinscst: "92" });
+
+      const { col, resposta } = await criar();
+
+      const esperados = {
+        piscstnfe: "91",
+        cofinscstnfe: "92",
+        pisaliquota: 0,
+        pisaliquotanfe: 0,
+        cofinsaliquota: 0,
+        cofinsaliquotanfe: 0,
+        ncmtipo: 0,
+        idcfopsaidaiterestadual: "6102",
+        tributacaonfesimples: "00",
+        tributacaonfelucro: "00",
+        utilizareducaoibscbs: false,
+        porcreducaoibs: 0,
+        porcreducaocbs: 0,
+      };
+      for (const [campo, valor] of Object.entries(esperados)) expect(col(campo)).toBe(valor);
+      expect(resposta.padroesAplicados).toMatchObject(esperados);
+      for (const campo of ["cest", "ncmex", "ipicst", "ipisaida", "cfoptroca", ...IBSCBS]) {
+        expect(col(campo)).toBeUndefined();
+      }
+    });
+
+    it("espelhos usam o piscst, cofinscst e tributacaonfe enviados", async () => {
+      mockDefaultsService.getDefaults.mockResolvedValueOnce({ piscst: "91", cofinscst: "92" });
+
+      const { col } = await criar({ piscst: "81", cofinscst: "82", tributacaonfe: "90" });
+
+      expect(col("piscstnfe")).toBe("81");
+      expect(col("cofinscstnfe")).toBe("82");
+      expect(col("tributacaonfesimples")).toBe("90");
+      expect(col("tributacaonfelucro")).toBe("90");
+    });
+
+    it("venda sem CFOP 5102 deixa o interestadual vazio e avisa", async () => {
+      const { col, resposta } = await criar({ idcfopsaida: "5405" });
+
+      expect(col("idcfopsaidaiterestadual")).toBeUndefined();
+      expect(resposta.avisos.join(" ")).toContain("CFOP interestadual");
+    });
+
+    it("grava os campos novos enviados", async () => {
+      const enviados = {
+        cest: "9999999",
+        ncmex: "99",
+        cfoptroca: "1999",
+        ipicst: "99",
+        ipisaida: 1.5,
+        codigoenquadramentoipi: "999",
+        codigobeneficiofiscal: "TESTE1",
+        codigobeneficiofiscalnfe: "TESTE2",
+        pisaliquota: 1.5,
+        idcfopsaidaiterestadual: "6999",
+      };
+
+      const { col, resposta } = await criar(enviados);
+
+      for (const [campo, valor] of Object.entries(enviados)) expect(col(campo)).toBe(valor);
+      expect(resposta.padroesAplicados).not.toHaveProperty("pisaliquota");
+    });
+
+    it("configuracao ausente: nada de IBS/CBS, aviso e nenhuma consulta", async () => {
+      const { col, resposta, textos, avisar } = await criar();
+
+      for (const campo of IBSCBS) expect(col(campo)).toBeUndefined();
+      expect(resposta.avisos).toContainEqual(expect.stringContaining("IBS/CBS sem configuracao"));
+      expect(textos().some((sql) => CONSULTA.test(sql))).toBe(false);
+      expect(avisar).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["parcial", { ATHOS_PADRAO_CBS_ALIQUOTA: "" }, TODOS_EXISTEM],
+      ["com formato invalido", { ATHOS_PADRAO_IBSCBS_CST: "9" }, TODOS_EXISTEM],
+      ["com aliquota invalida", { ATHOS_PADRAO_IBS_ALIQUOTA: "1,5" }, TODOS_EXISTEM],
+      ["com CST desconhecido", {}, { ...TODOS_EXISTEM, cst_existe: false }],
+      ["com classificacao desconhecida", {}, { ...TODOS_EXISTEM, classe_existe: false }],
+      ["de outro CST", { ATHOS_PADRAO_IBSCBS_CCLASSTRIB: "888888" }, TODOS_EXISTEM],
+      ["sem NF-e nem NFC-e", {}, { ...TODOS_EXISTEM, classe_nota: false }],
+      ["com a consulta falhando", {}, new Error("sem permissao")],
+    ] as [string, Record<string, string>, Consulta][])(
+      "configuracao %s: ignora tudo, avisa e cria",
+      async (_nome, parcial, consulta) => {
+        configurar(parcial);
+
+        const { col, resposta, avisar } = await criar({}, consulta);
+
+        expect(resposta.idproduto).toBe(42);
+        for (const campo of IBSCBS) expect(col(campo)).toBeUndefined();
+        expect(resposta.avisos).toContainEqual(expect.stringContaining("IBS/CBS ignorada"));
+        expect(avisar).toHaveBeenCalled();
+      },
+    );
+
+    it("configuracao completa e valida preenche as quatro colunas", async () => {
+      configurar();
+
+      const { col, resposta } = await criar();
+
+      expect(IBSCBS.map(col)).toEqual([
+        CST_DE_TESTE,
+        CLASSE_DE_TESTE,
+        ALIQUOTA_IBS_DE_TESTE,
+        ALIQUOTA_CBS_DE_TESTE,
+      ]);
+      expect(resposta.padroesAplicados).toMatchObject({ cstibscbs: CST_DE_TESTE });
+      expect(resposta.avisos.join(" ")).not.toContain("IBS/CBS");
+    });
+
+    it("configuracao completa nao troca a aliquota enviada", async () => {
+      configurar();
+
+      const { col } = await criar({ ibsaliquota: 0 });
+
+      expect(col("ibsaliquota")).toBe(0);
+      expect(col("cbsaliquota")).toBe(ALIQUOTA_CBS_DE_TESTE);
+    });
+
+    it("com CST e classificacao enviados nada vem da configuracao; sem aliquotas avisa", async () => {
+      configurar({ ATHOS_PADRAO_IBSCBS_CCLASSTRIB: "999998" });
+
+      const { col, resposta } = await criar({
+        cstibscbs: CST_DE_TESTE,
+        cclasstribibscbs: CLASSE_DE_TESTE,
+        ibsaliquota: 3,
+      });
+
+      expect(col("cclasstribibscbs")).toBe(CLASSE_DE_TESTE);
+      expect(col("ibsaliquota")).toBe(3);
+      expect(col("cbsaliquota")).toBeUndefined();
+      expect(resposta.avisos).toContainEqual(expect.stringContaining("aliquotas"));
+    });
+
+    it.each([
+      ["so o CST", { cstibscbs: CST_DE_TESTE }, TODOS_EXISTEM, "juntos"],
+      ["so a classificacao", { cclasstribibscbs: CLASSE_DE_TESTE }, TODOS_EXISTEM, "juntos"],
+      [
+        "CST desconhecido",
+        { cstibscbs: CST_DE_TESTE, cclasstribibscbs: CLASSE_DE_TESTE },
+        { ...TODOS_EXISTEM, cst_existe: false },
+        "CST IBS/CBS 999 nao existe",
+      ],
+      [
+        "classificacao desconhecida",
+        { cstibscbs: CST_DE_TESTE, cclasstribibscbs: CLASSE_DE_TESTE },
+        { ...TODOS_EXISTEM, classe_existe: false },
+        "999999 nao existe",
+      ],
+      [
+        "classificacao de outro CST",
+        { cstibscbs: CST_DE_TESTE, cclasstribibscbs: "888888" },
+        TODOS_EXISTEM,
+        "nao pertence",
+      ],
+      [
+        "classificacao sem NF-e nem NFC-e",
+        { cstibscbs: CST_DE_TESTE, cclasstribibscbs: CLASSE_DE_TESTE },
+        { ...TODOS_EXISTEM, classe_nota: false },
+        "NF-e",
+      ],
+      ["reducao sem utilizar", { porcreducaoibs: 10 }, TODOS_EXISTEM, "utilizareducaoibscbs"],
+    ] as [string, Record<string, unknown>, Consulta, string][])(
+      "criar com %s: 422 sem INSERT",
+      async (_nome, campos, consulta, mensagem) => {
+        configurar();
+        const { textos } = preparar(consulta);
+
+        const promessa = service.criarProduto({ descricaoproduto: "Papel A4", ...campos });
+
+        await expect(promessa).rejects.toBeInstanceOf(UnprocessableEntityException);
+        await expect(promessa).rejects.toThrow(mensagem);
+        expect(textos().some((sql) => sql.startsWith("INSERT"))).toBe(false);
+      },
+    );
+
+    const linha = {
+      descricaoproduto: "Papel A4",
+      cstibscbs: CST_DE_TESTE,
+      cclasstribibscbs: CLASSE_DE_TESTE,
+      utilizareducaoibscbs: true,
+      porcreducaoibs: 10,
+      porcreducaocbs: 0,
+    };
+    const inconsistente = { ...linha, cclasstribibscbs: "", utilizareducaoibscbs: false };
+
+    it.each([
+      ["so o CST sobre um produto sem classificacao", { cstibscbs: CST_DE_TESTE }, inconsistente],
+      ["limpar so o CST", { cstibscbs: null }, linha],
+      ["limpar so a classificacao", { cclasstribibscbs: null }, linha],
+      ["classificacao de outro CST", { cclasstribibscbs: "888888" }, linha],
+      ["desligar a reducao com percentual gravado", { utilizareducaoibscbs: false }, linha],
+      ["percentual sem a reducao ligada", { porcreducaocbs: 5 }, inconsistente],
+    ] as [string, Record<string, unknown>, Record<string, unknown>][])(
+      "editar com %s: 422 sob a trava e sem UPDATE",
+      async (_nome, campos, atual) => {
+        const { textos } = preparar(TODOS_EXISTEM, atual);
+
+        await expect(service.editarProduto(7, campos)).rejects.toBeInstanceOf(
+          UnprocessableEntityException,
+        );
+
+        expect(textos().some((sql) => sql.startsWith("UPDATE"))).toBe(false);
+        expect(textos()).toContain("BEGIN");
+        expect(textos()).toContain("ROLLBACK");
+      },
+    );
+
+    it.each([
+      ["cstibscbs e classificacao", { cstibscbs: "888", cclasstribibscbs: "888888" }],
+      ["limpar os dois com null", { cstibscbs: null, cclasstribibscbs: null }],
+      ["utilizareducaoibscbs", { utilizareducaoibscbs: true }],
+      ["porcreducaoibs sobre a reducao ja ligada", { porcreducaoibs: 20 }],
+      ["porcreducaocbs sobre a reducao ja ligada", { porcreducaocbs: 20 }],
+    ] as [string, Record<string, unknown>][])(
+      "editar %s grava so o enviado, sob a trava",
+      async (_nome, campos) => {
+        const { textos, escrita } = preparar(TODOS_EXISTEM, linha);
+
+        await service.editarProduto(7, campos);
+
+        const [sql, params] = escrita("UPDATE produto SET")!;
+        const colunas = [...String(sql).matchAll(/"(\w+)" = /g)].map(([, nome]) => nome);
+        expect(colunas).toEqual(Object.keys(campos));
+        expect(params).toEqual([1, ...Object.values(campos), 7]);
+        expect(textos()).toContain("BEGIN");
+        expect(textos()).toContain("COMMIT");
+        expect(textos().find((s) => s.startsWith("SELECT descricaoproduto"))).toContain(
+          "FOR UPDATE NOWAIT",
+        );
+      },
+    );
+
+    it("edicao de outro campo nao aplica padrao nem bloqueia valores gravados incoerentes", async () => {
+      const { textos, escrita } = preparar({ ...TODOS_EXISTEM, cst_existe: false }, inconsistente);
+      configurar();
+
+      await service.editarProduto(7, { cest: "9999999", tributacaonfe: "90" });
+
+      const [sql, params] = escrita("UPDATE produto SET")!;
+      expect(String(sql)).toBe(
+        'UPDATE produto SET idusuarioalteracao = $1, "cest" = $2, "tributacaonfe" = $3 WHERE idproduto = $4',
+      );
+      expect(params).toEqual([1, "9999999", "90", 7]);
+      expect(textos()).not.toContain("BEGIN");
+      expect(textos().some((s) => CONSULTA.test(s))).toBe(false);
+      expect(mockDefaultsService.getDefaults).not.toHaveBeenCalled();
     });
   });
 
