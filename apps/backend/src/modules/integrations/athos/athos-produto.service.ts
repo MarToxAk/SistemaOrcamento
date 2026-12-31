@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   InternalServerErrorException,
   Logger,
@@ -57,6 +58,27 @@ export class AthosProdutoService {
     return id;
   }
 
+  /**
+   * O Athos recusa descricao repetida, mas o banco nao tem indice unico.
+   * Comparacao exata como no Athos, incluindo produtos inativos.
+   */
+  private async validarDescricaoUnica(
+    client: PoolClient,
+    descricao: string,
+    idprodutoIgnorado?: number,
+  ): Promise<void> {
+    const ignorar = idprodutoIgnorado !== undefined;
+    const result = await client.query<{ idproduto: number }>(
+      `SELECT idproduto FROM produto WHERE descricaoproduto = $1${ignorar ? " AND idproduto <> $2" : ""} LIMIT 1`,
+      ignorar ? [descricao, idprodutoIgnorado] : [descricao],
+    );
+    if (result.rows.length > 0) {
+      throw new ConflictException(
+        `Ja existe um produto com esta descricao (idproduto ${result.rows[0].idproduto})`,
+      );
+    }
+  }
+
   async criarProduto(dto: CreateProdutoDto): Promise<{ idproduto: number }> {
     const sistemaUsuarioId = this.getSistemaUsuarioId();
     const pool = this.getPool();
@@ -72,6 +94,8 @@ export class AthosProdutoService {
       if (dto.idmarca !== undefined) {
         await validarFkExiste(client, "produto_marca", "idmarca", dto.idmarca, "Marca");
       }
+
+      await this.validarDescricaoUnica(client, dto.descricaoproduto);
 
       // === Aplicar defaults (D-03..D-13, OBSV-01) ===
       // Buscar defaults fiscais do motor da Fase 37 (D-08, D-13 — nunca lanca excecao)
@@ -242,6 +266,7 @@ export class AthosProdutoService {
       this.logger.error(`Erro ao criar produto: ${err}`);
       if (
         err instanceof BadRequestException ||
+        err instanceof ConflictException ||
         err instanceof UnprocessableEntityException ||
         err instanceof NotFoundException
       ) {
@@ -296,6 +321,11 @@ export class AthosProdutoService {
       }
       if (dto.idmarca !== undefined) {
         await validarFkExiste(client, "produto_marca", "idmarca", dto.idmarca, "Marca");
+      }
+
+      // So ao renomear: produtos que ja compartilham descricao continuam editaveis
+      if (dto.descricaoproduto != null && dto.descricaoproduto !== atual.descricaoproduto) {
+        await this.validarDescricaoUnica(client, dto.descricaoproduto, idproduto);
       }
 
       // Construir UPDATE dinamicamente
@@ -367,6 +397,7 @@ export class AthosProdutoService {
       this.logger.error(`Erro ao editar produto: ${err}`);
       if (
         err instanceof BadRequestException ||
+        err instanceof ConflictException ||
         err instanceof UnprocessableEntityException ||
         err instanceof NotFoundException
       ) {

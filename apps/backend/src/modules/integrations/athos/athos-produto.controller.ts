@@ -12,6 +12,7 @@ import {
 } from "@nestjs/common";
 import {
   ApiBody,
+  ApiConflictResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
@@ -63,9 +64,17 @@ export class ProdutoController {
     return this.athosService.buscarMarcas();
   }
 
-  @ApiOperation({ summary: "Criar produto no Athos" })
+  @ApiOperation({
+    summary: "Criar produto no Athos",
+    description:
+      "Os custos omitidos (valorcustocaixa, valorcustounitario, custorealcaixa, custorealunitario) sao " +
+      "derivados do custo informado e de quantidadecaixa, e margemvendaN e margemliquidavendaN sao " +
+      "calculadas para os precos valorvenda1 a valorvenda6 enviados. margemvenda1 enviada prevalece. " +
+      "Sem nenhum custo informado, os custos sao gravados como 0.01 e nenhuma margem e gravada.",
+  })
   @ApiBody({ type: CreateProdutoDto })
   @ApiOkResponse({ description: "{ idproduto: number }" })
+  @ApiConflictResponse({ description: "Ja existe um produto com a mesma descricao (informa o idproduto)" })
   @Post()
   async criarProduto(@Body() dto: CreateProdutoDto) {
     this.logger.log(`criarProduto descricao="${dto.descricaoproduto}"`);
@@ -92,11 +101,13 @@ export class ProdutoController {
     description:
       "Partial update real: envie APENAS os campos que devem ser alterados. " +
       "Campos omitidos NAO sao tocados no banco (nao aplique defaults nem reenvie o produto inteiro). " +
-      "Para desativar/reativar um produto, use o endpoint dedicado PATCH :idproduto/status.",
+      "Para desativar/reativar um produto, use o endpoint dedicado PATCH :idproduto/status. " +
+      "Alterar preco ou custo tambem recalcula os custos e margens que dependem dele.",
   })
   @ApiParam({ name: "idproduto", example: "123" })
   @ApiBody({ type: UpdateProdutoDto })
   @ApiOkResponse({ description: "{ idproduto: number }" })
+  @ApiConflictResponse({ description: "Outro produto ja usa a nova descricao (informa o idproduto)" })
   @Patch(":idproduto")
   async editarProduto(
     @Param("idproduto", ParseIntPipe) id: number,

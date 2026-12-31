@@ -151,14 +151,14 @@ export class CreateProdutoDto {
   @IsNumber()
   valorvendaatacado1?: number;
 
-  @ApiPropertyOptional({ example: 18.5, description: "Valor de custo unitario (default 0.01 na criacao)" })
+  @ApiPropertyOptional({ example: 18.5, description: "Valor de custo unitario. Na criacao, se omitido, e derivado do custo informado; 0.01 apenas quando nenhum custo e informado" })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(0)
   valorcustounitario?: number;
 
-  @ApiPropertyOptional({ example: 0.01, description: "Valor de custo por caixa (default 0.01 na criacao)" })
+  @ApiPropertyOptional({ example: 0.01, description: "Valor de custo por caixa. Na criacao, se omitido, e derivado do custo informado; 0.01 apenas quando nenhum custo e informado" })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
@@ -172,14 +172,14 @@ export class CreateProdutoDto {
   @Min(0)
   quantidadecaixa?: number;
 
-  @ApiPropertyOptional({ example: 0.01, description: "Custo real por caixa (default 0.01 na criacao)" })
+  @ApiPropertyOptional({ example: 0.01, description: "Custo real por caixa. Na criacao, se omitido, e derivado do custo informado; 0.01 apenas quando nenhum custo e informado" })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(0)
   custorealcaixa?: number;
 
-  @ApiPropertyOptional({ example: 0.01, description: "Custo real unitario (default 0.01 na criacao)" })
+  @ApiPropertyOptional({ example: 0.01, description: "Custo real unitario. Na criacao, se omitido, e derivado do custo informado; 0.01 apenas quando nenhum custo e informado" })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
