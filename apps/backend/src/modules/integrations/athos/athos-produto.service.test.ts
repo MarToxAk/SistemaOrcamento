@@ -9,10 +9,12 @@ import { AthosDefaultsService } from "./athos-defaults.service";
 import {
   casoDoDocumento,
   clienteFalso,
+  componente,
   escritasEmProduto,
   ITEM,
   KIT,
   KIT_SUPERIOR,
+  produtoComCusto,
 } from "./__fixtures__/composto.fixtures";
 
 // Mock do módulo pg — deve vir antes dos imports do serviço
@@ -1230,6 +1232,74 @@ describe("AthosProdutoService", () => {
       expect(client.chamadas).toHaveLength(2);
       expect(sqls(client)[1]).toMatch(/^UPDATE produto SET/);
       expect(resposta).toEqual({ idproduto: ITEM });
+    });
+  });
+
+  describe("editarProduto: so a quantidade por caixa (261231-eto)", () => {
+    // 10 = 1 x 2 (soma 0.5), caixa com 10; 20 = 10 x 1
+    function prepararCaixa(custoGravado: number) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const unidade = custoGravado / 10;
+      const client = clienteFalso({
+        produtos: [
+          produtoComCusto(1, 0.25),
+          produtoComCusto(10, custoGravado, {}, 10),
+          produtoComCusto(20, unidade),
+        ],
+        composicao: [componente(10, 1, 2), componente(20, 10, 1)],
+      });
+      pool.connect = jest.fn().mockResolvedValue(client);
+      return client;
+    }
+
+    it("ETO-Q1: composto consistente reescala a caixa e nao mexe acima", async () => {
+      const client = prepararCaixa(5);
+
+      const resposta = await service.editarProduto(10, { quantidadecaixa: 20 });
+
+      const [escrita, ...acima] = escritasEmProduto(client);
+      expect(escrita.colunas).toMatchObject({
+        quantidadecaixa: 20,
+        valorcustocaixa: 10,
+        valorcustounitario: 0.5,
+        custorealcaixa: 10,
+        custorealunitario: 0.5,
+      });
+      expect(acima).toEqual([]);
+      expect(resposta).toEqual({ idproduto: 10 });
+      expect(client.chamadas.map((c) => c.sql)).not.toContain("BEGIN");
+    });
+
+    it("ETO-Q2: composto divergente mantem o custo da caixa e propaga o novo unitario", async () => {
+      const client = prepararCaixa(8);
+
+      const resposta = await service.editarProduto(10, { quantidadecaixa: 20 });
+
+      const [escrita, acima] = escritasEmProduto(client);
+      expect(escrita.colunas).not.toHaveProperty("valorcustocaixa");
+      expect(escrita.colunas).toMatchObject({ custorealunitario: 0.4 });
+      expect(acima).toMatchObject({ idproduto: 20, colunas: { valorcustocaixa: 0.4 } });
+      expect(resposta.recalculoCompostos).toHaveLength(1);
+    });
+
+    it("ETO-Q3: produto sem composicao nao tem o custo da caixa reescalado", async () => {
+      const client = prepararCaixa(5);
+
+      await service.editarProduto(1, { quantidadecaixa: 2 });
+
+      const [escrita] = escritasEmProduto(client);
+      expect(escrita.colunas).not.toHaveProperty("valorcustocaixa");
+      expect(client.chamadas[1].sql).toMatch(/FROM produto_composto ORDER BY/);
+      expect(client.chamadas[2].sql).toBe("BEGIN");
+    });
+
+    it("ETO-Q4: quantidade enviada junto com um custo nao consulta a composicao antes", async () => {
+      const client = prepararCaixa(5);
+
+      await service.editarProduto(10, { quantidadecaixa: 20, valorcustocaixa: 5 });
+
+      expect(client.chamadas[1].sql).toBe("BEGIN");
+      expect(escritasEmProduto(client)[0].colunas).toMatchObject({ valorcustocaixa: 5 });
     });
   });
 
