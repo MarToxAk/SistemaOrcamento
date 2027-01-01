@@ -127,8 +127,10 @@ describe("computeDefaults", () => {
       baixarestoque: true,
     });
     const result = computeDefaults(rows);
-    expect(result.icms).toBe("12");
-    expect(result.tributacao).toBe("T");
+    expect(result).not.toHaveProperty("icms");
+    expect(result).not.toHaveProperty("tributacao");
+    expect(result.piscst).toBe("07");
+    expect(result.ncm).toBe("48025590");
     expect(result.origem).toBe(0);
     expect(result.controlaestoque).toBe(true);
     expect(result.baixarestoque).toBe(true);
@@ -191,8 +193,8 @@ describe("constantes e allowlists exportadas", () => {
     expect(DEFAULTS_MIN_SAMPLE).toBe(5);
   });
 
-  it("FISCAL_FIELDS tem exatamente 13 campos", () => {
-    expect(FISCAL_FIELDS).toHaveLength(13);
+  it("FISCAL_FIELDS tem exatamente 6 campos", () => {
+    expect(FISCAL_FIELDS).toHaveLength(6);
   });
 
   it("STOCK_FIELDS tem exatamente 2 campos", () => {
@@ -209,12 +211,8 @@ describe("constantes e allowlists exportadas", () => {
     expect(STOCK_FIELDS).not.toContain("vendeproduto");
   });
 
-  it("FISCAL_FIELDS contem os 13 campos esperados", () => {
-    const expected = [
-      "icms", "icmsnfe", "tributacao", "tributacaonfe",
-      "codigocsosn", "codigocsosnnfe", "origem", "origemnfe",
-      "tipoitem", "piscst", "cofinscst", "idcfopsaida", "ncm",
-    ];
+  it("FISCAL_FIELDS contem os 6 campos esperados", () => {
+    const expected = ["origem", "origemnfe", "tipoitem", "piscst", "cofinscst", "ncm"];
     expected.forEach((f) => expect(FISCAL_FIELDS).toContain(f));
   });
 

@@ -15,6 +15,16 @@ import { AthosDefaultsService } from "./athos-defaults.service";
 import { FISCAL_FIELDS } from "./athos-defaults.util";
 import { validarFkExiste } from "./athos-fk.util";
 import {
+  CAMPOS_FISCAIS_NOVOS,
+  COLUNAS_CONJUNTO,
+  escolherConjunto,
+  lerPadraoIbsCbs,
+  OrigemPadraoFiscal,
+  padroesFiscais,
+  problemaReducao,
+} from "./athos-produto-fiscal.util";
+import { problemaIbsCbs } from "./athos-produto-fiscal.db";
+import {
   arredondar,
   DadosCustoDto,
   derivarCustosCriacao,
@@ -49,6 +59,7 @@ const CHAVES_DE_CUSTO: Record<keyof DadosCustoDto, true> = {
   custorealcaixa: true,
   custorealunitario: true,
   margemvenda1: true,
+  ipi: true,
 };
 
 function mudaCustoOuMargem(dados: DadosCustoDto): boolean {
@@ -56,6 +67,23 @@ function mudaCustoOuMargem(dados: DadosCustoDto): boolean {
     (chave) => dados[chave] !== undefined,
   );
 }
+
+/** Campos conferidos pelas regras de IBS/CBS: enviar qualquer um (null conta) trava a edicao. */
+const CAMPOS_REGRA_IBSCBS = [
+  "cstibscbs",
+  "cclasstribibscbs",
+  "utilizareducaoibscbs",
+  "porcreducaoibs",
+  "porcreducaocbs",
+] as const;
+
+type LinhaIbsCbs = {
+  cstibscbs?: string | null;
+  cclasstribibscbs?: string | null;
+  utilizareducaoibscbs?: boolean | null;
+  porcreducaoibs?: number | null;
+  porcreducaocbs?: number | null;
+};
 
 /** Compara custos unitarios como a coluna numeric(9,3) os guardaria. */
 function custoDeColuna(valor: Numerico): number | null {
@@ -126,7 +154,16 @@ export class AthosProdutoService {
     }
   }
 
-  async criarProduto(dto: CreateProdutoDto): Promise<{ idproduto: number }> {
+  /**
+   * padroesAplicados traz os campos preenchidos por padrao (operacionais, custo minimo e
+   * fiscais), sem os custos e margens derivados do custo informado.
+   */
+  async criarProduto(dto: CreateProdutoDto): Promise<{
+    idproduto: number;
+    padroesAplicados: Record<string, unknown>;
+    origemPadraoFiscal: OrigemPadraoFiscal;
+    avisos: string[];
+  }> {
     const sistemaUsuarioId = this.getSistemaUsuarioId();
     const pool = this.getPool();
     const client: PoolClient = await pool.connect();
@@ -145,7 +182,7 @@ export class AthosProdutoService {
       await this.validarDescricaoUnica(client, dto.descricaoproduto);
 
       // === Aplicar defaults (D-03..D-13, OBSV-01) ===
-      // Buscar defaults fiscais do motor da Fase 37 (D-08, D-13 — nunca lanca excecao)
+      // Moda dos campos avulsos e contagem dos conjuntos fiscais (falha de leitura = 500)
       const fiscalDefaults = await this.defaultsService.getDefaults();
 
       // Defaults operacionais fixos (D-03..D-07) — mapa proprio da Fase 38 (D-10)
@@ -203,6 +240,47 @@ export class AthosProdutoService {
         }
       }
 
+      // Conjunto fiscal escolhido inteiro: o NCM que conta e o enviado, nao o da moda
+      const conjunto = escolherConjunto(
+        dto,
+        dto.ncm,
+        fiscalDefaults.gruposFiscais ?? [],
+      );
+      for (const [field, valor] of Object.entries(conjunto.valores)) {
+        if (merged[field] == null) {
+          merged[field] = valor;
+          appliedDefaults[field] = valor;
+        }
+      }
+
+      const avisos: string[] = [];
+      if (appliedDefaults.ncm !== undefined) {
+        avisos.push("NCM nao informado: foi presumido o NCM mais comum da loja, confira.");
+      }
+      if (conjunto.origem === "geral") {
+        avisos.push(
+          "Padrao fiscal geral aplicado (sem substituicao tributaria): confira a tributacao do produto.",
+        );
+      }
+      if (conjunto.semReferencia && COLUNAS_CONJUNTO.some((coluna) => merged[coluna] == null)) {
+        avisos.push(
+          "Nenhum produto ativo tem os valores fiscais enviados: o restante do conjunto fiscal ficou vazio.",
+        );
+      }
+
+      const demais = padroesFiscais(merged);
+      for (const [field, valor] of Object.entries(demais.valores)) {
+        if (merged[field] == null) {
+          merged[field] = valor;
+          appliedDefaults[field] = valor;
+        }
+      }
+      if (demais.semCfopInterestadual) {
+        avisos.push("CFOP interestadual ficou vazio: a venda nao usa o CFOP 5102.");
+      }
+
+      await this.completarIbsCbs(client, dto, merged, appliedDefaults, avisos);
+
       // Allowlist ampliada com os campos de default (T-38-01: sem interpolacao de input)
       const optionalFields: (keyof CreateProdutoDto)[] = [
         "descricaocurta",
@@ -257,13 +335,15 @@ export class AthosProdutoService {
         "cofinscst",
         "idcfopsaida",
         "cfopsat",
+        ...CAMPOS_FISCAIS_NOVOS,
       ];
 
       // Iterar sobre merged (nao dto) para incluir valores de default aplicados.
       // O Map garante uma unica atribuicao por coluna.
       const valores = new Map<string, unknown>();
       for (const field of optionalFields) {
-        if (merged[field] !== undefined) {
+        // null ou ausente fica fora do INSERT: vale o padrao da coluna
+        if (merged[field] !== undefined && merged[field] !== null) {
           valores.set(field, merged[field]);
         }
       }
@@ -308,7 +388,12 @@ export class AthosProdutoService {
         this.logger.log(`criarProduto idproduto=${idproduto} custos derivados: ${derivadosStr}`);
       }
 
-      return { idproduto };
+      return {
+        idproduto,
+        padroesAplicados: appliedDefaults,
+        origemPadraoFiscal: conjunto.origem,
+        avisos,
+      };
     } catch (err) {
       this.logger.error(`Erro ao criar produto: ${err}`);
       if (
@@ -341,6 +426,113 @@ export class AthosProdutoService {
     }
   }
 
+  /**
+   * IBS/CBS na criacao. Sem CST nem classificacao enviados, vale o padrao do ambiente, que nunca
+   * derruba a criacao: com qualquer problema ele e ignorado por inteiro. Enviado um dos codigos,
+   * nada vem do ambiente e o par e conferido. Altera merged, appliedDefaults e avisos.
+   */
+  private async completarIbsCbs(
+    client: PoolClient,
+    dto: CreateProdutoDto,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    merged: any,
+    appliedDefaults: Record<string, unknown>,
+    avisos: string[],
+  ): Promise<void> {
+    if (dto.cstibscbs == null && dto.cclasstribibscbs == null) {
+      await this.aplicarPadraoIbsCbs(client, merged, appliedDefaults, avisos);
+    } else {
+      const problema = await problemaIbsCbs(client, merged.cstibscbs, merged.cclasstribibscbs);
+      if (problema) throw new UnprocessableEntityException(problema);
+      if (dto.ibsaliquota == null || dto.cbsaliquota == null) {
+        avisos.push("IBS/CBS: as aliquotas nao enviadas ficaram 0.");
+      }
+    }
+
+    const reducao = problemaReducao(
+      merged.utilizareducaoibscbs,
+      merged.porcreducaoibs,
+      merged.porcreducaocbs,
+    );
+    if (reducao) throw new UnprocessableEntityException(reducao);
+  }
+
+  private async aplicarPadraoIbsCbs(
+    client: PoolClient,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    merged: any,
+    appliedDefaults: Record<string, unknown>,
+    avisos: string[],
+  ): Promise<void> {
+    const padrao = lerPadraoIbsCbs(process.env);
+    if (padrao.estado === "ausente") {
+      avisos.push("IBS/CBS sem configuracao: CST, classificacao e aliquotas nao foram preenchidos.");
+      return;
+    }
+
+    let problema: string | null;
+    if (padrao.estado !== "ok") {
+      problema =
+        padrao.estado === "parcial"
+          ? "faltam variaveis (sao as quatro ou nenhuma)"
+          : "formato de codigo ou aliquota invalido";
+    } else {
+      try {
+        problema = await problemaIbsCbs(
+          client,
+          padrao.valores.cstibscbs,
+          padrao.valores.cclasstribibscbs,
+        );
+      } catch (err) {
+        this.logger.warn(`Erro ao conferir a configuracao de IBS/CBS: ${err}`);
+        problema = "nao foi possivel conferir os codigos no Athos";
+      }
+    }
+
+    if (padrao.estado !== "ok" || problema) {
+      const aviso = `Configuracao padrao de IBS/CBS ignorada: ${problema}.`;
+      avisos.push(aviso);
+      this.logger.warn(aviso);
+      return;
+    }
+    for (const [field, valor] of Object.entries(padrao.valores)) {
+      if (merged[field] == null) {
+        merged[field] = valor;
+        appliedDefaults[field] = valor;
+      }
+    }
+  }
+
+  /**
+   * Regras de IBS/CBS na edicao, sobre o valor final (enviado, senao o gravado), e so para o que
+   * a edicao envolve: valores gravados incoerentes nao bloqueiam a edicao de outros campos.
+   */
+  private async validarIbsCbsEdicao(
+    client: PoolClient,
+    dto: UpdateProdutoDto,
+    atual: LinhaIbsCbs,
+  ): Promise<void> {
+    const final = <C extends keyof LinhaIbsCbs>(campo: C) =>
+      dto[campo] !== undefined ? dto[campo] : atual[campo];
+
+    if (dto.cstibscbs !== undefined || dto.cclasstribibscbs !== undefined) {
+      const problema = await problemaIbsCbs(client, final("cstibscbs"), final("cclasstribibscbs"));
+      if (problema) throw new UnprocessableEntityException(problema);
+    }
+    if (
+      dto.utilizareducaoibscbs !== undefined ||
+      dto.porcreducaoibs !== undefined ||
+      dto.porcreducaocbs !== undefined
+    ) {
+      const problema = problemaReducao(
+        final("utilizareducaoibscbs"),
+        final("porcreducaoibs"),
+        final("porcreducaocbs"),
+      );
+      if (problema) throw new UnprocessableEntityException(problema);
+    }
+  }
+
   /** recalculoCompostos so vem quando a edicao muda o custo unitario do produto. */
   async editarProduto(
     idproduto: number,
@@ -350,8 +542,9 @@ export class AthosProdutoService {
     const pool = this.getPool();
     const client: PoolClient = await pool.connect();
     try {
-      // Edicao que mexe em custo ou margem: le e grava dentro da transacao, um de cada vez
-      const travar = mudaCustoOuMargem(dto);
+      // Custo, margem ou regra de IBS/CBS: le, confere e grava na transacao, um de cada vez
+      const travar =
+        mudaCustoOuMargem(dto) || CAMPOS_REGRA_IBSCBS.some((campo) => dto[campo] !== undefined);
       const gravar = () => this.gravarEdicao(client, idproduto, dto, sistemaUsuarioId, travar);
       const { nadaAlterado, derivados, plano } = travar
         ? await comTravaDeCustos(client, this.logger, gravar)
@@ -415,9 +608,12 @@ export class AthosProdutoService {
     travar: boolean,
   ): Promise<{ nadaAlterado: boolean; derivados: string[]; plano: PlanoRecalculo | null }> {
     // Verificar que o produto existe e ler os valores atuais de custo e preco
-    const exists = await client.query<LinhaAtual & { descricaoproduto?: string | null }>(
+    const exists = await client.query<
+      LinhaAtual & LinhaIbsCbs & { descricaoproduto?: string | null }
+    >(
       "SELECT descricaoproduto, valorcustocaixa, quantidadecaixa, valorcustounitario, " +
         "custorealcaixa, custorealunitario, imposto, ipi, frete, outroimposto, valorst, " +
+        "cstibscbs, cclasstribibscbs, utilizareducaoibscbs, porcreducaoibs, porcreducaocbs, " +
         "valorvenda1, valorvenda2, valorvenda3, valorvenda4, valorvenda5, valorvenda6 " +
         "FROM produto WHERE idproduto = $1 LIMIT 1" +
         (travar ? " FOR UPDATE NOWAIT" : ""),
@@ -443,6 +639,8 @@ export class AthosProdutoService {
     if (dto.descricaoproduto != null && dto.descricaoproduto !== atual.descricaoproduto) {
       await this.validarDescricaoUnica(client, dto.descricaoproduto, idproduto);
     }
+
+    await this.validarIbsCbsEdicao(client, dto, atual);
 
     // Construir UPDATE dinamicamente
     // O Map garante uma unica atribuicao por coluna (o PostgreSQL rejeita a repetida)
@@ -474,6 +672,8 @@ export class AthosProdutoService {
       "icms", "icmsnfe", "tributacao", "tributacaonfe",
       "codigocsosn", "codigocsosnnfe", "origem", "origemnfe",
       "tipoitem", "piscst", "cofinscst", "idcfopsaida",
+      // 261231-iuu: sem padrao nem espelho na edicao, grava so o que foi enviado
+      ...CAMPOS_FISCAIS_NOVOS,
     ]);
     for (const [key, value] of Object.entries(dto)) {
       if (value !== undefined && ALLOWED_UPDATE_FIELDS.has(key)) {

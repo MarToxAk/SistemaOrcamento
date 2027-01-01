@@ -10,8 +10,9 @@ import {
   FISCAL_FIELDS,
 } from "./athos-defaults.util";
 import type { ProductDefaults, RawRow } from "./athos-defaults.util";
+import { agruparConjuntos } from "./athos-produto-fiscal.util";
 
-// Query unica de leitura: seleciona os 15 campos da allowlist dos produtos ativos.
+// Query unica de leitura: seleciona os campos de moda e do conjunto fiscal dos produtos ativos.
 // 100% hardcoded — sem interpolacao de input de usuario (T-37-01).
 // D-01: statusproduto = true AND vendeproduto = true.
 // D-02: sem filtro de data — usa todo o catalogo ativo.
@@ -19,7 +20,7 @@ import type { ProductDefaults, RawRow } from "./athos-defaults.util";
 const SQL_ACTIVE_PRODUCTS = `
   SELECT icms, icmsnfe, tributacao, tributacaonfe,
          codigocsosn, codigocsosnnfe, origem, origemnfe,
-         tipoitem, piscst, cofinscst, idcfopsaida, ncm,
+         tipoitem, piscst, cofinscst, idcfopsaida, cfopsat, ncm,
          controlaestoque, baixarestoque
   FROM produto
   WHERE statusproduto = true AND vendeproduto = true
@@ -102,7 +103,10 @@ export class AthosDefaultsService {
     let queryError: Error | undefined;
     try {
       const result = await client.query<RawRow>(SQL_ACTIVE_PRODUCTS);
-      const defaults = computeDefaults(result.rows);
+      const defaults: ProductDefaults = {
+        ...computeDefaults(result.rows),
+        gruposFiscais: agruparConjuntos(result.rows),
+      };
 
       // Gravar cache com TTL de 24h (D-03)
       // WR-02: Object.freeze impede mutacao acidental pelo chamador; o objeto continua

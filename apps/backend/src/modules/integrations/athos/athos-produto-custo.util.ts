@@ -38,12 +38,15 @@ export type DadosCustoDto = Precos & {
   custorealcaixa?: Numerico;
   custorealunitario?: Numerico;
   margemvenda1?: Numerico;
+  /** Percentual de entrada: unico imposto que o chamador informa, entra no custo real. */
+  ipi?: Numerico;
 };
 
 // Dominio monetario / numeric(9,3) do Athos
 const LIMITE_COLUNA = 999999.999;
 const CASAS_CUSTO = 3;
 const CASAS_MARGEM = 2;
+const CASAS_IPI = 2; // coluna numeric(6,2)
 
 function toNumber(valor: Numerico): number | null {
   if (valor === null || valor === undefined || valor === "") return null;
@@ -63,6 +66,11 @@ export function paraColuna(valor: number | null, casas: number): number | null {
   if (valor === null || !Number.isFinite(valor)) return null;
   const arredondado = arredondar(valor, casas);
   return Math.abs(arredondado) <= LIMITE_COLUNA ? arredondado : null;
+}
+
+/** IPI como a coluna o gravaria; null ou ausente conta como 0. */
+function ipiEfetivo(ipi: Numerico): number {
+  return arredondar(toNumber(ipi) ?? 0, CASAS_IPI);
 }
 
 export function quantidadeEfetiva(quantidade: Numerico): number {
@@ -132,18 +140,21 @@ export function derivarCustosCriacao(dto: DadosCustoDto): Record<string, number 
   const realUnitarioInformado = toNumber(dto.custorealunitario);
   const quantidade = quantidadeEfetiva(dto.quantidadecaixa);
 
-  // Na criacao o DTO nao tem impostos nem ST: custo real e de tabela sao iguais
+  // Na criacao o unico imposto do DTO e o IPI: sem ele, custo real e de tabela sao iguais
+  const ipi = ipiEfetivo(dto.ipi);
+  const realInformado =
+    realCaixaInformado ??
+    (realUnitarioInformado !== null ? realUnitarioInformado * quantidade : null);
+  // So com custo real informado, o de tabela sai sem o IPI
   const caixa =
     caixaInformada ??
     (unitarioInformado !== null ? unitarioInformado * quantidade : null) ??
-    realCaixaInformado ??
-    (realUnitarioInformado !== null ? realUnitarioInformado * quantidade : null);
+    (realInformado !== null ? realInformado / (1 + ipi / 100) : null);
   if (caixa === null) return null;
 
   const realCaixa =
-    realCaixaInformado ??
-    (realUnitarioInformado !== null ? realUnitarioInformado * quantidade : null) ??
-    calcularCustoRealCaixa({ valorcustocaixa: caixa, quantidadecaixa: quantidade }) ??
+    realInformado ??
+    calcularCustoRealCaixa({ valorcustocaixa: caixa, quantidadecaixa: quantidade, ipi }) ??
     caixa;
   const custoUnitario = realUnitarioInformado ?? realCaixa / quantidade;
 
@@ -185,6 +196,8 @@ export function derivarCustosEdicao(
   const realCaixaInformado = toNumber(dto.custorealcaixa);
   const realUnitarioInformado = toNumber(dto.custorealunitario);
   const quantidade = quantidadeEfetiva(quantidadeInformada ?? atual.quantidadecaixa);
+  // Os calculos abaixo usam o IPI novo quando ele foi enviado
+  const linha = dto.ipi === undefined ? atual : { ...atual, ipi: ipiEfetivo(dto.ipi) };
 
   const baseCaixa =
     caixaInformada ??
@@ -203,7 +216,7 @@ export function derivarCustosEdicao(
       realCaixaInformado ??
       (realUnitarioInformado !== null ? realUnitarioInformado * quantidade : null) ??
       calcularCustoRealCaixa({
-        ...atual,
+        ...linha,
         valorcustocaixa: baseCaixa,
         quantidadecaixa: quantidade,
       }) ??
@@ -225,6 +238,13 @@ export function derivarCustosEdicao(
     custoUnitario = realUnitarioInformado;
     custoMudou = true;
     derivados.custorealcaixa = paraColuna(realUnitarioInformado * quantidade, CASAS_CUSTO);
+  } else if (dto.ipi !== undefined && (toNumber(atual.valorcustocaixa) ?? 0) > 0) {
+    // So o IPI: o custo de tabela fica, mudam os custos reais
+    const realCaixa = calcularCustoRealCaixa({ ...linha, quantidadecaixa: quantidade })!;
+    custoUnitario = realCaixa / quantidade;
+    custoMudou = true;
+    derivados.custorealcaixa = paraColuna(realCaixa, CASAS_CUSTO);
+    derivados.custorealunitario = paraColuna(custoUnitario, CASAS_CUSTO);
   } else {
     custoUnitario = custoUnitarioAtual(atual);
   }

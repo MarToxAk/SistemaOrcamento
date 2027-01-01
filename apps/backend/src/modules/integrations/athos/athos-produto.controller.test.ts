@@ -9,6 +9,7 @@ describe("ProdutoController", () => {
     buscarDepartamentos: jest.Mock;
     buscarGrupos: jest.Mock;
     buscarMarcas: jest.Mock;
+    buscarIbsCbs: jest.Mock;
   };
   let athosProdutoServiceMock: {
     criarProduto: jest.Mock;
@@ -23,6 +24,7 @@ describe("ProdutoController", () => {
       buscarDepartamentos: jest.fn(),
       buscarGrupos: jest.fn(),
       buscarMarcas: jest.fn(),
+      buscarIbsCbs: jest.fn(),
     };
     athosProdutoServiceMock = {
       criarProduto: jest.fn(),
@@ -152,6 +154,18 @@ describe("ProdutoController", () => {
 
       expect(athosServiceMock.buscarMarcas).toHaveBeenCalledTimes(1);
       expect(result).toBe(mockMarcas);
+    });
+  });
+
+  describe("lookupIbsCbs", () => {
+    it("deve delegar para buscarIbsCbs e retornar o resultado do service", async () => {
+      const mockResult = { classificacoes: [], csts: [] };
+      athosServiceMock.buscarIbsCbs.mockResolvedValue(mockResult);
+
+      const result = await controller.lookupIbsCbs();
+
+      expect(athosServiceMock.buscarIbsCbs).toHaveBeenCalledTimes(1);
+      expect(result).toBe(mockResult);
     });
   });
 
