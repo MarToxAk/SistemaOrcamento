@@ -112,8 +112,7 @@ function referencias(grupos: GrupoFiscal[]): ConjuntoComTotal[] {
 }
 
 /**
- * ESCOLHA PROVISORIA, aguardando confirmacao do usuario: a especificacao so fala de CSOSN ou
- * CFOP enviados e nao diz o que fazer quando nenhum produto tem os valores enviados. Aqui:
+ * Regra confirmada pelo usuario em 2027-01-01, igual para CSOSN, CFOP, tributacao e icms:
  * qualquer uma das 8 colunas enviada seleciona este caso; o CSOSN enviado de um lado so vale
  * para os dois; sem referencia, o resto do conjunto fica vazio (so o CSOSN espelhado volta).
  * Retorna null quando nenhuma das 8 foi enviada.
@@ -149,14 +148,16 @@ function escolherPorValoresEnviados(
   };
 }
 
-/** Conjunto dominante do NCM, ou null se o NCM nao tem produtos ou cobertura suficientes. */
+/**
+ * Conjunto dominante do NCM, ou null se o NCM nao tem produtos ou cobertura suficientes. So
+ * produtos com conjunto completo e coerente entram no minimo e nos 80%.
+ */
 function conjuntoDoNcm(ncm: string, grupos: GrupoFiscal[]): ValoresConjunto | null {
-  const doNcm = grupos.filter((grupo) => grupo.ncm === ncm);
-  // Todos os produtos do NCM contam no total, sirvam de referencia ou nao
-  const total = doNcm.reduce((soma, grupo) => soma + grupo.total, 0);
+  const candidatos = referencias(grupos.filter((grupo) => grupo.ncm === ncm));
+  const total = candidatos.reduce((soma, conjunto) => soma + conjunto.total, 0);
   if (total < NCM_MINIMO_PRODUTOS) return null;
-  const [maior] = referencias(doNcm);
-  return maior && maior.total / total >= NCM_COBERTURA_MINIMA ? { ...maior.valores } : null;
+  const [maior] = candidatos;
+  return maior.total / total >= NCM_COBERTURA_MINIMA ? { ...maior.valores } : null;
 }
 
 /** O ncm e o ENVIADO pelo chamador, nunca o presumido pela moda da loja. */

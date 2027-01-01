@@ -31,7 +31,7 @@ key-files:
     - deploy/docker-compose.box.vps.yml
 key-decisions:
   - "On creation ICMS, tributacao, CSOSN and CFOP are chosen as one set: sent values, dominant set of the sent NCM, or the general set"
-  - "F4 (pending user confirmation): sent set values that match no reference leave the rest of the set empty"
+  - "F4 (confirmed by the user on 2027-01-01): sent set values that match no reference leave the rest of the set empty"
   - "IBS/CBS values come only from the request or from four optional environment variables; a bad configuration is ignored as a whole"
   - "Edits of any IBS/CBS rule field are checked and written under the cost lock"
   - "ipi is part of the real cost; editing it takes the cost lock and recalculates the composites above"
@@ -120,8 +120,8 @@ For new symbols the RED runs failed by TypeScript compile errors, not by asserti
 
 ## Pending and limits
 
-- **Pending user confirmation (F4):** when sent set values match no reference, the rest of the set is left empty.
-- The 80% NCM rule is implemented literally (constants 5 and 0.8) and qualifies very few NCMs.
+- **F4, confirmed by the user on 2027-01-01** (same rule for CSOSN, CFOP, tributacao and icms): when sent set values match no reference, the rest of the set is left empty.
+- The 80% NCM rule was first implemented literally (constants 5 and 0.8) and qualified very few NCMs. Changed by user decision on 2027-01-01: only products with a complete and coherent set count, for both limits.
 - Out of scope (F13): nfse fields; `ipi` is not in the recalculation preview.
 - Interpretations: `padroesAplicados` lists defaults, not derived costs or margins; the lookup lists only CSTs that have an NF-e or NFC-e classification; `ipi` does not recalculate cost when the stored box cost is empty or 0; resending the same `ipi` recalculates the real cost by the formula, replacing a manually typed real cost; a creation with no cost keeps the 0.01 placeholders even with `ipi`.
 - The set counts are cached with the other defaults for 24 hours, so new products change the choice only after that.
