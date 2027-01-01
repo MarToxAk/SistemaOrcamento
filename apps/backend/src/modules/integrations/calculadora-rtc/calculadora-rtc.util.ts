@@ -1,6 +1,7 @@
 /**
  * Quick 270101-epu: requisicao para a calculadora do Simples Nacional da Receita e leitura fechada
  * da resposta. So e aprovado um unico item CALCULADO sem erros; qualquer outra coisa nunca vira 2xx.
+ * Status: 200 aprovado, 422 a calculadora respondeu sem aprovar, 503 sem resposta utilizavel.
  * Funcoes puras, sem rede e sem banco.
  */
 import { randomUUID } from "crypto";
@@ -52,6 +53,12 @@ export const CAMPOS_FISCAIS_PRODUTO = [
   "porcreducaoibs",
   "porcreducaocbs",
 ] as const;
+
+/** Avisos fixos de todo resultado "conferido". */
+export const AVISOS_CONFERIDO: readonly string[] = [
+  "A calculadora nao comprova o NCM nem que a classificacao serve para o produto",
+  "Aliquotas efetivas do Simples Nacional: nao gravar em ibsaliquota/cbsaliquota sem confirmacao do contador",
+];
 
 /** O que um calculo aprovado confirma (cAtivSN nao e campo do cadastro). */
 export const CAMPOS_CONFERIDOS: readonly string[] = ["cclasstribibscbs", "cAtivSN"];
@@ -137,6 +144,49 @@ function texto(valor: unknown): string | null {
   return typeof valor === "string" && valor.trim() !== "" ? valor : null;
 }
 
+/** Erro da calculadora sem o campo `type`, que traz o endereco interno dela. */
+function lerErro(valor: unknown): ErroConferencia {
+  const erro = objeto(valor);
+  return {
+    codigo: texto(erro?.code) ?? "SEM_CODIGO",
+    mensagem: texto(erro?.detail) ?? texto(erro?.title) ?? "Erro sem descricao",
+    campo: texto(erro?.pointer),
+  };
+}
+
+/** Lista de erros ausente ou vazia = []; qualquer outro formato = null (resposta ilegivel). */
+function lerErros(valor: unknown): ErroConferencia[] | null {
+  if (valor === undefined || valor === null) return [];
+  return Array.isArray(valor) ? valor.map(lerErro) : null;
+}
+
+function lerMotivoEstado(valor: unknown): ErroConferencia[] {
+  const motivo = objeto(valor);
+  const codigo = texto(motivo?.codigo);
+  const descricao = texto(motivo?.descricao);
+  if (!codigo && !descricao) return [];
+  return [{ codigo: codigo ?? "SEM_CODIGO", mensagem: descricao ?? "Erro sem descricao", campo: null }];
+}
+
+function lista(valor: unknown): unknown[] {
+  return Array.isArray(valor) ? valor : [];
+}
+
+function textoDoAviso(valor: unknown): string {
+  if (typeof valor === "string") return valor;
+  const aviso = objeto(valor);
+  const codigo = texto(aviso?.code) ?? texto(aviso?.codigo);
+  const mensagem = texto(aviso?.detail) ?? texto(aviso?.descricao) ?? texto(aviso?.mensagem) ?? texto(aviso?.title);
+  return [codigo, mensagem].filter(Boolean).join(": ") || "Aviso da calculadora sem texto";
+}
+
+/** Avisos da propria calculadora: os da operacao e os de cada item. */
+function lerAvisos(dados: Objeto | null): string[] {
+  const resolucao = objeto(dados?.resolucaoAliquotas);
+  const dosItens = lista(resolucao?.itens).flatMap((i) => lista(objeto(i)?.avisos));
+  return [...lista(resolucao?.avisos), ...dosItens].map(textoDoAviso);
+}
+
 export function lerVersao(resposta: RespostaHttp): VersaoCalculadora | null {
   const dados = resposta?.status === 200 ? objeto(resposta.data) : null;
   const versaoApp = texto(dados?.versaoApp);
@@ -180,24 +230,62 @@ export function naoAprovado(
 
 export function interpretarResposta(respostaVersao: RespostaHttp, respostaCalculo: RespostaHttp): Interpretacao {
   const calculadora = lerVersao(respostaVersao);
+  const dados = objeto(respostaCalculo?.data);
+  const avisos = lerAvisos(dados);
+
   const semResposta = (motivo: string, estadoItem: string | null = null) =>
     naoAprovado(503, "nao_conferido", motivo, "NAO conferido: a calculadora nao deu uma resposta utilizavel", {
       estadoItem,
       calculadora,
     });
+  const reprovado = (motivo: string, erros: ErroConferencia[], estadoItem: string | null = null) =>
+    naoAprovado(422, "reprovado", motivo, "Reprovado: a calculadora nao aprovou os dados enviados", {
+      estadoItem,
+      erros,
+      avisos,
+      calculadora,
+    });
 
   if (!respostaCalculo) return semResposta("calculadora_inacessivel");
-  if (respostaCalculo.status !== 200) return semResposta("status_inesperado");
   if (!calculadora) return semResposta("versao_indisponivel");
+  if (respostaCalculo.status === 422) {
+    return Array.isArray(dados?.errors)
+      ? reprovado("requisicao_recusada", dados.errors.map(lerErro))
+      : semResposta("resposta_ilegivel");
+  }
+  if (respostaCalculo.status !== 200) return semResposta("status_inesperado");
 
-  const objetos = objeto(respostaCalculo.data)?.objetos;
-  const item = Array.isArray(objetos) && objetos.length === 1 ? objeto(objetos[0]) : null;
-  if (!item || item.nObj !== 1) return semResposta("resposta_ilegivel");
+  const errors = lerErros(dados?.errors);
+  const errosDaOperacao = lerErros(dados?.erros);
+  if (!dados || !errors || !errosDaOperacao) return semResposta("resposta_ilegivel");
+  if (errors.length || errosDaOperacao.length) {
+    return reprovado("operacao_com_erros", [...errors, ...errosDaOperacao]);
+  }
+
+  const item = Array.isArray(dados.objetos) && dados.objetos.length === 1 ? objeto(dados.objetos[0]) : null;
+  const errosDoItem = lerErros(item?.erros);
+  if (!item || item.nObj !== 1 || !errosDoItem) return semResposta("resposta_ilegivel");
 
   const estadoItem = texto(item.estadoItem);
-  const semErros = item.erros === undefined || item.erros === null || (Array.isArray(item.erros) && !item.erros.length);
-  if (estadoItem !== "CALCULADO" || !semErros) return semResposta("item_nao_aprovado", estadoItem);
+  switch (estadoItem) {
+    case "CALCULADO":
+      if (errosDoItem.length) return reprovado("item_com_erros", errosDoItem, estadoItem);
+      break;
+    case "INCONSISTENCIA_ENTRADA":
+    case "NAO_CALCULADO":
+      return reprovado("item_reprovado", [...errosDoItem, ...lerMotivoEstado(item.motivoEstado)], estadoItem);
+    case "NAO_IMPLEMENTADO":
+      return naoAprovado(422, "nao_conferido", "nao_implementado", "NAO conferido: a calculadora nao cobre este caso", {
+        estadoItem,
+        erros: [...errosDoItem, ...lerMotivoEstado(item.motivoEstado)],
+        avisos,
+        calculadora,
+      });
+    default:
+      return semResposta(estadoItem === "FALHA_TECNICA" ? "falha_tecnica" : "estado_desconhecido", estadoItem);
+  }
 
+  // So chega aqui o item CALCULADO sem erros
   const tribCalc = objeto(item.tribCalc);
   const vIBSSN = texto(tribCalc?.vIBSSN);
   const vCBSSN = texto(tribCalc?.vCBSSN);
@@ -213,7 +301,7 @@ export function interpretarResposta(respostaVersao: RespostaHttp, respostaCalcul
       camposNaoConferidos: CAMPOS_FISCAIS_PRODUTO.filter((campo) => !CAMPOS_CONFERIDOS.includes(campo)),
       ncmConferido: false,
       erros: [],
-      avisos: [],
+      avisos: [...AVISOS_CONFERIDO, ...avisos],
       calculo: {
         tpRBSN: typeof tribCalc.tpRBSN === "number" ? tribCalc.tpRBSN : texto(tribCalc.tpRBSN),
         vBC: texto(tribCalc.vBC),
