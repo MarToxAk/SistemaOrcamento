@@ -7,6 +7,7 @@
 import { INestApplication, ValidationPipe } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { APP_GUARD } from "@nestjs/core";
+import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { Test } from "@nestjs/testing";
 import axios from "axios";
 
@@ -205,6 +206,31 @@ describe("POST athos/produtos/conferencia-ibscbs (HTTP)", () => {
     const { status } = await conferir(montar());
     expect(status).toBe(400);
     naoChamou();
+  });
+
+  it("422 reprovado when the calculator refuses the item", async () => {
+    const erros = [{ code: "XXX-001", detail: "Detalhe inventado", pointer: "#/itens/0/cClassTrib" }];
+    axiosMock.post.mockResolvedValue({
+      status: 200,
+      data: { objetos: [{ nObj: 1, estadoItem: "INCONSISTENCIA_ENTRADA", erros }] },
+    });
+    const { status, json } = await conferir(corpoBase());
+    expect(status).toBe(422);
+    expect(json.resultado).toBe("reprovado");
+    expect(json.camposConferidos).toEqual([]);
+    expect(json.erros).toEqual([{ codigo: "XXX-001", mensagem: "Detalhe inventado", campo: "#/itens/0/cClassTrib" }]);
+  });
+
+  it("documents both keys and every status in Swagger, without examples", () => {
+    const documento = SwaggerModule.createDocument(app, new DocumentBuilder().build());
+    const rota = documento.paths["/api/athos/produtos/conferencia-ibscbs"]?.post as any;
+    expect(Object.keys(rota.responses).sort()).toEqual(["200", "400", "401", "422", "503"]);
+    expect(rota.security).toEqual([{ InternalApiKey: [] }]);
+    expect(rota.parameters).toEqual(
+      expect.arrayContaining([expect.objectContaining({ in: "header", name: "x-calculadora-api-key" })]),
+    );
+    expect(rota.description).toMatch(/429/);
+    expect(JSON.stringify(documento.components?.schemas)).not.toMatch(/"example/);
   });
 
   it("503 nao_conferido without URL, calculator not called", async () => {
