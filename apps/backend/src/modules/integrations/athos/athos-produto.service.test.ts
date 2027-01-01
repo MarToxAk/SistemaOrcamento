@@ -1,7 +1,22 @@
 import { Test, TestingModule } from "@nestjs/testing";
-import { InternalServerErrorException, UnprocessableEntityException } from "@nestjs/common";
+import {
+  ConflictException,
+  InternalServerErrorException,
+  UnprocessableEntityException,
+} from "@nestjs/common";
 import { AthosProdutoService } from "./athos-produto.service";
 import { AthosDefaultsService } from "./athos-defaults.service";
+import {
+  casoDoDocumento,
+  clienteFalso,
+  comTravaFalsa,
+  componente,
+  escritasEmProduto,
+  ITEM,
+  KIT,
+  KIT_SUPERIOR,
+  produtoComCusto,
+} from "./__fixtures__/composto.fixtures";
 
 // Mock do módulo pg — deve vir antes dos imports do serviço
 jest.mock("pg", () => {
@@ -82,7 +97,9 @@ describe("AthosProdutoService", () => {
       pool.connect = jest.fn().mockResolvedValue(client);
 
       // Sem FK opcionais informados: apenas o INSERT
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       const result = await service.criarProduto({ descricaoproduto: "Papel A4" });
 
@@ -96,7 +113,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
 
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 99 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 99 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4" });
 
@@ -137,7 +156,9 @@ describe("AthosProdutoService", () => {
         code: "23503",
         constraint: "fk_produto_fornecedo_forneced",
       });
-      client.query.mockRejectedValue(fkError);
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockRejectedValue(fkError);
 
       let caughtError: Error | undefined;
       try {
@@ -160,7 +181,9 @@ describe("AthosProdutoService", () => {
         code: "23503",
         constraint: "fk_produto_relations_funciona",
       });
-      client.query.mockRejectedValue(fkError);
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockRejectedValue(fkError);
 
       let caughtError: Error | undefined;
       try {
@@ -179,7 +202,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
 
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 1 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 1 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4" });
 
@@ -200,6 +225,7 @@ describe("AthosProdutoService", () => {
         .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] }) // FK departamento
         .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] }) // FK grupo
         .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] }) // FK marca
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
         .mockResolvedValueOnce({ rows: [{ idproduto: 55 }] }); // INSERT
 
       await service.criarProduto({
@@ -241,7 +267,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4" });
 
@@ -261,7 +289,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4" });
 
@@ -282,7 +312,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({ icms: "NAO", tributacao: "60" });
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4" });
 
@@ -302,7 +334,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4" });
 
@@ -322,7 +356,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       const result = await service.criarProduto({ descricaoproduto: "Papel A4" });
 
@@ -334,7 +370,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       // Operador envia statusproduto=false explicitamente — deve prevalecer sobre o default true
       await service.criarProduto({ descricaoproduto: "Papel A4", statusproduto: false });
@@ -355,7 +393,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4", controlaestoque: false });
 
@@ -375,7 +415,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4", baixarestoque: false });
 
@@ -395,7 +437,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4", estoqueloja: "0" });
 
@@ -414,7 +458,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const logSpy = jest.spyOn((service as any)["logger"], "log").mockImplementation(() => {});
@@ -434,7 +480,9 @@ describe("AthosProdutoService", () => {
       pool.connect = jest.fn().mockResolvedValue(client);
       // Motor sem moda fiscal — sem defaults fiscais a aplicar
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const logSpy = jest.spyOn((service as any)["logger"], "log").mockImplementation(() => {});
@@ -465,7 +513,9 @@ describe("AthosProdutoService", () => {
       const client = { query: jest.fn(), release: jest.fn() };
       pool.connect = jest.fn().mockResolvedValue(client);
       mockDefaultsService.getDefaults.mockResolvedValueOnce({});
-      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] });
 
       await service.criarProduto({ descricaoproduto: "Papel A4", iddeposito: 1 });
 
@@ -478,25 +528,180 @@ describe("AthosProdutoService", () => {
 
       expect(getInsertColValue(insertSql, insertParams, "iddeposito")).toBe(1);
     });
+
+    // === Custos e margens derivados do custo informado (261231-e27) ===
+
+    async function criarECapturar(dto: Parameters<AthosProdutoService["criarProduto"]>[0]) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = { query: jest.fn(), release: jest.fn() };
+      pool.connect = jest.fn().mockResolvedValue(client);
+      client.query
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
+        .mockResolvedValueOnce({ rows: [{ idproduto: 42 }] }); // INSERT
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const logSpy = jest.spyOn((service as any)["logger"], "log").mockImplementation(() => {});
+
+      await service.criarProduto(dto);
+
+      const insertCall = client.query.mock.calls.find(([sql]: [string]) =>
+        String(sql).toUpperCase().includes("INSERT INTO"),
+      );
+      expect(insertCall).toBeDefined();
+      const sql = String(insertCall[0]);
+      const params = insertCall[1] as unknown[];
+      return {
+        col: (name: string) => getInsertColValue(sql, params, name),
+        columns: sql.split("VALUES")[0].match(/\(([^)]+)\)/)![1].split(", "),
+        logs: logSpy.mock.calls.map((args) => String(args[0])),
+      };
+    }
+
+    it("CUSTO-01: caixa 78, quantidade 5 e preco 70.2 -> custos 15.6 e margens calculadas", async () => {
+      const { col, logs } = await criarECapturar({
+        descricaoproduto: "Papel A4",
+        valorcustocaixa: 78,
+        quantidadecaixa: 5,
+        valorvenda1: 70.2,
+      });
+
+      expect(col("valorcustocaixa")).toBe(78);
+      expect(col("valorcustounitario")).toBe(15.6);
+      expect(col("custorealcaixa")).toBe(78);
+      expect(col("custorealunitario")).toBe(15.6);
+      expect(col("margemvenda1")).toBe(350);
+      expect(col("margemliquidavenda1")).toBe(0.78);
+
+      expect(logs.find((msg) => msg.includes("defaults aplicados"))).not.toContain("custo");
+      expect(logs.find((msg) => msg.includes("custos derivados"))).toContain("custorealunitario=15.6");
+    });
+
+    it("CUSTO-02: margem usa o custo unitario sem arredondamento", async () => {
+      const { col } = await criarECapturar({
+        descricaoproduto: "Papel A4",
+        valorcustocaixa: 1,
+        quantidadecaixa: 3,
+        valorvenda1: 1,
+      });
+
+      expect(col("custorealunitario")).toBe(0.333);
+      expect(col("margemvenda1")).toBe(200);
+      expect(col("margemliquidavenda1")).toBe(0.67);
+    });
+
+    it("CUSTO-03: so valorcustounitario -> deriva caixa e custos reais", async () => {
+      const { col } = await criarECapturar({
+        descricaoproduto: "Papel A4",
+        valorcustounitario: 2.5,
+        quantidadecaixa: 4,
+      });
+
+      expect(col("valorcustocaixa")).toBe(10);
+      expect(col("custorealcaixa")).toBe(10);
+      expect(col("custorealunitario")).toBe(2.5);
+    });
+
+    it("CUSTO-04: sem quantidade -> quantidadecaixa 1 registrada como default", async () => {
+      const { col, logs } = await criarECapturar({ descricaoproduto: "Papel A4", valorcustocaixa: 12 });
+
+      expect(col("quantidadecaixa")).toBe(1);
+      expect(col("valorcustounitario")).toBe(12);
+      expect(col("custorealunitario")).toBe(12);
+      expect(logs.find((msg) => msg.includes("defaults aplicados"))).toContain("quantidadecaixa=1");
+    });
+
+    it("CUSTO-05: custorealunitario explicito prevalece e define o custo real da caixa", async () => {
+      const { col } = await criarECapturar({
+        descricaoproduto: "Papel A4",
+        valorcustocaixa: 78,
+        quantidadecaixa: 5,
+        custorealunitario: 20,
+      });
+
+      expect(col("custorealunitario")).toBe(20);
+      expect(col("custorealcaixa")).toBe(100);
+      expect(col("valorcustounitario")).toBe(15.6);
+    });
+
+    it("CUSTO-06: so custorealunitario -> deriva os demais custos", async () => {
+      const { col } = await criarECapturar({
+        descricaoproduto: "Papel A4",
+        custorealunitario: 4,
+        quantidadecaixa: 2,
+      });
+
+      expect(col("custorealcaixa")).toBe(8);
+      expect(col("valorcustocaixa")).toBe(8);
+      expect(col("valorcustounitario")).toBe(4);
+    });
+
+    it("CUSTO-07: sem nenhum custo -> custos 0.01 e nenhuma coluna de margem", async () => {
+      const { col, columns } = await criarECapturar({ descricaoproduto: "Papel A4", valorvenda1: 10 });
+
+      expect(col("valorcustocaixa")).toBe(0.01);
+      expect(col("valorcustounitario")).toBe(0.01);
+      expect(col("custorealcaixa")).toBe(0.01);
+      expect(col("custorealunitario")).toBe(0.01);
+      expect(col("quantidadecaixa")).toBe(1);
+      expect(columns.filter((c) => c.startsWith("margem"))).toEqual([]);
+    });
+
+    it("CUSTO-08: margemvenda1 explicita prevalece e cada coluna aparece uma vez", async () => {
+      const { col, columns } = await criarECapturar({
+        descricaoproduto: "Papel A4",
+        valorcustocaixa: 10,
+        valorvenda1: 20,
+        valorvenda2: 30,
+        margemvenda1: 99,
+      });
+
+      expect(col("margemvenda1")).toBe(99);
+      expect(columns.filter((c) => c === "margemvenda1")).toHaveLength(1);
+      expect(col("margemvenda2")).toBe(200);
+      expect(col("margemliquidavenda1")).toBe(0.5);
+      expect(col("margemliquidavenda2")).toBe(0.67);
+      for (const n of [3, 4, 5, 6]) {
+        expect(columns).not.toContain(`margemvenda${n}`);
+        expect(columns).not.toContain(`margemliquidavenda${n}`);
+      }
+    });
+
+    it("DUP-C1: criar com descricao existente -> 409 sem INSERT", async () => {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = { query: jest.fn(), release: jest.fn() };
+      pool.connect = jest.fn().mockResolvedValue(client);
+      client.query.mockResolvedValueOnce({ rows: [{ idproduto: 123 }] });
+      const descricao = "Papel A4 'Branco'";
+
+      const promessa = service.criarProduto({ descricaoproduto: descricao });
+
+      await expect(promessa).rejects.toBeInstanceOf(ConflictException);
+      await expect(promessa).rejects.toThrow("Ja existe um produto com esta descricao (idproduto 123)");
+      expect(client.query).toHaveBeenCalledTimes(1);
+      const [sql, params] = client.query.mock.calls[0];
+      expect(String(sql)).toBe("SELECT idproduto FROM produto WHERE descricaoproduto = $1 LIMIT 1");
+      expect(params).toEqual([descricao]);
+      expect(client.release).toHaveBeenCalled();
+    });
   });
 
   describe("editarProduto", () => {
     it("edita precos parciais gerando UPDATE correto (EPROD-01)", async () => {
       const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
       const client = { query: jest.fn(), release: jest.fn() };
-      pool.connect = jest.fn().mockResolvedValue(client);
+      pool.connect = jest.fn().mockResolvedValue(comTravaFalsa(client));
 
-      // [0] SELECT 1 (existência) → produto existe
-      // [1] UPDATE → rowCount: 1
-      client.query
-        .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] })
-        .mockResolvedValueOnce({ rowCount: 1 });
+      client.query.mockImplementation(async (sql: string) =>
+        sql.startsWith("SELECT descricaoproduto, valorcustocaixa")
+          ? { rows: [{ "?column?": 1 }] }
+          : { rows: [], rowCount: 1 },
+      );
 
       await service.editarProduto(7, { valorvenda1: 9.9, valorvendapromocao: 8.5 });
 
       const allCalls = client.query.mock.calls;
       const updateCall = allCalls.find(([sql]: [string]) =>
-        String(sql).toUpperCase().includes("UPDATE"),
+        String(sql).startsWith("UPDATE produto SET"),
       );
       expect(updateCall).toBeDefined();
       const updateSql = String(updateCall![0]);
@@ -511,6 +716,7 @@ describe("AthosProdutoService", () => {
 
       client.query
         .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] })
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
         .mockResolvedValueOnce({ rowCount: 1 });
 
       await service.editarProduto(10, { descricaoproduto: "Novo", ncm: "48025590" });
@@ -580,6 +786,7 @@ describe("AthosProdutoService", () => {
 
       client.query
         .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] })
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
         .mockResolvedValueOnce({ rowCount: 1 });
 
       await service.editarProduto(3, { descricaoproduto: "Teste" });
@@ -623,6 +830,7 @@ describe("AthosProdutoService", () => {
 
       client.query
         .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] })
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
         .mockResolvedValueOnce({ rowCount: 1 });
 
       await service.editarProduto(1, { descricaoproduto: "Check" });
@@ -648,6 +856,7 @@ describe("AthosProdutoService", () => {
 
       client.query
         .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] })
+        .mockResolvedValueOnce({ rows: [] }) // descricao livre
         .mockResolvedValueOnce({ rowCount: 1 });
 
       await service.editarProduto(7, { descricaoproduto: "Teste" });
@@ -733,11 +942,13 @@ describe("AthosProdutoService", () => {
     it("HG9-T2: os seis campos liberados (iddeposito, estoquedeposito, cfopsat, idunidadetrib, margemvenda1, estoqueminimo) sao gravados juntos no UPDATE", async () => {
       const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
       const client = { query: jest.fn(), release: jest.fn() };
-      pool.connect = jest.fn().mockResolvedValue(client);
+      pool.connect = jest.fn().mockResolvedValue(comTravaFalsa(client));
 
-      client.query
-        .mockResolvedValueOnce({ rows: [{ "?column?": 1 }] })
-        .mockResolvedValueOnce({ rowCount: 1 });
+      client.query.mockImplementation(async (sql: string) =>
+        sql.startsWith("SELECT descricaoproduto, valorcustocaixa")
+          ? { rows: [{ "?column?": 1 }] }
+          : { rows: [], rowCount: 1 },
+      );
 
       await service.editarProduto(12, {
         iddeposito: 1,
@@ -750,7 +961,7 @@ describe("AthosProdutoService", () => {
 
       const allCalls = client.query.mock.calls;
       const updateCall = allCalls.find(([sql]: [string]) =>
-        String(sql).toUpperCase().includes("UPDATE"),
+        String(sql).startsWith("UPDATE produto SET"),
       );
       expect(updateCall).toBeDefined();
       const updateSql = String(updateCall![0]);
@@ -793,6 +1004,367 @@ describe("AthosProdutoService", () => {
 
       expect(updateSql).not.toMatch(/chaveArbitrariaNaoPermitida/i);
       expect(updateParams).not.toContain("hack");
+    });
+
+    // === Recalculo de custos e margens na edicao (261231-e27) ===
+
+    const linhaProduto = {
+      descricaoproduto: "Papel A4",
+      valorcustocaixa: "78.000",
+      quantidadecaixa: "5.000",
+      valorcustounitario: "15.600",
+      custorealcaixa: "78.000",
+      custorealunitario: "15.600",
+      imposto: null,
+      ipi: "0.00",
+      frete: null,
+      outroimposto: null,
+      valorst: null,
+      valorvenda1: "70.200",
+      valorvenda2: "21.060",
+      valorvenda3: "22.620",
+      valorvenda4: null,
+      valorvenda5: "0.000",
+      valorvenda6: null,
+    };
+
+    // Preco: BEGIN, SELECT, UPDATE, COMMIT (4). Custo: mais a composicao (5). So cadastro: 2
+    async function editarECapturar(
+      dto: Parameters<AthosProdutoService["editarProduto"]>[1],
+      chamadas = 4,
+    ) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = { query: jest.fn(), release: jest.fn() };
+      pool.connect = jest.fn().mockResolvedValue(comTravaFalsa(client));
+      client.query.mockImplementation(async (sql: string) =>
+        sql.startsWith("SELECT descricaoproduto, valorcustocaixa")
+          ? { rows: [linhaProduto] }
+          : { rows: [] },
+      );
+
+      await service.editarProduto(7, dto);
+
+      expect(client.query).toHaveBeenCalledTimes(chamadas);
+      const [selectSql] = client.query.mock.calls.find(([texto]: [string]) =>
+        String(texto).startsWith("SELECT descricaoproduto, valorcustocaixa"),
+      )!;
+      const [sql, params] = client.query.mock.calls.find(([texto]: [string]) =>
+        String(texto).startsWith("UPDATE produto SET"),
+      )!;
+      return { selectSql: String(selectSql), sql: String(sql), params: params as unknown[] };
+    }
+
+    it("CUSTO-E1: so o preco -> UPDATE com as margens do nivel 1 e sem colunas de custo", async () => {
+      const { selectSql, sql, params } = await editarECapturar({ valorvenda1: 78 });
+
+      expect(selectSql).toMatch(/SELECT .*valorcustocaixa.*valorvenda6 FROM produto/);
+      expect(sql).toBe(
+        'UPDATE produto SET idusuarioalteracao = $1, "valorvenda1" = $2, "margemvenda1" = $3, ' +
+          '"margemliquidavenda1" = $4 WHERE idproduto = $5',
+      );
+      expect(params).toEqual([1, 78, 400, 0.8, 7]);
+    });
+
+    it("CUSTO-E2: custo da caixa -> UPDATE com custos derivados e margens", async () => {
+      const { sql, params } = await editarECapturar({ valorcustocaixa: 100 }, 5);
+
+      expect(sql).toBe(
+        'UPDATE produto SET idusuarioalteracao = $1, "valorcustocaixa" = $2, "valorcustounitario" = $3, ' +
+          '"custorealcaixa" = $4, "custorealunitario" = $5, "margemvenda1" = $6, "margemliquidavenda1" = $7, ' +
+          '"margemvenda2" = $8, "margemliquidavenda2" = $9, "margemvenda3" = $10, ' +
+          '"margemliquidavenda3" = $11 WHERE idproduto = $12',
+      );
+      expect(params).toEqual([1, 100, 20, 100, 20, 251, 0.72, 5.3, 0.05, 13.1, 0.12, 7]);
+    });
+
+    it("CUSTO-E3: margemvenda1 explicita com mudanca de custo aparece uma unica vez", async () => {
+      const { sql, params } = await editarECapturar({ valorcustocaixa: 100, margemvenda1: 99 }, 5);
+
+      expect(sql.match(/"margemvenda1"/g)).toHaveLength(1);
+      expect(params).toContain(99);
+      expect(params).not.toContain(251);
+    });
+
+    it("CUSTO-E4: edicao apenas descritiva nao escreve custo nem margem", async () => {
+      const { sql, params } = await editarECapturar({ ncm: "48025590", observacao: "x" }, 2);
+
+      expect(sql).not.toMatch(/custo|margem/i);
+      expect(params).toEqual([1, "48025590", "x", 7]);
+    });
+
+    // === Descricao repetida (261231-e27) ===
+
+    function prepararClient(...resultados: unknown[]) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = { query: jest.fn(), release: jest.fn() };
+      pool.connect = jest.fn().mockResolvedValue(client);
+      for (const resultado of resultados) client.query.mockResolvedValueOnce(resultado);
+      return client;
+    }
+
+    const sqlsDe = (client: { query: jest.Mock }) =>
+      client.query.mock.calls.map(([sql]: [string]) => String(sql));
+
+    it("DUP-E1: renomear para a descricao de outro produto -> 409 sem UPDATE", async () => {
+      const client = prepararClient({ rows: [linhaProduto] }, { rows: [{ idproduto: 321 }] });
+
+      const promessa = service.editarProduto(7, { descricaoproduto: "Caneta Azul" });
+
+      await expect(promessa).rejects.toBeInstanceOf(ConflictException);
+      await expect(promessa).rejects.toThrow("idproduto 321");
+      expect(client.query).toHaveBeenCalledTimes(2);
+      const [sql, params] = client.query.mock.calls[1];
+      expect(String(sql)).toBe(
+        "SELECT idproduto FROM produto WHERE descricaoproduto = $1 AND idproduto <> $2 LIMIT 1",
+      );
+      expect(params).toEqual(["Caneta Azul", 7]);
+      expect(sqlsDe(client).some((q) => q.startsWith("UPDATE"))).toBe(false);
+      expect(client.release).toHaveBeenCalled();
+    });
+
+    it("DUP-E2: reenviar a descricao atual nao consulta duplicidade", async () => {
+      const client = prepararClient({ rows: [linhaProduto] }, { rowCount: 1 });
+
+      await service.editarProduto(7, { descricaoproduto: "Papel A4" });
+
+      expect(client.query).toHaveBeenCalledTimes(2);
+      expect(sqlsDe(client)[1]).toMatch(/^UPDATE produto SET/);
+    });
+
+    it("DUP-E3: descricao nova e livre -> consulta e grava", async () => {
+      const client = prepararClient({ rows: [linhaProduto] }, { rows: [] }, { rowCount: 1 });
+
+      await service.editarProduto(7, { descricaoproduto: "Papel A3" });
+
+      expect(client.query).toHaveBeenCalledTimes(3);
+      expect(sqlsDe(client)[1]).toMatch(/descricaoproduto = \$1 AND idproduto <> \$2/);
+      expect(sqlsDe(client)[2]).toMatch(/^UPDATE produto SET/);
+    });
+
+    it("DUP-E4: edicao sem descricao nao consulta duplicidade", async () => {
+      const client = prepararClient({ rows: [linhaProduto] }, { rowCount: 1 });
+
+      await service.editarProduto(7, { observacao: "x" });
+
+      expect(client.query).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("editarProduto: recalculo dos compostos (261231-eto)", () => {
+    function prepararCaso(falharEm?: (sql: string, params: unknown[]) => unknown) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = clienteFalso({ ...casoDoDocumento(), falharEm });
+      pool.connect = jest.fn().mockResolvedValue(client);
+      return client;
+    }
+
+    const sqls = (client: ReturnType<typeof clienteFalso>) => client.chamadas.map((c) => c.sql);
+
+    it("ETO-E1: custo do item 3 -> 4 regrava os dois niveis, de baixo para cima", async () => {
+      const client = prepararCaso();
+
+      const resposta = await service.editarProduto(ITEM, { valorcustocaixa: 4 });
+
+      const [item, kit, superior] = escritasEmProduto(client);
+      expect(item.idproduto).toBe(ITEM);
+      expect(kit.idproduto).toBe(KIT);
+      expect(kit.colunas).toMatchObject({
+        idusuarioalteracao: 1,
+        valorcustocaixa: 8,
+        custorealunitario: 8,
+        margemvenda1: 275,
+        margemliquidavenda1: 0.73,
+      });
+      expect(superior.idproduto).toBe(KIT_SUPERIOR);
+      expect(superior.colunas).toMatchObject({ valorcustocaixa: 8.457, margemvenda1: 491.23 });
+      expect(resposta).toEqual({
+        idproduto: ITEM,
+        recalculoCompostos: [
+          expect.objectContaining({ idproduto: KIT, status: "atualizar", custoAtual: 6, custoNovo: 8 }),
+          expect.objectContaining({
+            idproduto: KIT_SUPERIOR,
+            status: "atualizar",
+            custoAtual: 6.457,
+            custoNovo: 8.457,
+          }),
+        ],
+      });
+    });
+
+    it("ETO-E2: o recalculo nunca escreve preco de venda", async () => {
+      const client = prepararCaso();
+
+      await service.editarProduto(ITEM, { valorcustocaixa: 4 });
+
+      const recalculos = escritasEmProduto(client).slice(1);
+      expect(recalculos).toHaveLength(2);
+      for (const { sql } of recalculos) expect(sql).not.toMatch(/valorvenda/);
+    });
+
+    it("ETO-E3: transacao unica, com travamento dos compostos em ordem de idproduto", async () => {
+      const client = prepararCaso();
+
+      await service.editarProduto(ITEM, { valorcustocaixa: 4 });
+
+      const textos = sqls(client);
+      const primeiroUpdate = textos.findIndex((s) => s.startsWith("UPDATE produto SET"));
+      expect(textos.indexOf("BEGIN")).toBeGreaterThanOrEqual(0);
+      expect(textos.indexOf("BEGIN")).toBeLessThan(primeiroUpdate);
+      expect(textos[textos.length - 1]).toBe("COMMIT");
+      const trava = client.chamadas.find((c) =>
+        c.sql.endsWith("ORDER BY idproduto FOR UPDATE NOWAIT"),
+      )!;
+      expect(trava.sql).toMatch(/ORDER BY idproduto FOR UPDATE NOWAIT$/);
+      expect(trava.params[0]).toEqual([KIT, KIT_SUPERIOR]);
+    });
+
+    it("ETO-E4: falha ao gravar um composto desfaz a edicao", async () => {
+      const client = prepararCaso((sql, params) =>
+        sql.startsWith("UPDATE produto SET") && params[params.length - 1] === KIT
+          ? new Error("falha simulada")
+          : null,
+      );
+
+      await expect(service.editarProduto(ITEM, { valorcustocaixa: 4 })).rejects.toThrow(
+        InternalServerErrorException,
+      );
+
+      expect(sqls(client)).toContain("ROLLBACK");
+      expect(sqls(client)).not.toContain("COMMIT");
+    });
+
+    it("ETO-E5: edicao que nao muda o custo unitario nao consulta nada a mais", async () => {
+      const client = prepararCaso();
+
+      const resposta = await service.editarProduto(ITEM, { valorcustocaixa: 3 });
+
+      expect(client.chamadas).toHaveLength(4);
+      expect(sqls(client)[0]).toBe("BEGIN");
+      expect(sqls(client)[2]).toMatch(/^UPDATE produto SET/);
+      expect(sqls(client)[3]).toBe("COMMIT");
+      expect(resposta).toEqual({ idproduto: ITEM });
+    });
+  });
+
+  describe("editarProduto: so a quantidade por caixa (261231-eto)", () => {
+    // 10 = 1 x 2 (soma 0.5), caixa com 10; 20 = 10 x 1
+    function prepararCaixa(custoGravado: number) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const unidade = custoGravado / 10;
+      const client = clienteFalso({
+        produtos: [
+          produtoComCusto(1, 0.25),
+          produtoComCusto(10, custoGravado, {}, 10),
+          produtoComCusto(20, unidade),
+        ],
+        composicao: [componente(10, 1, 2), componente(20, 10, 1)],
+      });
+      pool.connect = jest.fn().mockResolvedValue(client);
+      return client;
+    }
+
+    it("ETO-Q1: composto consistente reescala a caixa e nao mexe acima", async () => {
+      const client = prepararCaixa(5);
+
+      const resposta = await service.editarProduto(10, { quantidadecaixa: 20 });
+
+      const [escrita, ...acima] = escritasEmProduto(client);
+      expect(escrita.colunas).toMatchObject({
+        quantidadecaixa: 20,
+        valorcustocaixa: 10,
+        valorcustounitario: 0.5,
+        custorealcaixa: 10,
+        custorealunitario: 0.5,
+      });
+      expect(acima).toEqual([]);
+      expect(resposta).toEqual({ idproduto: 10 });
+      expect(client.chamadas[0].sql).toBe("BEGIN");
+      expect(client.chamadas[client.chamadas.length - 1].sql).toBe("COMMIT");
+    });
+
+    it("ETO-Q2: composto divergente mantem o custo da caixa e propaga o novo unitario", async () => {
+      const client = prepararCaixa(8);
+
+      const resposta = await service.editarProduto(10, { quantidadecaixa: 20 });
+
+      const [escrita, acima] = escritasEmProduto(client);
+      expect(escrita.colunas).not.toHaveProperty("valorcustocaixa");
+      expect(escrita.colunas).toMatchObject({ custorealunitario: 0.4 });
+      expect(acima).toMatchObject({ idproduto: 20, colunas: { valorcustocaixa: 0.4 } });
+      expect(resposta.recalculoCompostos).toHaveLength(1);
+    });
+
+    it("ETO-Q3: produto sem composicao nao tem o custo da caixa reescalado", async () => {
+      const client = prepararCaixa(5);
+
+      await service.editarProduto(1, { quantidadecaixa: 2 });
+
+      const [escrita] = escritasEmProduto(client);
+      expect(escrita.colunas).not.toHaveProperty("valorcustocaixa");
+      expect(client.chamadas[2].sql).toMatch(/FROM produto_composto ORDER BY/);
+    });
+
+    it("ETO-Q4: quantidade enviada junto com um custo nao consulta a composicao antes", async () => {
+      const client = prepararCaixa(5);
+
+      await service.editarProduto(10, { quantidadecaixa: 20, valorcustocaixa: 5 });
+
+      expect(client.chamadas[3].sql).toMatch(/ORDER BY idproduto FOR UPDATE NOWAIT$/);
+      expect(escritasEmProduto(client)[0].colunas).toMatchObject({ valorcustocaixa: 5 });
+    });
+  });
+
+  describe("editarProduto: quantidadecaixa em composto (261231-eto)", () => {
+    // 10 = 1 x 1 (soma 1.480); 20 = 10 x 1
+    function preparar(quantidade: number) {
+      const pool = pgMock.Pool.mock.results[0]?.value ?? new (pgMock.Pool)();
+      const client = clienteFalso({
+        produtos: [
+          produtoComCusto(1, 1.48),
+          produtoComCusto(10, 1.48, {}, quantidade),
+          produtoComCusto(20, Number((1.48 / quantidade).toFixed(3))),
+        ],
+        composicao: [componente(10, 1, 1), componente(20, 10, 1)],
+      });
+      pool.connect = jest.fn().mockResolvedValue(client);
+      return client;
+    }
+
+    it("ETO-Q5: de 1 para 4 e base unidade: caixa 5.920, unitario 1.480, nada acima", async () => {
+      const client = preparar(1);
+
+      const resposta = await service.editarProduto(10, { quantidadecaixa: 4 });
+
+      const escritas = escritasEmProduto(client);
+      expect(escritas).toHaveLength(1);
+      expect(escritas[0].colunas).toMatchObject({
+        quantidadecaixa: 4,
+        valorcustocaixa: 5.92,
+        valorcustounitario: 1.48,
+        custorealunitario: 1.48,
+      });
+      expect(resposta).toEqual({ idproduto: 10 });
+    });
+
+    it("ETO-Q6: folha que rende N envia valorcustocaixa junto: unitario 0.37", async () => {
+      const client = preparar(1);
+
+      await service.editarProduto(10, { quantidadecaixa: 4, valorcustocaixa: 1.48 });
+
+      const [folha, acima] = escritasEmProduto(client);
+      expect(folha.colunas).toMatchObject({ valorcustocaixa: 1.48, custorealunitario: 0.37 });
+      expect(acima).toMatchObject({ idproduto: 20, colunas: { valorcustocaixa: 0.37 } });
+    });
+
+    it("ETO-Q7: na base caixa, mudar a quantidade mantem a caixa e muda o unitario", async () => {
+      const client = preparar(4);
+
+      await service.editarProduto(10, { quantidadecaixa: 5 });
+
+      const [folha, acima] = escritasEmProduto(client);
+      expect(folha.colunas).not.toHaveProperty("valorcustocaixa");
+      expect(folha.colunas).toMatchObject({ custorealunitario: 0.296 });
+      expect(acima).toMatchObject({ idproduto: 20, colunas: { valorcustocaixa: 0.296 } });
     });
   });
 

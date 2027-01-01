@@ -6,10 +6,10 @@ current_phase: 57
 current_phase_name: Padronizacao visual de todas as paginas do frontend
 status: executing
 stopped_at: Phase 58 UI-SPEC approved
-last_updated: "2026-12-01T01:31:04.922Z"
-last_activity: 2026-11-30
+last_updated: "2026-12-31T16:33:52.329Z"
+last_activity: 2026-12-31
 last_activity_desc: Phase 57 execution started
-state_head: 86e552284990ea43dd88b114bfb17ef7ef4fa4bc
+state_head: a452da70b3f0fedf0af7fe10c5801862719a7b58
 progress:
   total_phases: 20
   completed_phases: 4
@@ -31,7 +31,7 @@ Milestone: v2.5 — API de Produtos Compostos (Kits) no Athos
 Phase: 58 (Padronizacao visual de todas as paginas do frontend) — READY TO EXECUTE
 Plan: 7 of 7
 Status: Ready to execute
-Last activity: 2026-11-30 - Completed quick task 261130-v5j: Corrigir dCompet da DPS NFS-e Nacional (UTC apos 21h rejeitada)
+Last activity: 2026-12-31 - Completed quick task 261231-i56: Athos trava contra alteracoes simultaneas no custo dos compostos
 
 Progress: [██░░░░░░░░] 20% (2/2 phases complete)
 
@@ -240,6 +240,9 @@ Current focus: v2.5 — API de Produtos Compostos (Kits) no Athos (Fases 39-40)
 | 261130-fur | Botao Excluir na lista de propostas (so RASCUNHO/CANCELADA sem PDF assinado) | 2026-11-30 | e5f65ac9 | [261130-fur-botao-excluir-na-lista-de-propostas-so-r](./quick/261130-fur-botao-excluir-na-lista-de-propostas-so-r/) |
 | 261130-gzw | Associar item avulso da proposta a produto do Athos (trocar/desfazer, tambem em Enviada) | 2026-11-30 | 7cece2ce | [261130-gzw-associar-item-avulso-da-proposta-a-produ](./quick/261130-gzw-associar-item-avulso-da-proposta-a-produ/) |
 | 261130-v5j | Corrigir dCompet da DPS NFS-e Nacional (UTC apos 21h rejeitada) | 2026-11-30 | 86e55228 | [261130-v5j-corrigir-dcompet-da-dps-nfs-e-nacional-e](./quick/261130-v5j-corrigir-dcompet-da-dps-nfs-e-nacional-e/) |
+| 261231-e27 | Athos: custo calculado ao criar produto, descricao repetida recusada e margens recalculadas ao editar | 2026-12-31 | a94f6d18 | [261231-e27-corrigir-custo-descricao-repetida-e-marg](./quick/261231-e27-corrigir-custo-descricao-repetida-e-marg/) |
+| 261231-eto | Athos: recalculo de custo dos produtos compostos em todos os niveis, com previa, confirmacao e base unidade/caixa | 2026-12-31 | 58774e24 | [261231-eto-recalculo-de-custo-dos-compostos-do-atho](./quick/261231-eto-recalculo-de-custo-dos-compostos-do-atho/) |
+| 261231-i56 | Athos: trava contra alteracoes simultaneas no recalculo de custo dos compostos | 2026-12-31 | a452da70 | [261231-i56-travar-contra-concorrencia-o-recalculo-d](./quick/261231-i56-travar-contra-concorrencia-o-recalculo-d/) |
 
 ---
 

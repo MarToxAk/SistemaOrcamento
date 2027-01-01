@@ -1,15 +1,32 @@
-import { Body, Controller, Delete, Get, Logger, Param, ParseIntPipe, Patch, Post } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Logger,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Post,
+} from "@nestjs/common";
 import {
   ApiBody,
+  ApiConflictResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
   ApiSecurity,
+  ApiServiceUnavailableResponse,
   ApiTags,
 } from "@nestjs/swagger";
 import { AthosProdutoCompostoService } from "./athos-produto-composto.service";
 import { CreateProdutoCompostoDto } from "./dto/create-produto-composto.dto";
 import { UpdateProdutoCompostoDto } from "./dto/update-produto-composto.dto";
+import {
+  AplicarRecalculoCompostosDto,
+  PreviaRecalculoCompostosDto,
+} from "./dto/recalculo-compostos.dto";
 
 @ApiTags("Athos")
 @ApiSecurity("InternalApiKey")
@@ -59,7 +76,8 @@ export class ProdutoCompostoController {
       "Insere um novo componente (produto detail) na composicao do kit (produto master). " +
       "Valida existencia de master e detail, rejeita auto-referencia (422), detail inativo (422) " +
       "e par duplicado (409). No primeiro componente, ativa usaprodutocomposto=true no master " +
-      "na mesma transacao (COMP-05). Retorna { idprodutocomposto } gerado pelo banco via RETURNING.",
+      "na mesma transacao (COMP-05). Retorna { idprodutocomposto } gerado pelo banco via RETURNING. " +
+      "Na mesma transacao recalcula o custo do master e dos compostos acima (recalculoCompostos).",
   })
   @ApiParam({
     name: "idprodutomaster",
@@ -68,7 +86,11 @@ export class ProdutoCompostoController {
   })
   @ApiBody({ type: CreateProdutoCompostoDto })
   @ApiOkResponse({
-    description: "Componente criado com sucesso. Retorna { idprodutocomposto: number }.",
+    description:
+      "Componente criado com sucesso. Retorna { idprodutocomposto: number, recalculoCompostos: [] }.",
+  })
+  @ApiServiceUnavailableResponse({
+    description: "Produtos em uso no Athos: nada foi gravado, tentar de novo em instantes",
   })
   @Post(":idprodutomaster/composicao")
   async adicionarComponente(
@@ -89,6 +111,7 @@ export class ProdutoCompostoController {
       "Atualiza a quantidade do componente (produto detail) na composicao do kit (produto master). " +
       "404 quando o par (idprodutomaster, idprodutodetail) nao existe em produto_composto. " +
       "422 quando a quantidade esta fora do dominio numeric(9,3) (pg 22003). " +
+      "Na mesma transacao recalcula o custo do master e dos compostos acima (recalculoCompostos). " +
       "Guard x-internal-api-key herdado do @ApiSecurity de classe (T-40-07).",
   })
   @ApiParam({
@@ -103,7 +126,10 @@ export class ProdutoCompostoController {
   })
   @ApiBody({ type: UpdateProdutoCompostoDto })
   @ApiOkResponse({
-    description: "Componente atualizado. Retorna { idprodutocomposto: number }.",
+    description: "Componente atualizado. Retorna { idprodutocomposto: number, recalculoCompostos: [] }.",
+  })
+  @ApiServiceUnavailableResponse({
+    description: "Produtos em uso no Athos: nada foi gravado, tentar de novo em instantes",
   })
   @Patch(":idprodutomaster/composicao/:idprodutodetail")
   async atualizarQuantidade(
@@ -126,7 +152,9 @@ export class ProdutoCompostoController {
       "Remove fisicamente o componente (produto detail) da composicao do kit (produto master). " +
       "404 quando o par (idprodutomaster, idprodutodetail) nao existe em produto_composto. " +
       "Ao remover o ULTIMO componente, desativa usaprodutocomposto=false no master na mesma transacao (COMP-05). " +
-      "DELETE FISICO — produto_composto e tabela de composicao, nao usa soft-delete.",
+      "DELETE FISICO — produto_composto e tabela de composicao, nao usa soft-delete. " +
+      "Na mesma transacao recalcula o custo do master e dos compostos acima (recalculoCompostos); " +
+      "ao remover o ultimo componente o custo do master e mantido e nada acima muda.",
   })
   @ApiParam({
     name: "idprodutomaster",
@@ -139,7 +167,10 @@ export class ProdutoCompostoController {
     description: "ID do produto detail (componente) no Athos",
   })
   @ApiOkResponse({
-    description: "Componente removido. Retorna { removed: true }.",
+    description: "Componente removido. Retorna { removed: true, recalculoCompostos: [] }.",
+  })
+  @ApiServiceUnavailableResponse({
+    description: "Produtos em uso no Athos: nada foi gravado, tentar de novo em instantes",
   })
   @Delete(":idprodutomaster/composicao/:idprodutodetail")
   async removerComponente(
@@ -150,5 +181,63 @@ export class ProdutoCompostoController {
       `removerComponente idprodutomaster=${idprodutomaster} idprodutodetail=${idprodutodetail}`,
     );
     return this.athosProdutoCompostoService.removerComponente(idprodutomaster, idprodutodetail);
+  }
+
+  // POST :idproduto/recalculo-compostos/previa — somente leitura
+  @ApiOperation({
+    summary: "Previa do recalculo de custo dos compostos (nao grava)",
+    description:
+      "Lista, para cada composto afetado, custo atual, custo novo, diferenca, precos com margem " +
+      "atual e nova, e os itens. Corpo com campos de custo simula a edicao do produto e mostra os " +
+      "compostos acima; com composicao simula a nova composicao; vazio avalia o produto e os de cima. " +
+      "custoNovo e o custo da CAIXA. A soma dos itens pode ser o custo de uma unidade (base " +
+      "unidade: caixa = soma x quantidadecaixa) ou da caixa inteira (base caixa: caixa = soma). " +
+      "A base e deduzida do custo gravado; quando nao da para deduzir, base e custoNovo vem null, " +
+      "custoNovoPorBase mostra os dois valores e a base escolhida vai em confirmar. " +
+      "status: atualizar (seria " +
+      "gravado), sem_mudanca, divergente (o custo gravado ja nao batia com a soma: so grava com " +
+      "confirmacao), incompleto (item sem custo ou valor fora do limite) e ciclo (nunca gravam). " +
+      "O campo divergente indica a diferenca mesmo em outros status; aguardando lista os compostos " +
+      "abaixo que ainda estao pendentes. Preco de venda nunca muda.",
+  })
+  @ApiParam({ name: "idproduto", example: "28460", description: "ID do produto no Athos" })
+  @ApiBody({ type: PreviaRecalculoCompostosDto })
+  @ApiOkResponse({ description: "{ idproduto: number, recalculoCompostos: [] }" })
+  @Post(":idproduto/recalculo-compostos/previa")
+  @HttpCode(200)
+  async previaRecalculoCompostos(
+    @Param("idproduto", ParseIntPipe) idproduto: number,
+    @Body() dto: PreviaRecalculoCompostosDto,
+  ) {
+    this.logger.log(`previaRecalculoCompostos idproduto=${idproduto}`);
+    return this.athosProdutoCompostoService.previaRecalculoCompostos(idproduto, dto);
+  }
+
+  // POST :idproduto/recalculo-compostos — grava o que foi confirmado
+  @ApiOperation({
+    summary: "Confirmar o recalculo de compostos divergentes",
+    description:
+      "Fluxo: chame a previa e envie em confirmacoes o idproduto e o custoNovo exibido de cada " +
+      "composto a gravar, com base (unidade ou caixa) quando a previa trouxer base null (422 sem " +
+      "ela). Para confirmar varios niveis de uma vez, passe os mesmos ids (e bases) em confirmar " +
+      "na previa, para os valores de cima ja considerarem os de baixo. Grava os confirmados e os " +
+      "compostos consistentes acima deles. Nao ha simulacao aqui: faca antes a mudanca real de " +
+      "custo ou composicao. 409 se o custo calculado mudou desde a previa (nada e gravado).",
+  })
+  @ApiParam({ name: "idproduto", example: "29562", description: "ID do produto no Athos" })
+  @ApiBody({ type: AplicarRecalculoCompostosDto })
+  @ApiOkResponse({ description: "{ idproduto: number, recalculoCompostos: [] }" })
+  @ApiConflictResponse({ description: "custoNovo confirmado difere do calculado" })
+  @ApiServiceUnavailableResponse({
+    description: "Produtos em uso no Athos: nada foi gravado, tentar de novo em instantes",
+  })
+  @Post(":idproduto/recalculo-compostos")
+  @HttpCode(200)
+  async aplicarRecalculoCompostos(
+    @Param("idproduto", ParseIntPipe) idproduto: number,
+    @Body() dto: AplicarRecalculoCompostosDto,
+  ) {
+    this.logger.log(`aplicarRecalculoCompostos idproduto=${idproduto}`);
+    return this.athosProdutoCompostoService.aplicarRecalculoCompostos(idproduto, dto);
   }
 }
