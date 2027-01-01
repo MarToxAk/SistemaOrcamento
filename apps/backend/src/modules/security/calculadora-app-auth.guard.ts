@@ -5,7 +5,7 @@ import { timingSafeEqual } from "crypto";
 import { CALCULADORA_APP_KEY_HEADER } from "./security.constants";
 
 /** Chaves usadas por muitos clientes: a chave dedicada nao pode repetir nenhuma delas. */
-const CHAVES_COMPARTILHADAS = ["INTERNAL_API_KEY", "ADMIN_API_KEY"];
+const CHAVES_COMPARTILHADAS = ["INTERNAL_API_KEY", "ADMIN_API_KEY", "ATHOS_API_TOKEN"];
 
 /** Chave dedicada da conferencia de IBS/CBS (CALCULADORA_RTC_APP_KEY). Sem ela, tudo e recusado. */
 @Injectable()

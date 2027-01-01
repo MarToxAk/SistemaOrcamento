@@ -17,6 +17,7 @@ const ENV = {
   CALCULADORA_RTC_APP_KEY: "chave-dedicada-valida",
   INTERNAL_API_KEY: "chave-interna",
   ADMIN_API_KEY: "chave-admin",
+  ATHOS_API_TOKEN: "token-athos",
 };
 const HEADER = "x-calculadora-api-key";
 
@@ -41,7 +42,7 @@ describe("CalculadoraAppAuthGuard", () => {
     expect(() => guard.canActivate(makeContext({ [HEADER]: "qualquer" }))).toThrow(UnauthorizedException);
   });
 
-  it.each(["INTERNAL_API_KEY", "ADMIN_API_KEY"] as const)("rejects when the dedicated key repeats %s", (nome) => {
+  it.each(["INTERNAL_API_KEY", "ADMIN_API_KEY", "ATHOS_API_TOKEN"] as const)("rejects when the dedicated key repeats %s", (nome) => {
     const guard = makeGuard({ ...ENV, CALCULADORA_RTC_APP_KEY: ENV[nome] });
     expect(() => guard.canActivate(makeContext({ [HEADER]: ENV[nome] }))).toThrow(UnauthorizedException);
   });

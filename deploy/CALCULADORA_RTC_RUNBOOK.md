@@ -100,7 +100,7 @@ CALCULADORA_RTC_APP_KEY=<chave nova desta loja>
 ```
 
 Gere uma chave por loja com `openssl rand -hex 32`. Ela precisa ser diferente de
-`INTERNAL_API_KEY` e `ADMIN_API_KEY` (se repetir, o sistema recusa tudo) e só pode ser entregue
+`INTERNAL_API_KEY`, `ADMIN_API_KEY` e `ATHOS_API_TOKEN` (se repetir, o sistema recusa tudo) e só pode ser entregue
 ao aplicativo de cadastro de produtos e ao MCP. Nunca grave a chave no repositório.
 
 ## 5. Teste de fumaça
