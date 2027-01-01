@@ -31,7 +31,7 @@ Milestone: v2.5 — API de Produtos Compostos (Kits) no Athos
 Phase: 58 (Padronizacao visual de todas as paginas do frontend) — READY TO EXECUTE
 Plan: 7 of 7
 Status: Ready to execute
-Last activity: 2026-12-31 - Completed quick task 261231-iuu: Athos API de produtos com todos os campos fiscais
+Last activity: 2027-01-01 - Completed quick task 270101-epu: conferencia opcional de IBS/CBS na API de produtos
 
 Progress: [██░░░░░░░░] 20% (2/2 phases complete)
 
@@ -244,6 +244,7 @@ Current focus: v2.5 — API de Produtos Compostos (Kits) no Athos (Fases 39-40)
 | 261231-eto | Athos: recalculo de custo dos produtos compostos em todos os niveis, com previa, confirmacao e base unidade/caixa | 2026-12-31 | 58774e24 | [261231-eto-recalculo-de-custo-dos-compostos-do-atho](./quick/261231-eto-recalculo-de-custo-dos-compostos-do-atho/) |
 | 261231-i56 | Athos: trava contra alteracoes simultaneas no recalculo de custo dos compostos | 2026-12-31 | a452da70 | [261231-i56-travar-contra-concorrencia-o-recalculo-d](./quick/261231-i56-travar-contra-concorrencia-o-recalculo-d/) |
 | 261231-iuu | Athos: API de produtos com todos os campos fiscais e preenchimento padrao | 2026-12-31 | 5fb59f13 | [261231-iuu-athos-api-de-produtos-com-todos-os-campo](./quick/261231-iuu-athos-api-de-produtos-com-todos-os-campo/) |
+| 270101-epu | Athos: conferencia opcional de IBS/CBS pela calculadora do Simples Nacional | 2027-01-01 | ff9b354e | [270101-epu-calculadora-rtc-simples-nacional-na-api-](./quick/270101-epu-calculadora-rtc-simples-nacional-na-api-/) |
 
 ---
 
