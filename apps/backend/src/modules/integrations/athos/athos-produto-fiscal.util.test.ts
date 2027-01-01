@@ -223,11 +223,36 @@ describe("escolherConjunto: NCM e geral", () => {
     expect(escolherConjunto({}, NCM, base)).toEqual(geral);
   });
 
-  it("produtos incompletos ou incoerentes contam no total do NCM", () => {
+  it("produtos incompletos ou incoerentes ficam fora da conta dos 80%", () => {
     const base = grupos(
       linhas({ ...ST, ncm: NCM }, 4),
-      linhas({ ...ST, ncm: NCM, cfopsat: null }, 1),
-      linhas({ ...ST, ncm: NCM, tributacao: "00" }, 1),
+      linhas({ ...CONJUNTO_GERAL, ncm: NCM }, 1),
+      linhas({ ...ST, ncm: NCM, cfopsat: null }, 6),
+      linhas({ ...ST, ncm: NCM, tributacao: "00" }, 6),
+    );
+
+    expect(escolherConjunto({}, NCM, base)).toEqual({
+      valores: ST,
+      origem: "ncm",
+      semReferencia: false,
+    });
+  });
+
+  it("produtos incompletos ou incoerentes nao completam o minimo de 5", () => {
+    const base = grupos(
+      linhas({ ...ST, ncm: NCM }, 4),
+      linhas({ ...ST, ncm: NCM, cfopsat: null }, 3),
+      linhas({ ...ST, ncm: NCM, tributacao: "00" }, 3),
+    );
+
+    expect(escolherConjunto({}, NCM, base)).toEqual(geral);
+  });
+
+  it("entre os coerentes, 3 de 5 continua sem qualificar", () => {
+    const base = grupos(
+      linhas({ ...ST, ncm: NCM }, 3),
+      linhas({ ...CONJUNTO_GERAL, ncm: NCM }, 2),
+      linhas({ ...ST, ncm: NCM, cfopsat: null }, 9),
     );
 
     expect(escolherConjunto({}, NCM, base)).toEqual(geral);
