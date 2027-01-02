@@ -70,7 +70,7 @@ jobs:
       # main ja adiante, ele gravaria o commit novo com as imagens antigas e ignoraria o aviso seguinte.
       - name: Check if this is still the latest main commit
         id: head
-        if: ${{ vars.PORTAINER_WEBHOOK_ENABLED == 'true' }}
+        if: ${{ vars.PORTAINER_WEBHOOK_ENABLED == 'true' || vars.PORTAINER_WEBHOOK_BOX_ENABLED == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -84,10 +84,17 @@ jobs:
 
       # O Portainer responde antes de terminar: sucesso aqui quer dizer aviso aceito, nao containers no ar.
       - name: Trigger Portainer Webhook
-        if: ${{ steps.head.outputs.atual == 'true' }}
+        if: ${{ vars.PORTAINER_WEBHOOK_ENABLED == 'true' && steps.head.outputs.atual == 'true' }}
         env:
           PORTAINER_WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
         run: curl -fsSL --max-time 60 -X POST "$PORTAINER_WEBHOOK_URL"
+
+      # Stack da Box: liga e desliga separado, e recebe o aviso mesmo se o da loja principal falhar.
+      - name: Trigger Portainer Webhook (Box)
+        if: ${{ !cancelled() && vars.PORTAINER_WEBHOOK_BOX_ENABLED == 'true' && steps.head.outputs.atual == 'true' }}
+        env:
+          PORTAINER_WEBHOOK_BOX_URL: ${{ secrets.PORTAINER_WEBHOOK_BOX_URL }}
+        run: curl -fsSL --max-time 60 -X POST "$PORTAINER_WEBHOOK_BOX_URL"
 
   # Separado das lojas: uma falha aqui nao atrasa a imagem delas. So publica; ligar e manual, no Portainer.
   build-mcp:
