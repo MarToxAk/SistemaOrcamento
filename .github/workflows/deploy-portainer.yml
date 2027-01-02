@@ -4,15 +4,31 @@ on:
   push:
     branches:
       - main
-      - feat/orcamento-andamento
   workflow_dispatch:
+
+# Um deploy por vez, sem cancelar o que ja esta publicando imagens.
+concurrency:
+  group: deploy-portainer
+  cancel-in-progress: false
 
 permissions:
   contents: read
   packages: write
 
 jobs:
+  testes-lojas:
+    uses: ./.github/workflows/ci.yml
+    with:
+      escopo: lojas
+
+  testes-mcp:
+    uses: ./.github/workflows/ci.yml
+    with:
+      escopo: mcp
+
   build-and-deploy:
+    needs: testes-lojas
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
 
     steps:
@@ -50,14 +66,33 @@ jobs:
             ghcr.io/${{ steps.vars.outputs.owner }}/orcamento-frontend:latest
             ghcr.io/${{ steps.vars.outputs.owner }}/orcamento-frontend:sha-${{ github.sha }}
 
-      - name: Trigger Portainer Webhook
+      # O Portainer so redeploya quando o commit da main mudou desde o ultimo deploy. Se este aviso saisse com a
+      # main ja adiante, ele gravaria o commit novo com as imagens antigas e ignoraria o aviso seguinte.
+      - name: Check if this is still the latest main commit
+        id: head
         if: ${{ vars.PORTAINER_WEBHOOK_ENABLED == 'true' }}
         env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          atual=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$atual" = "$GITHUB_SHA" ]; then
+            echo "atual=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "atual=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::A main ja avancou; o deploy fica para a execucao do commit mais novo."
+          fi
+
+      # O Portainer responde antes de terminar: sucesso aqui quer dizer aviso aceito, nao containers no ar.
+      - name: Trigger Portainer Webhook
+        if: ${{ steps.head.outputs.atual == 'true' }}
+        env:
           PORTAINER_WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
-        run: curl -fsSL -X POST "$PORTAINER_WEBHOOK_URL"
+        run: curl -fsSL --max-time 60 -X POST "$PORTAINER_WEBHOOK_URL"
 
   # Separado das lojas: uma falha aqui nao atrasa a imagem delas. So publica; ligar e manual, no Portainer.
   build-mcp:
+    needs: testes-mcp
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
 
     steps:

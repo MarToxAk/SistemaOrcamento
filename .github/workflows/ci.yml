@@ -1,16 +1,24 @@
 name: CI
 
 on:
+  # Na main, quem roda estes testes e o deploy-portainer.yml, antes de publicar as imagens.
   push:
-    branches: [main, dev]
+    branches: [dev]
   pull_request:
     branches: [main, dev]
+  workflow_call:
+    inputs:
+      escopo:
+        description: "lojas ou mcp; vazio roda tudo"
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   build-and-test:
+    if: ${{ inputs.escopo != 'mcp' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -37,6 +45,7 @@ jobs:
           NODE_ENV: test
 
   mcp:
+    if: ${{ inputs.escopo != 'lojas' }}
     runs-on: ubuntu-latest
     defaults:
       run:
