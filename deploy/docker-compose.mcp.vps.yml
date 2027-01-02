@@ -1,0 +1,216 @@
+# MCP das duas lojas com login proprio (Keycloak). Stack separada das lojas; roteiro em apps/mcp/RUNBOOK.md.
+# So a "porta" fala com o proxy da VPS. O painel do login atende apenas em 127.0.0.1 deste servidor.
+
+services:
+  login-banco:
+    image: postgres:16-alpine
+    container_name: mcp-login-banco
+    restart: always
+    environment:
+      POSTGRES_USER: keycloak
+      POSTGRES_DB: keycloak
+      POSTGRES_PASSWORD: ${LOGIN_BANCO_SENHA:?defina LOGIN_BANCO_SENHA}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U keycloak -d keycloak"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    networks: [banco]
+    volumes:
+      - login_banco:/var/lib/postgresql/data
+
+  login:
+    image: ${LOGIN_IMAGE:-ghcr.io/martoxak/orcamento-mcp-login:latest}
+    container_name: mcp-login
+    restart: always
+    depends_on:
+      login-banco:
+        condition: service_healthy
+    mem_limit: 1536m
+    environment:
+      KC_DB_URL: jdbc:postgresql://login-banco:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${LOGIN_BANCO_SENHA:?defina LOGIN_BANCO_SENHA}
+      KC_HOSTNAME: https://${LOGIN_DOMINIO:?defina LOGIN_DOMINIO}
+      KC_HOSTNAME_ADMIN: http://localhost:8086
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      # Administrador provisorio: so vale na primeira subida, com o banco vazio.
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${LOGIN_ADMIN_USUARIO:-provisorio}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${LOGIN_ADMIN_SENHA:?defina LOGIN_ADMIN_SENHA}
+      # Lidas so na primeira subida, quando o realm e criado. Depois, mude no painel.
+      LOGIN_ENDERECO_MCP: https://${MCP_DOMINIO:?defina MCP_DOMINIO}/mcp
+      LOGIN_SEGREDO_CLAUDE: ${LOGIN_SEGREDO_CLAUDE:?defina LOGIN_SEGREDO_CLAUDE}
+      LOGIN_SEGREDO_CHATGPT: ${LOGIN_SEGREDO_CHATGPT:?defina LOGIN_SEGREDO_CHATGPT}
+      LOGIN_RETORNO_CLAUDE: ${LOGIN_RETORNO_CLAUDE:-https://claude.ai/api/mcp/auth_callback}
+      LOGIN_RETORNO_CHATGPT: ${LOGIN_RETORNO_CHATGPT:-https://chatgpt.com/connector_platform_oauth_redirect}
+    healthcheck:
+      # A imagem nao tem curl
+      test: ["CMD", "bash", "-c", "{ printf 'HEAD /health/ready HTTP/1.0\\r\\n\\r\\n' >&0; grep -q 'HTTP/1.0 200'; } 0<>/dev/tcp/localhost/9000"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 120s
+    networks: [banco, rede]
+    ports:
+      - "127.0.0.1:8086:8080" # painel do administrador, por tunel SSH
+
+  mcp:
+    image: ${MCP_IMAGE:-ghcr.io/martoxak/orcamento-mcp:latest}
+    container_name: mcp-lojas
+    restart: always
+    depends_on:
+      login:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    environment:
+      MCP_ENDERECO_PUBLICO: https://${MCP_DOMINIO:?defina MCP_DOMINIO}/mcp
+      MCP_EMISSOR: https://${LOGIN_DOMINIO:?defina LOGIN_DOMINIO}/realms/lojas
+      MCP_JWKS_URL: https://${LOGIN_DOMINIO:?defina LOGIN_DOMINIO}/realms/lojas/protocol/openid-connect/certs
+      MCP_CLAIM_USUARIO: email
+      MCP_ESCOPOS: mcp
+      # E-mails separados por virgula. Vazio = ninguem entra.
+      MCP_USUARIOS_PERMITIDOS: ${MCP_USUARIOS_PERMITIDOS:-}
+      MCP_PAPELARIA_NOME: ${MCP_PAPELARIA_NOME:-Papelaria}
+      MCP_PAPELARIA_URL: ${MCP_PAPELARIA_URL:?defina MCP_PAPELARIA_URL}
+      MCP_PAPELARIA_CHAVE_INTERNA: ${MCP_PAPELARIA_CHAVE_INTERNA:?defina MCP_PAPELARIA_CHAVE_INTERNA}
+      MCP_PAPELARIA_TOKEN_ATHOS: ${MCP_PAPELARIA_TOKEN_ATHOS:?defina MCP_PAPELARIA_TOKEN_ATHOS}
+      MCP_PAPELARIA_CHAVE_ADMIN: ${MCP_PAPELARIA_CHAVE_ADMIN:?defina MCP_PAPELARIA_CHAVE_ADMIN}
+      MCP_PAPELARIA_CHAVE_CALCULADORA: ${MCP_PAPELARIA_CHAVE_CALCULADORA:-}
+      MCP_BOX_NOME: ${MCP_BOX_NOME:-Box}
+      MCP_BOX_URL: ${MCP_BOX_URL:?defina MCP_BOX_URL}
+      MCP_BOX_CHAVE_INTERNA: ${MCP_BOX_CHAVE_INTERNA:?defina MCP_BOX_CHAVE_INTERNA}
+      MCP_BOX_TOKEN_ATHOS: ${MCP_BOX_TOKEN_ATHOS:?defina MCP_BOX_TOKEN_ATHOS}
+      MCP_BOX_CHAVE_ADMIN: ${MCP_BOX_CHAVE_ADMIN:?defina MCP_BOX_CHAVE_ADMIN}
+      MCP_BOX_CHAVE_CALCULADORA: ${MCP_BOX_CHAVE_CALCULADORA:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp', timeout=4)"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 20s
+    networks: [rede]
+    volumes:
+      - mcp_dados:/dados
+
+  # Unica entrada: repassa so o necessario. Painel, realm master e cadastro de clientes nunca saem daqui.
+  porta:
+    image: nginxinc/nginx-unprivileged:1.28-alpine
+    container_name: mcp-porta
+    restart: always
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    environment:
+      CONFIGURACAO: |
+        server_tokens off;
+        resolver 127.0.0.11 valid=10s;
+        proxy_http_version 1.1;
+        proxy_set_header Host $$host;
+        proxy_set_header Connection "";
+        proxy_set_header X-Forwarded-Host $$host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Port 443;
+        proxy_set_header X-Forwarded-For $$http_x_real_ip;
+        proxy_buffer_size 16k;
+        proxy_buffers 8 16k;
+        # O endereco do login leva codigos de uso unico: nao registrar
+        access_log off;
+
+        server {
+          listen 8080 default_server;
+          location = /saude { return 204; }
+          location / { return 404; }
+        }
+
+        server {
+          listen 8080;
+          server_name ${LOGIN_DOMINIO:?defina LOGIN_DOMINIO};
+          set $$login http://login:8080;
+          location ^~ /realms/lojas/protocol/openid-connect/ { proxy_pass $$login; }
+          location ^~ /realms/lojas/login-actions/ { proxy_pass $$login; }
+          location ^~ /realms/lojas/.well-known/ { proxy_pass $$login; }
+          location = /.well-known/oauth-authorization-server/realms/lojas { proxy_pass $$login; }
+          location = /.well-known/openid-configuration/realms/lojas { rewrite ^ /realms/lojas/.well-known/openid-configuration break; proxy_pass $$login; }
+          location ^~ /resources/ { proxy_pass $$login; }
+          location / { return 404; }
+        }
+
+        server {
+          listen 8080;
+          server_name ${MCP_DOMINIO:?defina MCP_DOMINIO};
+          client_max_body_size 10m;
+          proxy_read_timeout 120s;
+          set $$mcp http://mcp:8000;
+          location = /mcp { proxy_pass $$mcp; }
+          location = /.well-known/oauth-protected-resource { rewrite ^ /.well-known/oauth-protected-resource/mcp break; proxy_pass $$mcp; }
+          location = /.well-known/oauth-protected-resource/mcp { proxy_pass $$mcp; }
+          location / { return 404; }
+        }
+    command: ["sh", "-c", "printf '%s' \"$$CONFIGURACAO\" > /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/saude"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      rede: {}
+      proxy:
+        aliases: [mcp-porta]
+
+  # Copia diaria do banco do login e do registro de alteracoes, guardada por 14 dias neste servidor.
+  copias:
+    image: postgres:16-alpine
+    container_name: mcp-copias
+    restart: always
+    depends_on:
+      login-banco:
+        condition: service_healthy
+    environment:
+      PGHOST: login-banco
+      PGUSER: keycloak
+      PGDATABASE: keycloak
+      PGPASSWORD: ${LOGIN_BANCO_SENHA:?defina LOGIN_BANCO_SENHA}
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        umask 077
+        while true; do
+          d=$$(date +%Y%m%d-%H%M%S)
+          if pg_dump -Fc -f /copias/parcial && mv /copias/parcial /copias/login-$$d.dump \
+            && { [ ! -f /dados/alteracoes.jsonl ] || gzip -c /dados/alteracoes.jsonl > /copias/alteracoes-$$d.jsonl.gz; }; then
+            touch /copias/ultima-ok
+            find /copias -type f \( -name 'login-*.dump' -o -name 'alteracoes-*.gz' \) -mtime +14 -delete
+            sleep 86400 & wait $$!
+          else
+            echo "copia falhou; nova tentativa em 10 minutos"
+            sleep 600 & wait $$!
+          fi
+        done
+    init: true
+    healthcheck:
+      test: ["CMD-SHELL", "[ -n \"$$(find /copias/ultima-ok -mmin -1560)\" ]"]
+      interval: 5m
+      start_period: 1m
+    networks: [banco]
+    volumes:
+      - mcp_copias:/copias
+      - mcp_dados:/dados:ro
+
+networks:
+  banco:
+    internal: true
+  rede:
+  proxy:
+    external: true
+    name: ${PROXY_REDE:-nginx-proxy-manager_default}
+
+volumes:
+  login_banco:
+  mcp_dados:
+  mcp_copias:

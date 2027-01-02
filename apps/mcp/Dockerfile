@@ -7,6 +7,8 @@ RUN pip install --no-cache-dir --no-deps -r requirements.txt && pip check
 COPY *.py ./
 COPY catalogo ./catalogo
 COPY testes ./testes
+# O volume novo de /dados herda este dono; sem gravar aqui, toda alteracao e recusada.
+RUN install -d -o nobody -g nogroup -m 750 /dados
 USER nobody
 EXPOSE 8000
 CMD ["python", "servidor.py"]

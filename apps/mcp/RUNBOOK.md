@@ -8,63 +8,84 @@ autorização.
 
 ## 1. O que é preciso ter antes
 
-- Um provedor de login com OAuth 2.1 (código de autorização com PKCE). Ainda não foi escolhido. Ele precisa:
-  - assinar tokens de acesso em formato JWT com chave pública (RS, PS, ES ou EdDSA) e publicar as chaves (jwks_uri);
-  - colocar o endereço público do MCP no campo `aud` do token de acesso (parâmetro `resource`, às vezes chamado de API
-    ou audience no painel);
-  - publicar os metadados do servidor de autorização, com PKCE S256;
-  - aceitar os clientes Claude e ChatGPT, de preferência um cliente cadastrado para cada um, sem cadastro aberto.
-- Um endereço HTTPS novo para o MCP, diferente do atual.
+- Dois endereços novos no domínio, apontando para a VPS: um para o login e outro para o MCP.
+- O e-mail de cada pessoa que vai usar.
 - As chaves de cada loja, retiradas da configuração do backend daquela loja.
 
-## 2. Variáveis
+A stack é `deploy/docker-compose.mcp.vps.yml`, separada das lojas. As imagens `orcamento-mcp` e `orcamento-mcp-login`
+são montadas pelo GitHub a cada merge no `main`; nada é ligado sozinho.
 
-A lista está em `.env.example`. Guarde o arquivo preenchido fora do repositório, com leitura só para o administrador.
-
-| Variável | O que é |
+| Contêiner | O que faz |
 |---|---|
-| `MCP_ENDERECO_PUBLICO` | Endereço público completo, com caminho e sem barra no fim. Precisa ser igual ao `aud` do token |
-| `MCP_EMISSOR` | Igual ao campo `iss` do token, inclusive a barra final, se houver |
-| `MCP_JWKS_URL` | Endereço das chaves públicas do provedor |
-| `MCP_USUARIOS_PERMITIDOS` | Pessoas que podem entrar. Vazio: ninguém entra |
-| `MCP_CLAIM_USUARIO` | Campo do token com a pessoa. Vazio: `sub`. Com `email`, o token precisa trazer `email_verified` |
-| `MCP_ESCOPOS` | Opcional: escopos exigidos |
-| `MCP_REGISTRO` | Opcional: arquivo do registro de alterações |
-| `MCP_PAPELARIA_*`, `MCP_BOX_*` | Nome, endereço da API e chaves de cada loja |
+| `mcp-porta` | Única entrada. Repassa só o login e o MCP; painel, realm `master` e cadastro de clientes respondem 404 |
+| `mcp-login` | Keycloak, com senha e código do aplicativo autenticador sempre exigidos |
+| `mcp-login-banco` | Banco do login, sem acesso à internet |
+| `mcp-lojas` | O MCP. Um único processo: ao reiniciar, as prévias abertas deixam de valer |
+| `mcp-copias` | Cópia diária do banco do login e do registro de alterações, por 14 dias |
 
-O servidor não inicia se faltar uma variável obrigatória, se um endereço não for https ou se as duas lojas tiverem o
-mesmo endereço. A chave da calculadora é opcional e deve ser exclusiva: não repita a interna, a de admin nem a do Athos.
+## 2. Subir no Portainer
 
-## 3. Login
+1. Crie uma stack nova com o conteúdo de `deploy/docker-compose.mcp.vps.yml`.
+2. Preencha as variáveis de `deploy/stack.mcp.env.example`. Use um segredo novo em cada uma (`openssl rand -hex 32`). Em
+   `MCP_IMAGE` e `LOGIN_IMAGE`, prefira a etiqueta `sha-<commit>`. Se faltar uma variável obrigatória, a stack não sobe
+   e diz qual é.
+3. Se o Portainer responder "denied" ao baixar as imagens, torne os dois pacotes públicos no GitHub (elas não têm
+   segredos) ou cadastre o acesso ao `ghcr.io` no Portainer.
+4. Faça o deploy. A primeira subida leva cerca de um minuto.
+5. No proxy, aponte os dois domínios para `mcp-porta`, porta `8080`, esquema `http`, com certificado e "Force SSL". O
+   proxy precisa estar na rede de `PROXY_REDE`. Não registre o cabeçalho `Authorization` nem os parâmetros do endereço.
 
-1. No provedor, cadastre a API (recurso) com o endereço público do MCP.
-2. Cadastre um cliente para o Claude e outro para o ChatGPT, com PKCE. Copie o endereço de retorno (redirect URI) da
-   página oficial de cada um no dia da configuração, porque pode mudar:
-   - Claude: https://claude.com/docs/connectors/building/authentication
-   - ChatGPT: https://developers.openai.com/apps-sdk/build/auth
-3. Deixe o cadastro aberto de clientes desligado, se o provedor permitir.
-4. Anote o identificador de cada pessoa autorizada (o `sub` ou o e-mail verificado) e preencha `MCP_USUARIOS_PERMITIDOS`.
+`LOGIN_SEGREDO_*`, `LOGIN_RETORNO_*` e o domínio do MCP só são lidos pelo login na primeira subida. Depois, mude no
+painel. `MCP_USUARIOS_PERMITIDOS` vale a cada novo deploy.
 
-## 4. Subir ao lado do atual
+## 3. Painel e pessoas
 
-1. Construa a imagem a partir de `apps/mcp`, com um nome próprio, sem reaproveitar o do MCP atual.
-2. Crie um volume próprio para `/dados`, gravável pelo usuário `nobody`. Sem ele, as consultas funcionam e toda
-   alteração é recusada.
-3. Suba um único contêiner, com um único processo, na porta 8000, ligado só ao proxy. Os códigos de confirmação ficam na
-   memória: ao reiniciar, as prévias abertas deixam de valer.
-4. No proxy, publique o endereço novo com HTTPS. Encaminhe também `/.well-known/oauth-protected-resource` (com o
-   caminho do MCP no fim), que o Claude e o ChatGPT leem para achar o login. Não registre o cabeçalho `Authorization`.
-5. Opcional: aceitar no proxy só os endereços de saída publicados pela Anthropic e pela OpenAI. Isso bloqueia o Claude
-   Code usado em um computador, que se conecta direto da rede local.
+O painel só atende dentro da VPS. Libere uma vez, e depois entre por túnel:
+
+```bash
+docker exec mcp-login /opt/keycloak/bin/preparar-painel.sh   # na VPS, uma vez
+ssh -L 8086:127.0.0.1:8086 usuario@vps                       # no seu computador
+# abra http://localhost:8086/admin/master/console/
+```
+
+1. Entre com o administrador provisório, crie um definitivo no realm `master` (papel `admin`), entre com ele e apague o
+   provisório. Ative o aplicativo autenticador também nele.
+2. No realm `lojas`, crie cada pessoa com nome, sobrenome, e-mail, "Email verified" ligado e senha temporária. No
+   primeiro acesso ela troca a senha e cadastra o aplicativo autenticador.
+3. O e-mail precisa estar também em `MCP_USUARIOS_PERMITIDOS`. Sem os dois, a pessoa não entra.
+
+Para tirar alguém: retire o e-mail da variável, faça o deploy e desative a conta no painel. Quem perder o celular: apague
+a credencial "OTP" da pessoa; ela cadastra outro no próximo acesso.
+
+A conexão dura até 30 dias sem uso e no máximo 90 dias; depois é preciso entrar de novo.
+
+## 4. Cópia, recuperação e atualização
+
+As cópias ficam no volume `mcp_copias`, na mesma VPS. Leve-as também para fora dela: `docker cp mcp-copias:/copias .`
+O contêiner `mcp-copias` aparece como "unhealthy" se passar mais de 26 horas sem uma cópia boa.
+
+Recuperar o login:
+
+```bash
+docker stop mcp-login
+docker exec mcp-copias ls /copias
+docker exec mcp-copias pg_restore --clean --if-exists --single-transaction -h login-banco -U keycloak -d keycloak /copias/ARQUIVO.dump
+docker start mcp-login
+```
+
+O Keycloak recebe correções de segurança com frequência. Para atualizar: mude a versão nas duas linhas de
+`apps/mcp/login/Dockerfile`, faça uma cópia (`docker restart mcp-copias`) e só então o deploy. Voltar de versão exige
+recuperar a cópia, porque a versão nova altera o banco.
 
 ## 5. Conectar
 
 **Claude:** Configurações, Conectores, adicionar conector personalizado. Informe o endereço público e, nas opções
-avançadas, o cliente cadastrado na etapa 3. Entre com a sua conta.
+avançadas, o cliente `claude` e o valor de `LOGIN_SEGREDO_CLAUDE`. Entre com a sua conta.
 
 **ChatGPT:** ative o modo de desenvolvedor, se o plano permitir, e crie o conector com o endereço público, autenticação
-OAuth e o cliente cadastrado. Guia: https://developers.openai.com/api/docs/guides/developer-mode. Depois de qualquer
-mudança nas ferramentas deste servidor, use a opção de atualizar o conector no ChatGPT; ele guarda a lista antiga.
+OAuth, o cliente `chatgpt` e o valor de `LOGIN_SEGREDO_CHATGPT`. Se a página do conector mostrar um endereço de retorno
+diferente do padrão, troque-o no painel, no cliente `chatgpt`. Guia: https://developers.openai.com/api/docs/guides/developer-mode. Depois de
+qualquer mudança nas ferramentas deste servidor, use a opção de atualizar o conector no ChatGPT; ele guarda a lista antiga.
 
 Nos dois, mantenha a aprovação manual das ferramentas que alteram dados. Não marque "sempre permitir" nelas.
 
@@ -79,8 +100,8 @@ Nos dois clientes, um de cada vez:
 5. Uma prévia de alteração sem confirmar. O registro de alterações continua vazio e o produto não muda.
 6. Uma alteração real pequena e combinada, confirmada, em uma loja só, de preferência a papelaria. Confira o registro.
 
-Não verificado até agora: qual provedor funciona nos dois clientes, se o plano do ChatGPT aceita ferramentas de
-alteração, o uso pelo celular e o Claude Code com cliente cadastrado.
+Testado só com clientes simulados e lojas falsas. Não verificado até agora: o Claude e o ChatGPT reais, se o plano do ChatGPT aceita ferramentas de
+alteração, o uso pelo celular e o Claude Code em um computador (o retorno dele, em `localhost`, não está cadastrado).
 
 ## 7. Trocar e voltar atrás
 
