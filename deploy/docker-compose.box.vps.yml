@@ -68,6 +68,14 @@ services:
       ATHOS_PG_PORT: ${ATHOS_PG_PORT}
       ATHOS_API_TOKEN: ${ATHOS_API_TOKEN}
       ATHOS_SISTEMA_USUARIO_ID: ${ATHOS_SISTEMA_USUARIO_ID}
+      # Padrao opcional de IBS/CBS na criacao de produto: as quatro ou nenhuma
+      ATHOS_PADRAO_IBSCBS_CST: ${ATHOS_PADRAO_IBSCBS_CST:-}
+      ATHOS_PADRAO_IBSCBS_CCLASSTRIB: ${ATHOS_PADRAO_IBSCBS_CCLASSTRIB:-}
+      ATHOS_PADRAO_IBS_ALIQUOTA: ${ATHOS_PADRAO_IBS_ALIQUOTA:-}
+      ATHOS_PADRAO_CBS_ALIQUOTA: ${ATHOS_PADRAO_CBS_ALIQUOTA:-}
+      # Conferencia de IBS/CBS (calculadora do Simples): URL vazia = desligada; chave so do aplicativo de cadastro
+      CALCULADORA_RTC_URL: ${CALCULADORA_RTC_URL:-}
+      CALCULADORA_RTC_APP_KEY: ${CALCULADORA_RTC_APP_KEY:-}
       # Baixa automatica no Athos (Fase 43): somente o texto "false" desliga ATHOS_BAIXA_AUTO
       ATHOS_BAIXA_AUTO: ${ATHOS_BAIXA_AUTO:-true}
       ATHOS_BAIXA_ID_FORMA_PAGAMENTO: ${ATHOS_BAIXA_ID_FORMA_PAGAMENTO:-10}

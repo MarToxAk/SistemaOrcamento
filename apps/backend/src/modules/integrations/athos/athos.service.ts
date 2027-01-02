@@ -21,6 +21,7 @@ import { getSmbDebugInfo, isSmbEnabled, smbUnlinkContaPagarFile, smbWriteContaPa
 import { CreateContaPagarDto } from "./dto/create-conta-pagar.dto";
 import { UpdateContaPagarDto } from "./dto/update-conta-pagar.dto";
 import { PrismaService } from "../../database/prisma.service";
+import { consultarIbsCbs, LookupIbsCbs } from "./athos-produto-fiscal.db";
 
 type Row = Record<string, unknown>;
 type AthosAttachmentFile = { originalname: string; buffer: Buffer; mimetype: string; size: number };
@@ -3720,6 +3721,20 @@ export class AthosService {
     } catch (err) {
       this.logger.warn(`buscarMarcas: ${err instanceof Error ? err.message : String(err)}`);
       throw new InternalServerErrorException("Erro ao buscar marcas no Athos.");
+    } finally {
+      client.release();
+    }
+  }
+
+  async buscarIbsCbs(): Promise<LookupIbsCbs> {
+    this.logger.log("buscarIbsCbs");
+    const pool = this.getPool();
+    const client: PoolClient = await pool.connect();
+    try {
+      return await consultarIbsCbs(client);
+    } catch (err) {
+      this.logger.warn(`buscarIbsCbs: ${err instanceof Error ? err.message : String(err)}`);
+      throw new InternalServerErrorException("Erro ao buscar IBS/CBS no Athos.");
     } finally {
       client.release();
     }

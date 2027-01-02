@@ -11,6 +11,7 @@ import { HealthController } from "./health.controller";
 import { ChatwootModule } from "./integrations/chatwoot/chatwoot.module";
 import { EfiModule } from "./integrations/efi/efi.module";
 import { AthosModule } from "./integrations/athos/athos.module";
+import { CalculadoraRtcModule } from "./integrations/calculadora-rtc/calculadora-rtc.module";
 import { NfseModule } from "./integrations/nfse/nfse.module";
 import { PdvModule } from "./integrations/pdv/pdv.module";
 import { PesquisaModule } from "./pesquisa/pesquisa.module";
@@ -53,6 +54,7 @@ import { CobrancaModule } from "./cobranca/cobranca.module";
     ChatwootModule,
     EfiModule,
     AthosModule,
+    CalculadoraRtcModule,
     NfseModule,
     PdvModule,
     ScheduleModule.forRoot(),
