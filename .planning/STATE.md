@@ -31,7 +31,7 @@ Milestone: v2.5 — API de Produtos Compostos (Kits) no Athos
 Phase: 58 (Padronizacao visual de todas as paginas do frontend) — READY TO EXECUTE
 Plan: 7 of 7
 Status: Ready to execute
-Last activity: 2027-01-01 - Completed quick task 270101-epu: conferencia opcional de IBS/CBS na API de produtos
+Last activity: 2027-01-01 - Completed quick task 270101-f19: MCP das duas lojas, etapa 1
 
 Progress: [██░░░░░░░░] 20% (2/2 phases complete)
 
@@ -245,6 +245,7 @@ Current focus: v2.5 — API de Produtos Compostos (Kits) no Athos (Fases 39-40)
 | 261231-i56 | Athos: trava contra alteracoes simultaneas no recalculo de custo dos compostos | 2026-12-31 | a452da70 | [261231-i56-travar-contra-concorrencia-o-recalculo-d](./quick/261231-i56-travar-contra-concorrencia-o-recalculo-d/) |
 | 261231-iuu | Athos: API de produtos com todos os campos fiscais e preenchimento padrao | 2026-12-31 | 5fb59f13 | [261231-iuu-athos-api-de-produtos-com-todos-os-campo](./quick/261231-iuu-athos-api-de-produtos-com-todos-os-campo/) |
 | 270101-epu | Athos: conferencia opcional de IBS/CBS pela calculadora do Simples Nacional | 2027-01-01 | ff9b354e | [270101-epu-calculadora-rtc-simples-nacional-na-api-](./quick/270101-epu-calculadora-rtc-simples-nacional-na-api-/) |
+| 270101-f19 | MCP das duas lojas, etapa 1: login, 18 ferramentas, catalogo de todas as APIs e consultas | 2027-01-01 | e6ce0e7e | [270101-f19-mcp-com-instrucoes-para-todas-as-apis-do](./quick/270101-f19-mcp-com-instrucoes-para-todas-as-apis-do/) |
 
 ---
 

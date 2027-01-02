@@ -35,3 +35,33 @@ jobs:
         run: npm --workspace @orcamento/backend run test
         env:
           NODE_ENV: test
+
+  mcp:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mcp
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install --no-deps -r requirements.txt && pip check
+
+      - name: Run MCP tests
+        run: python -m unittest discover -s testes
+
+      - name: Build images (sem publicar)
+        run: |
+          docker build -t orcamento-mcp:ci .
+          docker build -t orcamento-mcp-login:ci login
+
+      - name: Check stack file
+        run: |
+          sed 's/=$/=x/' ../../deploy/stack.mcp.env.example > /tmp/stack.env
+          docker compose --env-file /tmp/stack.env -f ../../deploy/docker-compose.mcp.vps.yml config --quiet
